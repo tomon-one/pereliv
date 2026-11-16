@@ -118,7 +118,12 @@ Future<PhoneMedia?> startPhone(Playback playback, Future<String?> Function(Track
   final session = await AudioSession.instance;
   await session.configure(const AudioSessionConfiguration.music());
   var wasPlaying = false;
+  // Перебой звука: музыка играла — снимем с паузы, когда он кончится.
+  // `ours` — паузу поставили мы (не даём этому факту отменить возврат).
+  var resume = false;
+  var ours = false;
   playback.addListener(() {
+    if (!playback.playing && !playback.held && !ours) resume = false;
     if (playback.playing && !wasPlaying) {
       playback.ducked = false;
       // Система не дала звук (идёт звонок): поверх разговора не играть
@@ -135,21 +140,33 @@ Future<PhoneMedia?> startPhone(Playback playback, Future<String?> Function(Track
   session.interruptionEventStream.listen((event) {
     switch ((event.begin, event.type)) {
       case (true, AudioInterruptionType.duck):
+        resume = playback.playing && !playback.held;
         playback.ducked = true;
       case (false, AudioInterruptionType.duck):
         playback.ducked = false;
       case (true, AudioInterruptionType.pause):
-        // Звонок, будильник: на время. Конец приглушения после него не придёт
+        // Звонок, будильник: на время. Конец приглушения после него может не прийти
+        resume = playback.playing && !playback.held;
         playback.ducked = false;
         playback.held = true;
       case (false, AudioInterruptionType.pause):
         playback.held = false;
       case (true, AudioInterruptionType.unknown):
+        // Чужой плеер, Тикток: фокус забрали молча — пауза наша, вернём её сами
+        resume = playback.playing && !playback.held;
         playback.ducked = false;
+        ours = true;
         if (playback.playing) playback.togglePause();
+        ours = false;
       case (false, AudioInterruptionType.unknown):
         break;
     }
+    if (event.begin) return;
+    ours = false;
+    if (!resume) return;
+    resume = false;
+    // Музыка не играет и не держится звонком — продолжаем с того же места
+    if (!playback.playing && !playback.held) playback.togglePause();
   });
   session.becomingNoisyEventStream.listen((_) {
     if (playback.playing) playback.togglePause();
