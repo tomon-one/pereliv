@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'catalog.dart';
 import 'engine.dart';
 import 'library.dart';
+import 'listening_stats.dart';
 import 'lists.dart' show OwnPlace;
 import 'memory.dart';
 import 'journal.dart';
@@ -51,7 +52,9 @@ double perceivedVolume(double slider) {
 }
 
 class Playback extends ChangeNotifier {
-  Playback({required this.sound, required this.memory, math.Random? random}) : _random = random ?? math.Random() {
+  Playback({required this.sound, required this.memory, math.Random? random})
+    : _random = random ?? math.Random(),
+      _listening = ListeningStats(memory.parent) {
     sound.blend = blendSeconds;
   }
 
@@ -64,6 +67,7 @@ class Playback extends ChangeNotifier {
   Timer? _preparing;
 
   final File memory;
+  final ListeningStats _listening;
 
   List<Track> _queue = const [];
 
@@ -71,6 +75,7 @@ class Playback extends ChangeNotifier {
 
   /// null — библиотека как на экране; иначе имя списка.
   String? _source;
+  String? _carried;
   int? _index;
 
   final Map<int, String> _ids = {};
@@ -106,6 +111,7 @@ class Playback extends ChangeNotifier {
   double _rowHeight = 56;
   int _columns = 0;
   bool _leveling = true;
+  double _blend = blendSeconds;
   bool _moveDropped = false;
   bool _writeGain = true;
   double _backAfter = backToStart;
@@ -116,6 +122,13 @@ class Playback extends ChangeNotifier {
   List<Track> get queue => _queue;
   List<Track> get library => _library;
   String? get source => _source;
+  bool get finishingOutsideSource => _carried != null && current?.path == _carried;
+
+  void renameSource(String from, String to) {
+    if (_source != from || from == to) return;
+    _source = to;
+    notifyListeners();
+  }
   int? get index => _index;
   Track? get current => _index == null ? null : _queue[_index!];
   bool get playing => _playing;
@@ -262,6 +275,13 @@ class Playback extends ChangeNotifier {
 
   set backAfter(double value) => _update(() => _backAfter = value.clamp(0.0, 10.0).roundToDouble());
 
+  double get blend => _blend;
+
+  set blend(double seconds) {
+    final value = seconds.clamp(0.0, 12.0);
+    if (_blend != value) _update(() => sound.blend = _blend = value);
+  }
+
   int get seekStep => _seekStep;
 
   set seekStep(int value) => _update(() => _seekStep = value.clamp(1, 30));
@@ -293,6 +313,7 @@ class Playback extends ChangeNotifier {
     _rowHeight = 56;
     _columns = 0;
     leveling = true;
+    sound.blend = _blend = blendSeconds;
     _moveDropped = false;
     _writeGain = true;
     _backAfter = backToStart;
@@ -360,14 +381,22 @@ class Playback extends ChangeNotifier {
 
   String? _leaving;
 
-  void _dropLeaving() {
-    final gone = _leaving;
-    if (gone == null || current?.path == gone) return;
-    _leaving = null;
+  bool _dropLeaving() {
+    final path = current?.path;
+    final gone = _leaving == path ? null : _leaving;
+    final carried = _carried == path ? null : _carried;
+    if (gone == null && carried == null) return false;
+    if (gone != null) _leaving = null;
+    if (carried != null) {
+      _carried = null;
+      _plain = _plain?.where((t) => t.path != carried).toList();
+      _heard.remove(carried);
+    }
     _setQueue([
       for (final t in _queue)
-        if (t.path != gone) t,
-    ]);
+        if (t.path != gone && t.path != carried) t,
+    ], immediately: carried != null);
+    return true;
   }
 
   /// Иначе очередь теряла играющий: «Ничего не играет» при звуке.
@@ -380,12 +409,13 @@ class Playback extends ChangeNotifier {
     return [...tracks]..insert(at, playing);
   }
 
-  void _setQueue(List<Track> tracks) {
+  void _setQueue(List<Track> tracks, {bool immediately = false}) {
     final path = current?.path;
     _queue = List.unmodifiable(tracks);
     final at = path == null ? -1 : _queue.indexWhere((t) => t.path == path);
     _index = at < 0 ? null : at;
-    // «Следующий» ставится заново.
+    // При смене источника сразу заменить уже подготовленный переход.
+    if (immediately) return _prepareNext();
     _nextPath = null;
     _nextId = null;
     if (_index != null) _prepareNextSoon();
@@ -398,10 +428,24 @@ class Playback extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// При поиске [only] — очередь видимый список.
-  void playShown(int i, {List<int>? only}) {
+  /// [i] — позиция в видимом списке.
+  void playShown(int i, {List<int>? only, String? source}) {
     if (only == null) return playLibrary(i);
-    playList([for (final k in only) _library[k]], 'Поиск', i: only.indexOf(i));
+    playList([for (final k in only) _library[k]], source ?? 'Поиск', i: i);
+  }
+
+  /// Смена библиотеки или плейлиста: звук и позиция остаются, следующий — из нового источника.
+  void continueFrom(List<int>? only, String? source) {
+    final tracks = only == null ? _library : [for (final i in only) _library[i]];
+    final now = current;
+    final carry = now != null && !tracks.any((t) => t.path == now.path);
+    final queue = carry ? [now, ...tracks] : tracks;
+    _source = source;
+    _carried = carry ? now.path : null;
+    _heard.clear();
+    _plain = _shuffle ? queue : null;
+    _setQueue(_shuffle ? _mixed(queue, now) : queue, immediately: true);
+    notifyListeners();
   }
 
   final Set<String> _heard = {};
@@ -410,6 +454,7 @@ class Playback extends ChangeNotifier {
 
   void playLibrary(int i) {
     _heard.clear();
+    _carried = null;
     if (_shuffle) {
       if (i < 0 || i >= _library.length) return;
       _source = null;
@@ -429,6 +474,7 @@ class Playback extends ChangeNotifier {
   void playList(List<Track> tracks, String source, {int i = 0}) {
     _heard.clear();
     if (tracks.isEmpty) return;
+    _carried = null;
     _source = source;
     if (_shuffle) {
       _plain = tracks;
@@ -443,6 +489,37 @@ class Playback extends ChangeNotifier {
   void removeFromQueue(int i) {
     if (i < 0 || i >= _queue.length || i == _index) return;
     _edited([..._queue]..removeAt(i));
+  }
+
+  /// Удаление через меню сразу убирает файл из очереди, даже если он ещё открыт движком.
+  void fileDeleted(String path) {
+    bool stays(Track track) => track.path != path;
+    final at = current?.path == path ? _index : null;
+    final nextAt = at == null ? null : _queue.take(at).where(stays).length;
+    _library = List.unmodifiable(_library.where(stays));
+    _plain = _plain?.where(stays).toList();
+    _ids.removeWhere((_, value) => value == path);
+    if (_leaving == path) _leaving = null;
+    if (_carried == path) _carried = null;
+    if (_saved['path'] == path) {
+      _saved.remove('path');
+      _saved.remove('tags');
+      _saved.remove('seconds');
+      _saved.remove('playing');
+    }
+    _setQueue(_queue.where(stays).toList());
+    if (nextAt != null) {
+      _preparing?.cancel();
+      _ids.clear();
+      _currentId = null;
+      sound.stop();
+      place.value = 0;
+      if (_playing && _playFrom(_following(nextAt - 1, manual: true), keepHeld: _held)) return;
+      _playing = false;
+      _held = false;
+    }
+    save();
+    notifyListeners();
   }
 
   void moveInQueue(int from, int to) {
@@ -497,6 +574,7 @@ class Playback extends ChangeNotifier {
     _plain = _plain?.map(swap).toList();
     _ids.updateAll((_, path) => path == from ? to.path : path);
     if (_nextPath == from) _nextPath = to.path;
+    if (_carried == from) _carried = to.path;
     notifyListeners();
   }
 
@@ -539,6 +617,7 @@ class Playback extends ChangeNotifier {
     _index = i;
     place.value = from;
     if (!reopen) {
+      _listening.begin();
       _playing = true;
       _held = false;
     }
@@ -567,13 +646,18 @@ class Playback extends ChangeNotifier {
     notifyListeners();
   }
 
-  void next() {
+  void next() => _playFrom(_following(_index, manual: true));
+
+  bool _playFrom(int? i, {bool keepHeld = false}) {
     // Не открылся — следующий: иначе дальше битого не пройти.
-    var i = _following(_index, manual: true);
     for (var tried = 0; i != null && tried < _queue.length; tried++) {
-      if (playAt(i)) return;
+      if (playAt(i, reopen: keepHeld)) {
+        if (keepHeld) _listening.begin();
+        return true;
+      }
       i = _following(i, manual: true);
     }
+    return false;
   }
 
   void previous() {
@@ -664,16 +748,19 @@ class Playback extends ChangeNotifier {
             _nextPath = null;
           }
           if (i != _index || wasNext) {
+            _listening.begin();
             if (current case final t?) _heard.add(t.path);
             _index = i;
             // Место нового трека: иначе перезапуск начнёт с середины.
             final at = sound.now();
             place.value = at != null && at.id == id ? at.seconds : 0;
+            _dropLeaving();
             _prepareNext();
             save();
             changed = true;
+          } else if (_dropLeaving()) {
+            changed = true;
           }
-          _dropLeaving();
         case Ended():
           break;
         case Drained():
@@ -703,6 +790,7 @@ class Playback extends ChangeNotifier {
     }
     // От полсекунды: на ширине окна пиксель.
     final now = sound.now();
+    _listening.tick(_playing && !_held && !outputLost && now?.id == _currentId ? now : null, current);
     if (now != null && (now.seconds - place.value).abs() >= placeStep) place.value = now.seconds;
     if (changed) notifyListeners();
   }
@@ -711,7 +799,8 @@ class Playback extends ChangeNotifier {
     if (i == null || _queue.isEmpty) return null;
     if (_repeat == Repeat.one && !manual) return i;
     if (i + 1 < _queue.length) return i + 1;
-    return _repeat == Repeat.off ? null : 0;
+    if (_repeat == Repeat.off || (_queue.length == 1 && finishingOutsideSource)) return null;
+    return 0;
   }
 
   /// Новое нажатие переносит срок.
@@ -760,6 +849,7 @@ class Playback extends ChangeNotifier {
   Map<String, Object?> _saved = const {};
 
   void save() {
+    _listening.save();
     final failed = saveJson(memory, {
       ..._saved,
       'format': stateFormat,
@@ -782,6 +872,7 @@ class Playback extends ChangeNotifier {
       'rowHeight': _rowHeight,
       'columns': _columns,
       'leveling': _leveling,
+      'blend': _blend,
       'moveDropped': _moveDropped,
       'writeGain': _writeGain,
       'backAfter': _backAfter,
@@ -857,6 +948,7 @@ class Playback extends ChangeNotifier {
     final columns = number('columns')?.toInt() ?? 0;
     _columns = columns == 0 ? 0 : columns.clamp(2, 8);
     _leveling = saved['leveling'] != false;
+    sound.blend = _blend = (number('blend')?.toDouble() ?? blendSeconds).clamp(0.0, 12.0);
     _moveDropped = saved['moveDropped'] == true;
     _writeGain = saved['writeGain'] != false;
     _backAfter = (number('backAfter')?.toDouble() ?? backToStart).clamp(0.0, 10.0);

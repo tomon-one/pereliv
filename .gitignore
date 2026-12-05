@@ -23,7 +23,7 @@ key.properties
 latest-*.json
 /app/android/build/
 
-# записи машины и снимки окон для проверки глазами — вне репозитория
-CLAUDE.md
-/.claude/
+# правила агента, записи машины и снимки окон для проверки глазами — вне репозитория
+AGENTS.md
+/.opencode/
 zz_*_shot_test.dart

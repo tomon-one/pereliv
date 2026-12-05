@@ -101,6 +101,103 @@ void main() {
   });
   tearDown(() => dir.deleteSync(recursive: true));
 
+  test('смена источника готовит перелив, сохраняя текущий трек и позицию', () {
+    final [a, b, c] = playback.library;
+    playback.playLibrary(0);
+    playback.seek(23);
+    final playing = sound.playing;
+    playback.repeat = Repeat.all;
+    sound.log.clear();
+    playback.continueFrom([2, 1], 'Плейлист «Вечер»');
+    expect(playback.current, a);
+    expect(playback.position, 23);
+    expect(playback.playing, isTrue);
+    expect(playback.finishingOutsideSource, isTrue);
+    expect(playback.upNext, c);
+    expect(sound.playing, playing);
+    expect(sound.log, ['next ${c.path}']);
+
+    final next = sound.lastNextId!;
+    sound.playing = (id: next, seconds: 1);
+    sound.events.add(Started(next));
+    playback.tick();
+    expect(playback.finishingOutsideSource, isFalse);
+    expect(playback.current, c);
+    expect(playback.queue, [c, b]);
+    expect(playback.upNext, b);
+
+    playback.togglePause();
+    playback.continueFrom(null, null);
+    expect(playback.current, c);
+    expect(playback.position, 1);
+    expect(playback.playing, isFalse);
+    expect(playback.queue, [a, b, c]);
+
+    playback.continueFrom([], 'Плейлист «Пустой»');
+    expect(playback.current, c);
+    expect(playback.upNext, isNull);
+    expect(sound.log.last, 'next —');
+  });
+
+  test('считает время и повтор без паузы и перемотки, сохраняет счётчики между запусками', () {
+    Track track({String? year}) => Track(
+      path: '/m/Песня.flac',
+      modified: 0,
+      size: 0,
+      info: TrackInfo(title: 'Песня', artist: 'Музыкант', album: 'Альбом', year: year, seconds: 8),
+    );
+    const key = 'Песня\u0000Музыкант\u0000Альбом';
+    const legacy = {'ms': 750, 'plays': 1};
+    final day = DateTime.now().toIso8601String().substring(0, 10);
+    final file = File('${dir.path}/listening/$day.json');
+    file.parent.createSync();
+    file.writeAsStringSync(jsonEncode({'Старый трек': legacy}));
+
+    void at(double seconds, {int? id}) {
+      sound.playing = (id: id ?? sound.playing!.id, seconds: seconds);
+      playback.tick();
+    }
+
+    Map<String, Object?> stats() {
+      playback.save();
+      final rows = jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
+      expect(rows['Старый трек'], legacy);
+      return rows[key] as Map<String, Object?>;
+    }
+
+    playback
+      ..setLibrary([track(year: '1996')])
+      ..repeat = Repeat.one
+      ..playAt(0);
+    at(0);
+    at(2);
+    playback.togglePause();
+    at(3);
+    playback
+      ..togglePause()
+      ..seek(5);
+    at(5);
+    at(6.5);
+    expect(stats(), {'ms': 3500, 'plays': 0, 'year': 1996});
+    at(7.5);
+    expect(stats(), {'ms': 4500, 'plays': 1, 'year': 1996});
+
+    final next = sound.lastNextId!;
+    sound.events.add(Started(next));
+    at(0, id: next);
+    at(4);
+    expect(stats(), {'ms': 8500, 'plays': 2, 'year': 1996});
+
+    // Потерянный тег не стирает год, который сохранился в статистике.
+    playback = Playback(sound: sound, memory: File('${dir.path}/state.json'))
+      ..setLibrary([track()])
+      ..restore(play: false)
+      ..playAt(0);
+    at(0);
+    at(1);
+    expect(stats(), {'ms': 9500, 'plays': 2, 'year': 1996});
+  });
+
   test('выхода звука нет — помечено и сказано; вернулся — снято', () {
     playback.playAt(0);
     sound.events.add(const OutputLost());
@@ -351,6 +448,26 @@ void main() {
     expect(playback.current!.title, 'a');
   });
 
+  test('перелив в плейлисте: 0 и 12 секунд запоминаются, следующий трек подготовлен', () {
+    playback.blend = 24;
+    expect(playback.blend, 12);
+    playback.playList([_track('x'), _track('y')], 'Плейлист «Вечер»');
+    expect(sound.log, containsAllInOrder(['blend 12.0', 'play /m/x.flac 0.0', 'next /m/y.flac']));
+    sound.events.add(Started(sound.lastNextId!));
+    playback.tick();
+    expect(playback.current?.title, 'y');
+    for (final seconds in [12.0, 0.0]) {
+      playback.blend = seconds;
+      final restoredSound = FakeSound();
+      final restored = Playback(sound: restoredSound, memory: playback.memory)..restore(play: false);
+      expect(restored.blend, seconds);
+      expect(restoredSound.log, contains('blend ${seconds.toStringAsFixed(1)}'));
+    }
+    playback.resetSettings();
+    expect(playback.blend, 8);
+    expect(sound.log.last, 'blend 8.0');
+  });
+
   test('замер пришёл, когда трек уже играл, — поправка подстраивается на ходу', () {
     playback.playAt(1);
     final id = sound.playing!.id;
@@ -423,6 +540,25 @@ void main() {
     failing.broken = '/m/a.flac';
     playback.seek(30);
     expect(Notes.instance.shown?.text, 'Не открылся файл: a.flac');
+  });
+
+  test('удаление последнего играющего трека останавливает звук и сбрасывает позицию', () {
+    playback.playAt(2, from: 30);
+    playback.fileDeleted('/m/c.flac');
+    expect(sound.log.last, 'stop');
+    expect(playback.current, isNull);
+    expect(playback.playing, isFalse);
+    expect(playback.position, 0);
+    expect(playback.queue.map((track) => track.title), ['a', 'b']);
+  });
+
+  test('удаление текущего трека во время перебоя готовит следующий без звука', () {
+    playback.playAt(0);
+    playback.held = true;
+    playback.fileDeleted('/m/a.flac');
+    expect(playback.current?.title, 'b');
+    expect(playback.held, isTrue);
+    expect(sound.lastPaused, isTrue);
   });
 
   test('играющий файл убрали из папки — доигрывает на своём месте, дальше — что шло за ним', () {
@@ -684,7 +820,7 @@ void main() {
   });
 
   test('нажатый найденный — очередь из найденного, следующим не трек вне поиска', () {
-    playback.playShown(2, only: [0, 2]);
+    playback.playShown(1, only: [0, 2]);
     expect(playback.queue.map((t) => t.title), ['a', 'c']);
     expect(playback.current!.title, 'c');
   });

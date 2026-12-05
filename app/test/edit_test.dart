@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -5,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pereliv/catalog.dart';
 import 'package:pereliv/edit.dart';
 import 'package:pereliv/engine.dart';
+import 'package:pereliv/kit.dart' show Notes;
 import 'package:pereliv/library.dart';
 import 'package:pereliv/lists.dart';
 import 'package:pereliv/playback.dart';
@@ -117,7 +119,7 @@ void main() {
     expect((info.title, info.artist), ('Новое', 'Кто-то'));
   });
 
-  testWidgets('каталоги: находки, «взять», «Взять всё», ремиксы; откуда теги', (tester) async {
+  testWidgets('каталоги: индикатор поиска, применение тегов, ремиксы и источник', (tester) async {
     final dir = Directory.systemTemp.createTempSync('pereliv-catalog-');
     addTearDown(() => dir.deleteSync(recursive: true));
     final lists = Lists(File('${dir.path}/l.json'));
@@ -131,6 +133,8 @@ void main() {
       Found(source: 'Apple Music', title: 'Bad Boy (KYANU Remix)', artist: 'Cascada', album: 'Single', year: '2022'),
       Found(source: 'Deezer', title: 'Bad Boy', artist: 'Cascada', album: 'Everytime We Touch', albumId: 7),
     ];
+    var offline = false;
+    final firstSearch = Completer<void>();
     lists.setOrigin(track.path, 'Deezer', at: DateTime(2026, 10, 1));
     // Окно высокое: находки должны поместиться
     tester.view.devicePixelRatio = 1;
@@ -144,7 +148,11 @@ void main() {
             covers: Covers((_) async => null),
             onSaved: (_) {},
             lists: lists,
-            search: (_) async => found,
+            search: (_) async {
+              await firstSearch.future;
+              if (offline) throw const CatalogsSilent();
+              return found;
+            },
             yearOf: (_) async => '2006',
           ),
         ),
@@ -152,6 +160,10 @@ void main() {
     );
     expect(find.text('Теги из Deezer, 1 октября 2026'), findsOneWidget);
     await tester.tap(find.text('Найти оригинал в каталогах'));
+    await tester.pump();
+    expect(find.text('Идёт поиск…'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    firstSearch.complete();
     await tester.pumpAndSettle();
     expect(find.text('В каталогах только ремиксы и переделки'), findsNothing);
     await tester.tap(find.text('Bad Boy — Cascada'));
@@ -159,7 +171,7 @@ void main() {
     // Год Deezer — отдельным запросом; альбом и год — варианты у полей
     expect(find.text('Deezer: Everytime We Touch'), findsOneWidget);
     expect(find.text('Deezer: 2006'), findsOneWidget);
-    expect(find.text('Взять всё: заменит альбом, год'), findsOneWidget);
+    expect(find.text('Применить теги: альбом, год'), findsOneWidget);
     await tester.tap(find.text('взять').first);
     await tester.pump();
     expect(find.widgetWithText(TextField, 'Everytime We Touch'), findsOneWidget);
@@ -169,9 +181,17 @@ void main() {
     await tester.tap(find.text('Найти оригинал в каталогах'));
     await tester.pumpAndSettle();
     expect(find.text('В каталогах только ремиксы и переделки'), findsOneWidget);
+
+    offline = true;
+    await tester.tap(find.text('Найти оригинал в каталогах'));
+    await tester.pumpAndSettle();
+    expect(Notes.instance.shown?.text, contains('нет связи'));
+    expect(find.textContaining('не нашлось'), findsNothing);
+    expect(find.text('В каталогах только ремиксы и переделки'), findsNothing);
+    Notes.instance.dismiss();
   });
 
-  testWidgets('на ширине телефона поля не обрезаны: вкладки «Теги», «Обложка», «Файл»', (tester) async {
+  testWidgets('на ширине телефона помещаются теги с обложкой и вкладка «Файл»', (tester) async {
     tester.view.physicalSize = const Size(393, 852);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -204,9 +224,9 @@ void main() {
     await tester.tap(find.text('Файл'));
     await tester.pumpAndSettle();
     expect(tester.getSize(find.widgetWithText(TextField, 'Имя файла')).width, greaterThan(280));
-    await tester.tap(find.text('Обложка'));
+    await tester.tap(find.text('Теги'));
     await tester.pumpAndSettle();
-    expect(find.text('Своя…'), findsOneWidget);
+    expect(find.text('Выбрать обложку…'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

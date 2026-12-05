@@ -153,14 +153,46 @@ class _HomeScreenState extends State<HomeScreen> with RestorationMixin {
   final _searchFocus = FocusNode();
   final _homeFocus = FocusNode();
 
-  List<int>? _found() {
-    final words = searchWords(_search.text);
-    if (!_searching || words.isEmpty) return null;
+  Playlist? _selectedPlaylist;
+
+  Playlist? get _playlist => widget.lists.playlists.contains(_selectedPlaylist) ? _selectedPlaylist : null;
+
+  List<int>? _visible(Playlist? playlist, {bool search = true}) {
+    final words = search && _searching ? searchWords(_search.text) : const <String>[];
+    final tracks = playback.library;
+    if (playlist != null) {
+      final byPath = {for (final (i, track) in tracks.indexed) track.path: i};
+      return [
+        for (final path in playlist.paths)
+          if (byPath[path] case final i? when words.isEmpty || trackMatches(tracks[i], words)) i,
+      ];
+    }
+    if (words.isEmpty) return null;
     return [
-      for (final (i, t) in playback.library.indexed)
+      for (final (i, t) in tracks.indexed)
         if (trackMatches(t, words)) i,
     ];
   }
+
+  Future<void> _pickSource(BuildContext anchor) async {
+    final choice = await pickFrom<(Playlist?,)>(
+      anchor,
+      value: (_playlist,),
+      scrollable: true,
+      options: {
+        (null,): 'Библиотека',
+        for (final playlist in widget.lists.playlists) (playlist,): playlist.name,
+      },
+    );
+    if (!mounted || choice == null || choice.$1 == _playlist) return;
+    final playlist = choice.$1;
+    if (playlist != null && !widget.lists.playlists.contains(playlist)) return;
+    setState(() => _selectedPlaylist = playlist);
+    _toTop();
+    playback.continueFrom(_visible(playlist, search: false), _sourceName(playlist));
+  }
+
+  String? _sourceName(Playlist? playlist) => playlist == null ? null : 'Плейлист «${playlist.name}»';
 
   void _toggleSearch() {
     // Пустой поиск список не менял: место прокрутки остаётся
@@ -289,15 +321,24 @@ class _HomeScreenState extends State<HomeScreen> with RestorationMixin {
 
   void _showPlaying({bool jump = false}) {
     final path = playback.current?.path;
-    // Поиск скрыл трек — снять поиск; показан — места в списке не библиотечные
-    if (_searching) {
-      if (path == null || (_found()?.any((i) => playback.library[i].path == path) ?? true)) return;
-      _toggleSearch();
-      WidgetsBinding.instance.addPostFrameCallback((_) => _showPlaying(jump: jump));
+    if (path == null) return;
+    final inLibrary = playback.library.indexWhere((t) => t.path == path);
+    if (inLibrary < 0) return;
+    final playlist = _playlist;
+    final i = _visible(playlist)?.indexOf(inLibrary) ?? inLibrary;
+    // Если трек скрыт, дождаться смены списка, прежде чем прокручивать.
+    if (i < 0) {
+      if (jump) return;
+      if (playlist != null && !playlist.paths.contains(path)) {
+        setState(() => _selectedPlaylist = null);
+      } else {
+        _toggleSearch();
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _showPlaying(jump: jump);
+      });
       return;
     }
-    final i = path == null ? -1 : playback.library.indexWhere((t) => t.path == path);
-    if (i < 0) return;
     final ScrollController controller;
     final double offset;
     if (playback.view == LibraryView.grid) {
@@ -391,7 +432,13 @@ class _HomeScreenState extends State<HomeScreen> with RestorationMixin {
                   // Клавиатура поверх: иначе на каждом кадре её подъёма главный экран раскладывается заново.
                   resizeToAvoidBottomInset: false,
                   drawerScrimColor: Colors.transparent,
-                  endDrawer: ListsPanel(playback: playback, lists: lists, covers: widget.covers),
+                  endDrawer: ListsPanel(
+                    key: ValueKey(_listsTab),
+                    playback: playback,
+                    lists: lists,
+                    covers: widget.covers,
+                    initialTab: _listsTab,
+                  ),
                   onEndDrawerChanged: (open) {
                     Notes.instance.drawerOpen = open;
                     if (open) {
@@ -417,10 +464,13 @@ class _HomeScreenState extends State<HomeScreen> with RestorationMixin {
   Widget _layout(Size size) {
     final lists = widget.lists;
     final header = ListenableBuilder(
-      listenable: playback,
+      listenable: Listenable.merge([playback, lists]),
       builder: (context, _) => _Header(
         playback: playback,
-        onLists: _toggleLists,
+        playlist: _playlist,
+        count: _visible(_playlist, search: false)?.length ?? playback.library.length,
+        onSource: lists.playlists.isEmpty ? null : _pickSource,
+        onLists: () => _toggleLists(tab: 2),
         onOrder: _setOrder,
         onFlip: () => _setOrder(playback.order, down: !playback.down),
         search: _searching ? _search : null,
@@ -434,24 +484,28 @@ class _HomeScreenState extends State<HomeScreen> with RestorationMixin {
         updates: widget.updates,
       ),
     );
-    final content = _LibraryStop(
-      child: _Floor(
-        space: _floorOf(size),
-        child: LayoutBuilder(
-          builder: (context, box) {
-            _width = box.maxWidth;
-            return ListenableBuilder(
-              listenable: Listenable.merge([playback, ?widget.look]),
-              builder: (context, _) {
-                final found = _found();
-                return MiddleScroll(
-                  controller: playback.view == LibraryView.grid ? _grid : _list,
-                  on: widget.look?.wheel ?? true,
-                  // Оба вида живут, смена — без пересборки (_Views)
-                  child: _Views(
-                    view: playback.view,
-                    build: (view) => switch (view) {
-                      LibraryView.grid => _Grid(
+    final content = _Floor(
+      space: _floorOf(size),
+      child: LayoutBuilder(
+        builder: (context, box) {
+          _width = box.maxWidth;
+          return ListenableBuilder(
+            listenable: Listenable.merge([playback, lists, ?widget.look]),
+            builder: (context, _) {
+              final playlist = _playlist;
+              final found = _visible(playlist);
+              final source = _sourceName(playlist);
+              final empty = _searching && searchWords(_search.text).isNotEmpty ? 'Ничего не нашлось' : 'Плейлист пуст';
+              return MiddleScroll(
+                controller: playback.view == LibraryView.grid ? _grid : _list,
+                on: widget.look?.wheel ?? true,
+                // Оба вида живут, смена — без пересборки (_Views)
+                child: _Views(
+                  view: playback.view,
+                  source: playlist,
+                  build: (view) => switch (view) {
+                    LibraryView.grid => _LibraryStop(
+                      child: _Grid(
                         glide: _glide,
                         playback: playback,
                         covers: widget.covers,
@@ -459,26 +513,35 @@ class _HomeScreenState extends State<HomeScreen> with RestorationMixin {
                         controller: _grid,
                         onMove: _move,
                         only: found,
+                        source: source,
+                        empty: empty,
                         musicFolder: widget.musicFolder,
                       ),
-                      LibraryView.listening => _Listening(
-                        glide: _glide,
-                        playback: playback,
-                        covers: widget.covers,
-                        lists: lists,
-                        onMove: _move,
-                        controller: _list,
-                        listOnly: box.maxWidth < _listOnlyBelow,
-                        only: found,
-                        musicFolder: widget.musicFolder,
+                    ),
+                    LibraryView.listening => _Listening(
+                      sourceChoice: _SourceChoice(
+                        playlist: playlist,
+                        onTap: lists.playlists.isEmpty ? null : _pickSource,
+                        wide: true,
                       ),
-                    },
-                  ),
-                );
-              },
-            );
-          },
-        ),
+                      glide: _glide,
+                      playback: playback,
+                      covers: widget.covers,
+                      lists: lists,
+                      onMove: _move,
+                      controller: _list,
+                      listOnly: box.maxWidth < _listOnlyBelow,
+                      only: found,
+                      source: source,
+                      empty: empty,
+                      musicFolder: widget.musicFolder,
+                    ),
+                  },
+                ),
+              );
+            },
+          );
+        },
       ),
     );
     final bar = PlayerBar(playback: playback, covers: widget.covers, lists: lists, onShowPlaying: _showPlaying);
@@ -578,6 +641,7 @@ class _HomeScreenState extends State<HomeScreen> with RestorationMixin {
     if (!yes) return;
     switch (await removeFile(track.path, erase: erase)) {
       case (Removed.done, _):
+        playback.fileDeleted(track.path);
         onEdited([(from: track.path, to: null)]);
         say(erase ? 'Удалено: $name' : 'В корзине: $name');
       case (Removed.cancelled, _):
@@ -614,12 +678,15 @@ class _HomeScreenState extends State<HomeScreen> with RestorationMixin {
     playback.setLibrary(tracks);
   }
 
-  void _toggleLists() {
+  int _listsTab = 0;
+
+  void _toggleLists({int tab = 0}) {
     final scaffold = _scaffold.currentState;
     if (scaffold == null) return;
     if (scaffold.isEndDrawerOpen) {
       scaffold.closeEndDrawer();
     } else {
+      if (_listsTab != tab) setState(() => _listsTab = tab);
       scaffold.openEndDrawer();
     }
   }
@@ -628,11 +695,12 @@ class _HomeScreenState extends State<HomeScreen> with RestorationMixin {
 /// Сетка и «Прослушивание» живут оба: вид строится при первом показе и дальше прячется (Offstage) — новый с нуля дорог.
 /// Обёртки у вида всегда одни — иначе Flutter пересоздал бы его и потерял прокрутку.
 class _Views extends StatefulWidget {
-  const _Views({required this.view, required this.build});
+  const _Views({required this.view, required this.source, required this.build});
 
   static const change = Duration(milliseconds: 260);
 
   final LibraryView view;
+  final Playlist? source;
   final Widget Function(LibraryView view) build;
 
   @override
@@ -648,9 +716,15 @@ class _ViewsState extends State<_Views> with SingleTickerProviderStateMixin {
   @override
   void didUpdateWidget(_Views old) {
     super.didUpdateWidget(old);
-    if (widget.view == _shown) return;
-    _leaving = _shown;
+    final viewChanged = widget.view != _shown;
+    if (!viewChanged && (widget.source == old.source || _leaving != null)) return;
+    _leaving = viewChanged ? _shown : null;
     _shown = widget.view;
+    if (!Tone.of(context).motion || MediaQuery.disableAnimationsOf(context)) {
+      _leaving = null;
+      _change.value = 1;
+      return;
+    }
     _change.forward(from: 0).whenComplete(() {
       if (mounted) setState(() => _leaving = null);
     });
@@ -678,12 +752,12 @@ class _ViewsState extends State<_Views> with SingleTickerProviderStateMixin {
               builder: (context, child) {
                 final moving = _leaving != null;
                 final coming = view == _shown;
-                // Обе едут одной кривой; на ПК прежний тает в первой половине, новый проявляется во второй — иначе накладывались.
                 final t = Curves.easeInOutCubic.transform(_change.value);
-                final from = _shown == LibraryView.grid ? -1.0 : 1.0;
-                final dx = !moving || !onPhone ? 0.0 : (coming ? from * (1 - t) : -from * t);
-                final half = (coming ? _change.value * 2 - 1 : 1 - _change.value * 2).clamp(0.0, 1.0);
-                final opacity = !moving || onPhone ? 1.0 : half;
+                final from = (_shown == LibraryView.grid ? -1.0 : 1.0) * (onPhone ? 1 : 0.035);
+                final dx = moving ? (coming ? from * (1 - t) : -from * t) : 0.0;
+                final opacity = moving
+                    ? (onPhone ? 1.0 : (coming ? t : 1 - t))
+                    : 0.68 + 0.32 * Curves.easeOutCubic.transform(_change.value);
                 return FractionalTranslation(
                   translation: Offset(dx, 0),
                   child: Opacity(opacity: opacity, child: child),
@@ -712,9 +786,8 @@ class _ViewsState extends State<_Views> with SingleTickerProviderStateMixin {
   }
 }
 
-/// Боковая «Сейчас играет»: место занимает или отдаёт посреди растворения [_Views],
-/// когда виды прозрачны, иначе прежний вид прыгает. Скрытая живёт: новая мигала бы обложкой.
-class _NowSlot extends StatefulWidget {
+/// Боковая «Сейчас играет» отдаёт место синхронно со сменой вида.
+class _NowSlot extends StatelessWidget {
   const _NowSlot({required this.on, required this.wide, required this.child});
 
   final bool on;
@@ -722,44 +795,26 @@ class _NowSlot extends StatefulWidget {
   final Widget child;
 
   @override
-  State<_NowSlot> createState() => _NowSlotState();
-}
-
-class _NowSlotState extends State<_NowSlot> with SingleTickerProviderStateMixin {
-  late final _change = AnimationController(vsync: this, duration: _Views.change, value: 1);
-  late bool _was = widget.on;
-
-  @override
-  void didUpdateWidget(_NowSlot old) {
-    super.didUpdateWidget(old);
-    if (old.on == widget.on) return;
-    _was = old.on;
-    _change.forward(from: 0);
-  }
-
-  @override
-  void dispose() {
-    _change.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    if (!widget.wide) return const SizedBox.shrink();
-    return AnimatedBuilder(
-      animation: _change,
-      child: widget.child,
-      builder: (context, child) {
-        final t = _change.value;
-        final shown = t < 0.5 ? _was : widget.on;
-        return Offstage(
-          offstage: !shown,
-          child: ExcludeFocus(
-            excluding: !shown,
-            child: Opacity(opacity: (t * 2 - 1).abs().clamp(0.0, 1.0), child: child),
+    if (!wide) return const SizedBox.shrink();
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: on ? 1 : 0),
+      duration: Tone.of(context).motion && !MediaQuery.disableAnimationsOf(context) ? _Views.change : Duration.zero,
+      curve: Curves.easeInOutCubic,
+      builder: (context, t, child) => Offstage(
+        offstage: t == 0,
+        child: ExcludeFocus(
+          excluding: !on,
+          child: ClipRect(
+            child: Align(
+              alignment: Alignment.centerRight,
+              widthFactor: t,
+              child: Opacity(opacity: t, child: child),
+            ),
           ),
-        );
-      },
+        ),
+      ),
+      child: child,
     );
   }
 }
@@ -824,6 +879,9 @@ class _DropShade extends StatelessWidget {
 class _Header extends StatelessWidget {
   const _Header({
     required this.playback,
+    required this.playlist,
+    required this.count,
+    required this.onSource,
     required this.onLists,
     required this.onOrder,
     required this.onFlip,
@@ -841,6 +899,9 @@ class _Header extends StatelessWidget {
   final VoidCallback onQuery;
 
   final Playback playback;
+  final Playlist? playlist;
+  final int count;
+  final ValueChanged<BuildContext>? onSource;
   final VoidCallback onLists;
   final ValueChanged<LibraryOrder> onOrder;
   final VoidCallback onFlip;
@@ -856,11 +917,21 @@ class _Header extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Flexible(
-          child: OrderChoice(order: playback.order, down: playback.down, onOrder: onOrder, onFlip: onFlip),
+          child: playlist == null
+              ? OrderChoice(order: playback.order, down: playback.down, onOrder: onOrder, onFlip: onFlip)
+              : Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Text(
+                    'Как в плейлисте',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: tone.fg),
+                  ),
+                ),
         ),
         if (!narrow) ...[
           const SizedBox(width: 4),
-          Text(tracksLabel(playback.library.length), style: TextStyle(fontSize: 12, color: tone.faint)),
+          Text(tracksLabel(count), style: TextStyle(fontSize: 12, color: tone.faint)),
         ],
       ],
     );
@@ -868,46 +939,28 @@ class _Header extends StatelessWidget {
     // Строка названия и поле поиска на его месте — одной высоты (ПК — 28, как название, иначе в шапке пусто)
     // Растёт с масштабом текста: при 1,5× строка 22 пт в ящике 28 обрезалась снизу
     final titleLine = MediaQuery.textScalerOf(context).scale(onPhone ? 36.0 : 28.0);
-    final title = AnimatedSwitcher(
-      duration: const Duration(milliseconds: 200),
-      // Оба названия от левого края: иначе короткое при смене вставало по середине длинного и прыгало.
-      layoutBuilder: (current, previous) =>
-          Stack(alignment: AlignmentDirectional.centerStart, children: [...previous, ?current]),
-      child: search != null
-          ? Padding(
-              key: const ValueKey('поиск'),
-              padding: const EdgeInsets.only(right: 8),
-              child: SizedBox(
-                height: titleLine,
-                child: CallbackShortcuts(
-                  bindings: {const SingleActivator(LogicalKeyboardKey.escape): onSearch},
-                  child: TextField(
-                    controller: search,
-                    focusNode: searchFocus,
-                    onChanged: (_) => onQuery(),
-                    style: onPhone ? null : const TextStyle(fontSize: 14),
-                    decoration: InputDecoration(
-                      hintText: 'Название, исполнитель, альбом',
-                      isDense: true,
-                      contentPadding: onPhone ? null : const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                      prefixIconConstraints: onPhone ? null : const BoxConstraints(minWidth: 32, minHeight: 28),
-                      prefixIcon: const GlyphIcon(Glyph.search, size: 18),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                    ),
-                  ),
+    final searchBox = search == null
+        ? null
+        : Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: CallbackShortcuts(
+              bindings: {const SingleActivator(LogicalKeyboardKey.escape): onSearch},
+              child: TextField(
+                controller: search,
+                focusNode: searchFocus,
+                onChanged: (_) => onQuery(),
+                style: onPhone ? null : const TextStyle(fontSize: 14),
+                decoration: InputDecoration(
+                  hintText: 'Название, исполнитель, альбом',
+                  isDense: true,
+                  contentPadding: onPhone ? null : const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                  prefixIconConstraints: onPhone ? null : const BoxConstraints(minWidth: 32, minHeight: 28),
+                  prefixIcon: const GlyphIcon(Glyph.search, size: 18),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                 ),
               ),
-            )
-          // Отступ у самого названия: общий менялся сразу и уводил таящее название влево
-          : Padding(
-              key: ValueKey(playback.view),
-              padding: const EdgeInsets.only(left: 8),
-              child: Text(
-                playback.view == LibraryView.grid ? 'Библиотека' : 'Прослушивание',
-                style: TextStyle(fontSize: 22, height: 28 / 22, fontWeight: FontWeight.w700, color: tone.fg),
-              ),
             ),
-    );
+          );
     return DecoratedBox(
       decoration: BoxDecoration(
         color: Colors.black.withValues(alpha: Theme.of(context).brightness == Brightness.dark ? 0.14 : 0.03),
@@ -924,7 +977,10 @@ class _Header extends StatelessWidget {
                 Expanded(
                   child: Align(
                     alignment: Alignment.centerLeft,
-                    child: SizedBox(height: 36, child: order),
+                    child: SizedBox(
+                      height: 36,
+                      child: order,
+                    ),
                   ),
                 ),
                 // ПК — значки в полосе слева, здесь только порядок и название
@@ -937,7 +993,7 @@ class _Header extends StatelessWidget {
                     tip: search != null ? 'Закрыть поиск' : 'Поиск по библиотеке',
                     onTap: onSearch,
                   ),
-                  Knob(icon: Glyph.playlist, tip: 'Очередь, избранное и плейлисты (Q)', onTap: onLists),
+                  Knob(icon: Glyph.playlist, tip: 'Управление плейлистами', onTap: onLists),
                   UpdateDot(
                     updates: updates,
                     child: Knob(icon: Glyph.settings, tip: 'Настройки', onTap: onSettings),
@@ -945,11 +1001,83 @@ class _Header extends StatelessWidget {
                 ],
               ],
             ),
-            // Высота поля поиска всегда: иначе шапка растёт и всё ниже съезжает
-            SizedBox(height: titleLine, child: title),
+            TweenAnimationBuilder<double>(
+              tween: Tween(end: playback.view == LibraryView.grid || searchBox != null ? titleLine : 0),
+              duration: tone.motion && !MediaQuery.disableAnimationsOf(context) ? _Views.change : Duration.zero,
+              curve: Curves.easeInOutCubic,
+              builder: (context, height, child) => ClipRect(
+                child: SizedBox(
+                  height: height,
+                  child: OverflowBox(
+                    alignment: Alignment.topLeft,
+                    minHeight: titleLine,
+                    maxHeight: titleLine,
+                    child: child,
+                  ),
+                ),
+              ),
+              child: Row(
+                children: [
+                  if (playback.view == LibraryView.grid)
+                    Flexible(child: _SourceChoice(playlist: playlist, onTap: onSource)),
+                  if (searchBox != null) ...[
+                    const SizedBox(width: 8),
+                    Expanded(flex: 2, child: searchBox),
+                  ],
+                ],
+              ),
+            ),
           ],
         ),
       ),
+    );
+  }
+}
+
+class _SourceChoice extends StatelessWidget {
+  const _SourceChoice({required this.playlist, required this.onTap, this.wide = false});
+
+  final Playlist? playlist;
+  final ValueChanged<BuildContext>? onTap;
+  final bool wide;
+
+  @override
+  Widget build(BuildContext context) {
+    final tone = Tone.of(context);
+    final pick = onTap;
+    final label = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: Row(
+        mainAxisSize: wide ? MainAxisSize.max : MainAxisSize.min,
+        children: [
+          Flexible(
+            child: Text(
+              playlist?.name ?? 'Библиотека',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: tone.fg),
+            ),
+          ),
+          if (pick != null) ...[
+            const SizedBox(width: 4),
+            GlyphIcon(Glyph.expand, size: 16, color: tone.mute),
+          ],
+        ],
+      ),
+    );
+    final height = MediaQuery.textScalerOf(context).scale(28);
+    return SizedBox(
+      height: height,
+      child: pick == null
+          ? label
+          : Press(
+              onTap: () => pick(context),
+              sink: null,
+              builder: (context, hover, _) => DecoratedBox(
+                decoration: BoxDecoration(color: hover ? tone.hover : null, borderRadius: BorderRadius.circular(8)),
+                child: label,
+              ),
+            ),
     );
   }
 }
@@ -1029,7 +1157,7 @@ class _Rail extends StatelessWidget {
             onTap: onSearch,
           ),
           const SizedBox(height: 4),
-          Knob(icon: Glyph.playlist, tip: 'Очередь, избранное и плейлисты (Q)', size: 40, onTap: onLists),
+          Knob(icon: Glyph.playLast, tip: 'Очередь, избранное и плейлисты (Q)', size: 40, onTap: onLists),
           const Spacer(),
           UpdateDot(
             updates: updates,

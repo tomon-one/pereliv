@@ -162,6 +162,8 @@ class _Grid extends StatelessWidget {
     required this.controller,
     required this.onMove,
     this.only,
+    this.source,
+    required this.empty,
     this.musicFolder,
   });
 
@@ -175,14 +177,17 @@ class _Grid extends StatelessWidget {
   final _Glide glide;
 
   final List<int>? only;
+  final String? source;
+  final String empty;
 
   @override
   Widget build(BuildContext context) {
     final tracks = playback.library;
     if (tracks.isEmpty) return _Empty(folder: musicFolder);
     final only = this.only;
-    if (only != null && only.isEmpty) return const EmptyNote('Ничего не нашлось');
-    final playing = playback.current?.path;
+    if (only != null && only.isEmpty) return EmptyNote(empty);
+    final current = playback.current?.path;
+    final playing = playback.playing && !playback.held && !playback.outputLost;
     return LayoutBuilder(
       builder: (context, box) {
         final inner = box.maxWidth - 2 * _gridPad;
@@ -207,15 +212,16 @@ class _Grid extends StatelessWidget {
           itemCount: only?.length ?? tracks.length,
           itemBuilder: (context, k) {
             final i = only?[k] ?? k;
-            // При поиске места в сетке не те — тянуть некуда
+            // Перетаскивание меняет только полный «Свой порядок».
             final own = playback.order == LibraryOrder.own && only == null;
             final tile = _Tile(
               track: tracks[i],
-              current: tracks[i].path == playing,
+              current: tracks[i].path == current,
+              playing: playing,
               covers: covers,
               lists: lists,
               menuOnLongPress: !own,
-              onTap: () => playback.playShown(i, only: only),
+              onTap: () => playback.playShown(k, only: only, source: source),
             );
             final was = glide.wasAt(tracks[i].path);
             if (!own) {
@@ -342,7 +348,7 @@ class _OwnRowsState extends State<_OwnRows> {
       child: ReorderableListView.builder(
         scrollController: widget.controller,
         itemExtent: widget.extent,
-        padding: EdgeInsets.fromLTRB(0, 8, 0, 8 + _Floor.of(context)),
+        padding: EdgeInsets.only(bottom: 8 + _Floor.of(context)),
         buildDefaultDragHandles: false,
         itemCount: tracks.length,
         onReorderStart: (i) => _lifted = i,
@@ -371,13 +377,18 @@ class _Listening extends StatelessWidget {
     required this.onMove,
     required this.controller,
     required this.listOnly,
+    required this.sourceChoice,
     this.only,
+    this.source,
+    required this.empty,
     this.musicFolder,
   });
 
   final String? musicFolder;
 
   final List<int>? only;
+  final String? source;
+  final String empty;
 
   final Playback playback;
   final Covers covers;
@@ -385,17 +396,18 @@ class _Listening extends StatelessWidget {
   final void Function(int from, int to) onMove;
   final ScrollController controller;
   final bool listOnly;
+  final Widget sourceChoice;
   final _Glide glide;
 
   @override
   Widget build(BuildContext context) {
     final tracks = playback.library;
-    if (tracks.isEmpty) return _Empty(folder: musicFolder);
     final only = this.only;
     final playing = playback.current?.path;
     // В «Своём» удержание поднимает строку — меню там по «подержал и отпустил»
     final digits = '${tracks.length}'.length;
-    Widget row(int i, {bool hold = true}) {
+    Widget row(int k, {bool hold = true}) {
+      final i = only?[k] ?? k;
       final was = glide.wasAt(tracks[i].path);
       final far = MediaQuery.sizeOf(context).height;
       return _Glider(
@@ -403,21 +415,23 @@ class _Listening extends StatelessWidget {
         from: Offset(0, was == null ? 0 : ((was - i) * playback.rowHeight).clamp(-far, far)),
         child: _Row(
           hold: hold,
-          number: i + 1,
+          number: (source == null ? i : k) + 1,
           digits: digits,
           height: playback.rowHeight,
           track: tracks[i],
           current: tracks[i].path == playing,
           covers: covers,
           lists: lists,
-          onTap: () => playback.playShown(i, only: only),
+          onTap: () => playback.playShown(k, only: only, source: source),
         ),
       );
     }
 
-    // При поиске номера — библиотечные, тянуть строки некуда
+    // В найденном сохраняются номера библиотеки, в плейлисте — номера списка.
     final Widget list = only != null && only.isEmpty
-        ? const EmptyNote('Ничего не нашлось')
+        ? EmptyNote(empty)
+        : tracks.isEmpty
+        ? _Empty(folder: musicFolder)
         : playback.order == LibraryOrder.own && only == null
         ? _OwnRows(
             tracks: tracks,
@@ -432,11 +446,18 @@ class _Listening extends StatelessWidget {
             controller: controller,
             scrollCacheExtent: const ScrollCacheExtent.pixels(600),
             itemExtent: playback.rowHeight,
-            padding: EdgeInsets.fromLTRB(0, 8, 0, 8 + _Floor.of(context)),
+            padding: EdgeInsets.only(bottom: 8 + _Floor.of(context)),
             itemCount: only?.length ?? tracks.length,
-            itemBuilder: (context, k) => row(only?[k] ?? k),
+            itemBuilder: (context, k) => row(k),
           );
-    if (listOnly) return list;
+    final panel = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(padding: const EdgeInsets.fromLTRB(8, 4, 8, 4), child: sourceChoice),
+        Expanded(child: _LibraryStop(child: list)),
+      ],
+    );
+    if (listOnly || tracks.isEmpty) return panel;
     final track = playback.current;
     final tone = Tone.of(context);
     return Row(
@@ -465,7 +486,7 @@ class _Listening extends StatelessWidget {
             ),
           ),
         ),
-        SizedBox(width: playback.listWidth, child: list),
+        SizedBox(width: playback.listWidth, child: panel),
       ],
     );
   }
@@ -646,6 +667,7 @@ class _Tile extends StatefulWidget {
   const _Tile({
     required this.track,
     required this.current,
+    required this.playing,
     required this.covers,
     required this.lists,
     required this.onTap,
@@ -654,6 +676,7 @@ class _Tile extends StatefulWidget {
 
   final Track track;
   final bool current;
+  final bool playing;
   final Covers covers;
   final Lists lists;
   final VoidCallback onTap;
@@ -685,6 +708,7 @@ class _TileState extends State<_Tile> {
             onMenu: (at) => showTrackMenu(context, at, track, lists, covers: covers),
             label: track.title,
             radius: 10,
+            ringGap: 4,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -698,7 +722,7 @@ class _TileState extends State<_Tile> {
                         child: AnimatedOpacity(
                           duration: const Duration(milliseconds: 240),
                           opacity: current ? 1 : 0,
-                          child: _PlayingMark(tone: tone),
+                          child: _PlayingMark(tone: tone, moving: current && widget.playing),
                         ),
                       ),
                       AnimatedOpacity(
@@ -764,9 +788,10 @@ class _TileState extends State<_Tile> {
 
 /// Знак играющего на плитке: рамка переливом по краю обложки и значок «звучит».
 class _PlayingMark extends StatelessWidget {
-  const _PlayingMark({required this.tone});
+  const _PlayingMark({required this.tone, required this.moving});
 
   final Tone tone;
+  final bool moving;
 
   @override
   Widget build(BuildContext context) => Stack(
@@ -782,11 +807,41 @@ class _PlayingMark extends StatelessWidget {
             gradient: LinearGradient(colors: tone.run),
             borderRadius: BorderRadius.circular(8),
           ),
-          child: GlyphIcon(Glyph.bars, size: 16, color: onRun(tone.run)),
+          child: moving && tone.motion && TickerMode.valuesOf(context).enabled
+              ? RepaintBoundary(
+                  child: CustomPaint(size: const Size.square(16), painter: _PlayingBars(onRun(tone.run))),
+                )
+              : GlyphIcon(Glyph.bars, size: 16, color: onRun(tone.run)),
         ),
       ),
     ],
   );
+}
+
+class _PlayingBars extends CustomPainter {
+  _PlayingBars(this.color) : super(repaint: Pulse.bar);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final level = Beat.read();
+    final phase = Pulse.bar.seconds * 4;
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 1.3
+      ..strokeCap = StrokeCap.round;
+    final middle = size.height / 2;
+    for (var i = 0; i < 5; i++) {
+      final x = size.width * (4 + 4 * i) / 24;
+      final half = (1.4 + (2 - (i - 2).abs()) * 1.3) *
+          (0.8 + level * (0.5 + 0.35 * math.sin(phase - i)));
+      canvas.drawLine(Offset(x, middle - half), Offset(x, middle + half), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_PlayingBars old) => old.color != color;
 }
 
 class _RunFrame extends CustomPainter {

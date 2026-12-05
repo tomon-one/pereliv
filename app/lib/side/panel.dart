@@ -1,17 +1,38 @@
 part of '../side.dart';
 
-class ListsPanel extends StatelessWidget {
-  const ListsPanel({super.key, required this.playback, required this.lists, required this.covers});
+class ListsPanel extends StatefulWidget {
+  const ListsPanel({super.key, required this.playback, required this.lists, required this.covers, this.initialTab = 0});
 
   final Playback playback;
   final Lists lists;
   final Covers covers;
+  final int initialTab;
+
+  @override
+  State<ListsPanel> createState() => _ListsPanelState();
+}
+
+class _ListsPanelState extends State<ListsPanel> {
+  final _queueScroll = SmoothWheel();
+  final _favoritesScroll = SmoothWheel();
+  final _playlistsScroll = SmoothWheel();
+  final _tracksScroll = SmoothWheel();
+
+  @override
+  void dispose() {
+    for (final scroll in [_queueScroll, _favoritesScroll, _playlistsScroll, _tracksScroll]) {
+      scroll.dispose();
+    }
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
+    final ListsPanel(:playback, :lists, :covers, :initialTab) = widget;
     final tone = Tone.of(context);
     final panel = DefaultTabController(
       length: 3,
+      initialIndex: initialTab,
       child: Column(
         children: [
           Padding(
@@ -63,13 +84,15 @@ class ListsPanel extends StatelessWidget {
               builder: (context, _) => TabBarView(
                 children: [
                   _Kept(
-                    child: _QueueTab(playback: playback, covers: covers),
+                    child: _QueueTab(playback: playback, covers: covers, scroll: _queueScroll),
                   ),
                   _Kept(
-                    child: _FavoritesTab(playback: playback, lists: lists, covers: covers),
+                    child: _FavoritesTab(playback: playback, lists: lists, covers: covers, scroll: _favoritesScroll),
                   ),
                   _Kept(
-                    child: _PlaylistsTab(playback: playback, lists: lists, covers: covers),
+                    child: _PlaylistsTab(
+                      playback: playback, lists: lists, covers: covers, scroll: _playlistsScroll, tracksScroll: _tracksScroll,
+                    ),
                   ),
                 ],
               ),
@@ -152,10 +175,11 @@ class _KeptState extends State<_Kept> with AutomaticKeepAliveClientMixin {
 }
 
 class _QueueTab extends StatelessWidget {
-  const _QueueTab({required this.playback, required this.covers});
+  const _QueueTab({required this.playback, required this.covers, required this.scroll});
 
   final Playback playback;
   final Covers covers;
+  final ScrollController scroll;
 
   @override
   Widget build(BuildContext context) {
@@ -164,10 +188,13 @@ class _QueueTab extends StatelessWidget {
     if (queue.isEmpty) return const EmptyNote('Очередь пуста');
     final played = at ?? 0;
     final upcoming = at == null ? queue.length : queue.length - at - 1;
+    final source = playback.source ?? 'библиотеки';
+    final finishing = playback.finishingOutsideSource;
     final first = at == null ? 0 : at + 1;
     // Открывается на играющем, отыгранное — выше, листать вверх (до играющего было 159 строк). Над центром списки идут снизу вверх
     const now = ValueKey('играет');
     return CustomScrollView(
+      controller: scroll,
       center: at == null ? null : now,
       slivers: [
         if (played > 0) ...[
@@ -184,7 +211,7 @@ class _QueueTab extends StatelessWidget {
           ),
         ],
         if (at != null) ...[
-          SliverToBoxAdapter(key: now, child: _section(context, 'Играет из: ${playback.source ?? 'библиотеки'}')),
+          SliverToBoxAdapter(key: now, child: _section(context, finishing ? 'Сейчас играет' : 'Играет из: $source')),
           SliverToBoxAdapter(
             child: _NowCard(playback: playback, track: queue[at], covers: covers),
           ),
@@ -192,7 +219,7 @@ class _QueueTab extends StatelessWidget {
         SliverToBoxAdapter(
           child: _section(
             context,
-            'Дальше',
+            finishing ? 'Дальше из: $source' : 'Дальше',
             meta: '${tracksLabel(upcoming)} · ${duration(_total(queue.skip(first)))}',
             action: upcoming < 2
                 ? null
@@ -240,11 +267,12 @@ class _QueueTab extends StatelessWidget {
 }
 
 class _FavoritesTab extends StatefulWidget {
-  const _FavoritesTab({required this.playback, required this.lists, required this.covers});
+  const _FavoritesTab({required this.playback, required this.lists, required this.covers, required this.scroll});
 
   final Playback playback;
   final Lists lists;
   final Covers covers;
+  final ScrollController scroll;
 
   @override
   State<_FavoritesTab> createState() => _FavoritesTabState();
@@ -286,6 +314,7 @@ class _FavoritesTabState extends State<_FavoritesTab> {
     }
     final present = _present(shown.where(lists.isFavorite), byPath);
     return ListView(
+      controller: widget.scroll,
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -350,11 +379,15 @@ class _FavoritesTabState extends State<_FavoritesTab> {
 }
 
 class _PlaylistsTab extends StatefulWidget {
-  const _PlaylistsTab({required this.playback, required this.lists, required this.covers});
+  const _PlaylistsTab({
+    required this.playback, required this.lists, required this.covers, required this.scroll, required this.tracksScroll,
+  });
 
   final Playback playback;
   final Lists lists;
   final Covers covers;
+  final ScrollController scroll;
+  final ScrollController tracksScroll;
 
   @override
   State<_PlaylistsTab> createState() => _PlaylistsTabState();
@@ -425,6 +458,7 @@ class _PlaylistsTabState extends State<_PlaylistsTab> {
     if (open != null && lists.playlists.contains(open)) return _detail(open);
     final byPath = {for (final t in widget.playback.library) t.path: t};
     return ListView(
+      controller: widget.scroll,
       padding: const EdgeInsets.only(top: 8, bottom: 8),
       children: [
         if (_naming)
@@ -481,6 +515,7 @@ class _PlaylistsTabState extends State<_PlaylistsTab> {
                   start: list.name,
                   onDone: (name) {
                     lists.rename(list, name);
+                    playback.renameSource(source, 'Плейлист «${list.name}»');
                     setState(() => _renaming = false);
                   },
                   onCancel: () => setState(() => _renaming = false),
@@ -557,6 +592,7 @@ class _PlaylistsTabState extends State<_PlaylistsTab> {
               ? const EmptyNote('Пусто: «Добавить треки» или «В плейлист…» в меню трека')
               : order != LibraryOrder.own
               ? ListView(
+                  controller: widget.tracksScroll,
                   children: [
                     for (final (i, track) in present.indexed)
                       _Line(
@@ -573,6 +609,7 @@ class _PlaylistsTabState extends State<_PlaylistsTab> {
                   ],
                 )
               : ReorderableListView.builder(
+                  scrollController: widget.tracksScroll,
                   buildDefaultDragHandles: false,
                   itemCount: list.paths.length,
                   onReorderItem: (from, to) => lists.move(list, from, to),
@@ -600,9 +637,10 @@ class _PlaylistsTabState extends State<_PlaylistsTab> {
 }
 
 class _NameField extends StatefulWidget {
-  const _NameField({this.start = '', required this.onDone, required this.onCancel});
+  const _NameField({this.start = '', this.doneLabel = 'Сохранить', required this.onDone, required this.onCancel});
 
   final String start;
+  final String doneLabel;
   final ValueChanged<String> onDone;
   final VoidCallback onCancel;
 
@@ -629,7 +667,16 @@ class _NameFieldState extends State<_NameField> {
         autofocus: true,
         textInputAction: TextInputAction.done,
         style: const TextStyle(fontSize: 14),
-        decoration: const InputDecoration(isDense: true, hintText: 'Имя плейлиста'),
+        decoration: InputDecoration(
+          isDense: true,
+          hintText: 'Имя плейлиста',
+          suffixIconConstraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+          suffixIcon: IconButton(
+            tooltip: widget.doneLabel,
+            icon: const GlyphIcon(Glyph.check, size: 18),
+            onPressed: () => widget.onDone(_text.text),
+          ),
+        ),
         onSubmitted: widget.onDone,
         onTapOutside: (_) => widget.onCancel(),
       ),
@@ -666,23 +713,7 @@ class _NewTile extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _NameField(onDone: onDone, onCancel: onCancel),
-                  // На телефоне клавиш нет: «Готово» на клавиатуре
-                  if (!onPhone) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      'Enter — создать · Esc — отмена',
-                      style: TextStyle(fontSize: 11, height: 14 / 11, color: tone.faint),
-                    ),
-                  ],
-                ],
-              ),
-            ),
+            Expanded(child: _NameField(doneLabel: 'Создать плейлист', onDone: onDone, onCancel: onCancel)),
           ],
         ),
       ),

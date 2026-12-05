@@ -176,6 +176,7 @@ Future<T?> pickFrom<T>(
   String? title,
   bool top = false,
   BuildContext? anchor,
+  bool scrollable = false,
 }) {
   if (onPhone) return pickInSheet<T>(context, options: options, value: value, title: title, top: top);
   final tone = Tone.of(context);
@@ -186,6 +187,9 @@ Future<T?> pickFrom<T>(
     context,
     at: at,
     minWidth: box.size.width,
+    maxWidth: max(300, box.size.width),
+    initialFocus: value,
+    scrollable: scrollable,
     items: [
       for (final MapEntry(:key, value: label) in options.entries)
         (
@@ -193,7 +197,12 @@ Future<T?> pickFrom<T>(
           Row(
             children: [
               Expanded(
-                child: Text(label, style: TextStyle(fontWeight: key == value ? FontWeight.w600 : FontWeight.w400)),
+                child: Text(
+                  label,
+                  maxLines: scrollable ? 1 : null,
+                  overflow: scrollable ? TextOverflow.ellipsis : null,
+                  style: TextStyle(fontWeight: key == value ? FontWeight.w600 : FontWeight.w400),
+                ),
               ),
               if (key == value) GlyphIcon(Glyph.check, size: 16, color: tone.fg),
             ],
@@ -204,21 +213,27 @@ Future<T?> pickFrom<T>(
 }
 
 /// Меню ПК — на стекле, как прочие окна (D34-12): у showMenu подложка плотная, без размытия.
-/// [items]: значение и строка; значение null — подпись, её не выбрать. Стрелки, Enter, Esc — как у меню.
+/// [items]: значение и строка; null — подпись или разделитель. Стрелки, Enter, Esc — как у меню.
 Future<T?> glassMenu<T>(
   BuildContext context, {
   required Offset at,
   required List<(T?, Widget)> items,
   double minWidth = 0,
   double maxWidth = 300,
-}) => Navigator.of(context).push<T>(_GlassMenu<T>(at, items, minWidth, maxWidth));
+  Map<T, List<(T, Widget)>>? sections,
+  T? initialFocus,
+  bool scrollable = false,
+}) => Navigator.of(context).push<T>(_GlassMenu<T>(at, items, minWidth, maxWidth, sections, initialFocus, scrollable));
 
 class _GlassMenu<T> extends PopupRoute<T> {
-  _GlassMenu(this.at, this.items, this.minWidth, this.maxWidth);
+  _GlassMenu(this.at, this.items, this.minWidth, this.maxWidth, this.sections, this.initialFocus, this.scrollable);
 
   final Offset at;
   final List<(T?, Widget)> items;
   final double minWidth, maxWidth;
+  final Map<T, List<(T, Widget)>>? sections;
+  final T? initialFocus;
+  final bool scrollable;
 
   @override
   Color? get barrierColor => null;
@@ -237,31 +252,93 @@ class _GlassMenu<T> extends PopupRoute<T> {
 
   @override
   Widget buildPage(BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation) {
-    // Первая выбираемая строка — в фокусе: меню сразу ходит стрелками
-    final first = items.indexWhere((item) => item.$1 != null);
-    final rows = [
-      for (final (i, (value, child)) in items.indexed)
-        if (value == null)
-          Container(height: 36, padding: const EdgeInsets.symmetric(horizontal: 12), alignment: Alignment.centerLeft, child: child)
-        else
-          _MenuRow(value: value, autofocus: i == first, child: child),
-    ];
+    final selected = initialFocus == null ? -1 : items.indexWhere((item) => item.$1 == initialFocus);
+    final first = selected < 0 ? items.indexWhere((item) => item.$1 != null) : selected;
+    T? openSection;
+    final contents = StatefulBuilder(builder: (context, setState) {
+      return DefaultTextStyle.merge(
+        style: const TextStyle(fontSize: 14),
+        child: IntrinsicWidth(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final (i, (value, child)) in items.indexed)
+                if (value == null && child is Divider)
+                  child
+                else if (value == null)
+                  Container(height: 36, padding: const EdgeInsets.symmetric(horizontal: 12), alignment: Alignment.centerLeft, child: child)
+                else ...[
+                  if (scrollable && i > 0) const SizedBox(height: 3),
+                  _MenuRow(
+                    key: ValueKey(value),
+                    value: value,
+                    autofocus: i == first,
+                    scrollable: scrollable,
+                    onTap: sections?.containsKey(value) == true
+                        ? () => setState(() => openSection = openSection == value ? null : value)
+                        : null,
+                    child: child,
+                  ),
+                  if (sections?[value] case final options?)
+                    TweenAnimationBuilder<double>(
+                      key: ValueKey(('section', value)),
+                      tween: Tween(begin: 0, end: openSection == value ? 1 : 0),
+                      duration: Tone.of(context).motion && !MediaQuery.disableAnimationsOf(context)
+                          ? menuMotion.duration!
+                          : Duration.zero,
+                      curve: Curves.easeOutCubic,
+                      builder: (context, height, child) => Offstage(
+                        offstage: height == 0,
+                        child: ClipRect(child: Align(alignment: Alignment.topCenter, heightFactor: height, child: child)),
+                      ),
+                      child: ExcludeFocus(
+                        excluding: openSection != value,
+                        child: IgnorePointer(
+                          ignoring: openSection != value,
+                          child: Padding(
+                            padding: const EdgeInsets.only(left: 14),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                for (final (option, label) in options)
+                                  _MenuRow(value: option, autofocus: false, child: label),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+            ],
+          ),
+        ),
+      );
+    });
+    final tone = Tone.of(context);
     return CustomSingleChildLayout(
-      delegate: _MenuPlace(at),
+      delegate: _MenuPlace(at, clampBelow: sections != null || scrollable),
       child: FadeTransition(
         opacity: animation,
         child: ConstrainedBox(
-          constraints: BoxConstraints(minWidth: minWidth.clamp(0, maxWidth), maxWidth: maxWidth),
-          child: Glass(
-            radius: 12,
-            padding: const EdgeInsets.all(4),
-            child: DefaultTextStyle.merge(
-              style: const TextStyle(fontSize: 14),
-              child: IntrinsicWidth(
-                child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: rows),
-              ),
-            ),
+          constraints: BoxConstraints(
+            minWidth: minWidth.clamp(0, maxWidth),
+            maxWidth: maxWidth,
+            maxHeight: scrollable ? 320 : double.infinity,
           ),
+          child: sections == null
+              ? Glass(
+                  radius: 12,
+                  padding: const EdgeInsets.all(4),
+                  child: scrollable ? SingleChildScrollView(primary: false, child: contents) : contents,
+                )
+              : Material(
+                  color: tone.raise.withValues(alpha: 1),
+                  elevation: 8,
+                  surfaceTintColor: Colors.transparent,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: tone.line)),
+                  child: Padding(padding: const EdgeInsets.all(4), child: contents),
+                ),
         ),
       ),
     );
@@ -269,26 +346,48 @@ class _GlassMenu<T> extends PopupRoute<T> {
 }
 
 class _MenuRow<T> extends StatelessWidget {
-  const _MenuRow({required this.value, required this.autofocus, required this.child});
+  const _MenuRow({
+    super.key,
+    required this.value,
+    required this.autofocus,
+    required this.child,
+    this.onTap,
+    this.scrollable = false,
+  });
 
   final T value;
   final bool autofocus;
   final Widget child;
+  final VoidCallback? onTap;
+  final bool scrollable;
 
   @override
   Widget build(BuildContext context) => InkWell(
     autofocus: autofocus,
     borderRadius: BorderRadius.circular(8),
-    onTap: () => Navigator.of(context).pop(value),
+    focusColor: scrollable ? Tone.of(context).hover : null,
+    hoverColor: scrollable ? Tone.of(context).hover : null,
+    onFocusChange: scrollable
+        ? (focused) {
+            if (!focused) return;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!context.mounted) return;
+              Scrollable.ensureVisible(context, alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart);
+              Scrollable.ensureVisible(context, alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd);
+            });
+          }
+        : null,
+    onTap: onTap ?? () => Navigator.of(context).pop(value),
     child: Container(height: 36, padding: const EdgeInsets.symmetric(horizontal: 12), alignment: Alignment.centerLeft, child: child),
   );
 }
 
 /// Меню целиком на экране: не влезает вниз — вверх от точки, вправо — влево.
 class _MenuPlace extends SingleChildLayoutDelegate {
-  const _MenuPlace(this.at);
+  const _MenuPlace(this.at, {this.clampBelow = false});
 
   final Offset at;
+  final bool clampBelow;
 
   static const _margin = 8.0;
 
@@ -299,7 +398,7 @@ class _MenuPlace extends SingleChildLayoutDelegate {
   @override
   Offset getPositionForChild(Size size, Size child) {
     final x = at.dx + child.width > size.width - _margin ? at.dx - child.width : at.dx;
-    final y = at.dy + child.height > size.height - _margin ? at.dy - child.height : at.dy;
+    final y = !clampBelow && at.dy + child.height > size.height - _margin ? at.dy - child.height : at.dy;
     return Offset(
       x.clamp(_margin, max(_margin, size.width - child.width - _margin)),
       y.clamp(_margin, max(_margin, size.height - child.height - _margin)),
@@ -307,7 +406,7 @@ class _MenuPlace extends SingleChildLayoutDelegate {
   }
 
   @override
-  bool shouldRelayout(_MenuPlace old) => old.at != at;
+  bool shouldRelayout(_MenuPlace old) => old.at != at || old.clampBelow != clampBelow;
 }
 
 Future<T?> pickInSheet<T>(

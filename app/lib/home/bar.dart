@@ -633,7 +633,7 @@ class _SeekState extends State<_Seek> {
           thin: true,
           always: widget.always,
           height: double.infinity,
-          wave: playback.playing,
+          wave: playback.playing && !playback.held && !playback.outputLost,
           onChanged: length > 0 ? (v) => setState(() => _dragging = v) : null,
           onChangeEnd: (v) {
             setState(() => _dragging = null);

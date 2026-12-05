@@ -263,6 +263,20 @@ class _SettingsState extends State<_Settings> {
         name: 'Проигрывание',
         icon: Glyph.play,
         rows: [
+          _slideRow(
+            context,
+            icon: Glyph.animation,
+            title: 'Плавный перелив',
+            subtitle: 'Сколько секунд звучат вместе конец трека и начало следующего',
+            slider: LineSlider(
+              value: playback.blend,
+              max: 12,
+              divisions: 12,
+              always: narrow,
+              onChanged: (v) => playback.blend = v,
+            ),
+            shown: playback.blend == 0 ? 'выкл.' : '${playback.blend.round()} с',
+          ),
           _toggle(
             'Выравнивать громкость',
             playback.leveling,
@@ -552,6 +566,10 @@ class _SettingsState extends State<_Settings> {
               resetAll: widget.resetAll,
             ),
           ),
+          const _Find(
+            words: 'перелив версия сборка лицензии исходники gpl авторские права',
+            child: _Signature(),
+          ),
         ],
       ),
     ];
@@ -659,9 +677,15 @@ class _SettingsState extends State<_Settings> {
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: tone.fg),
                 );
                 final back = Knob(icon: Glyph.back, tip: 'Назад', onTap: () => Navigator.maybePop(context));
-                // Закреплены внизу; при поиске и клавиатуре не нужны.
+                // Кнопка закреплена внизу, пока не открыт поиск с клавиатурой.
                 final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
-                final foot = q.isNotEmpty || keyboard ? const SizedBox.shrink() : _Signature(quit: widget.quit);
+                final quit = widget.quit;
+                final foot = q.isNotEmpty || keyboard || quit == null
+                    ? const SizedBox.shrink()
+                    : Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: TextButton(onPressed: quit, child: const Text('Закрыть плеер')),
+                      );
                 final switcher = AnimatedSwitcher(
                   duration: const Duration(milliseconds: 150),
                   layoutBuilder: (current, previous) => Stack(fit: StackFit.expand, children: [...previous, ?current]),
@@ -869,9 +893,7 @@ class _Chip extends StatelessWidget {
 }
 
 class _Signature extends StatelessWidget {
-  const _Signature({this.quit});
-
-  final Future<void> Function()? quit;
+  const _Signature();
 
   @override
   Widget build(BuildContext context) {
@@ -881,12 +903,6 @@ class _Signature extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // В уведомлении места нет.
-          if (quit case final quit?)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: TextButton(onPressed: quit, child: const Text('Закрыть плеер')),
-            ),
           Text(
             'Перелив $appVersion · сборка $appBuild',
             textAlign: TextAlign.center,

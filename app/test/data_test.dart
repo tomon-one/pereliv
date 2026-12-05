@@ -138,6 +138,7 @@ void main() {
                 context,
                 playback,
                 data: DataPlace(folder: system, beside: beside),
+                quit: () async {},
                 collected: [
                   Collected('Обложки', 'заново', () => done.add('обложки'), on: true),
                   Collected('Избранное', 'не вернуть', () => done.add('избранное'), lost: true),
@@ -152,10 +153,15 @@ void main() {
     );
     await tester.tap(find.text('открыть'));
     await tester.pumpAndSettle();
+    expect(find.text('Закрыть плеер'), findsOneWidget);
+    expect(find.text('Лицензии и исходники'), findsNothing);
     // Настройки — вкладками: открыть раздел
     await tester.tap(find.text('Данные плеера').first);
     await tester.pumpAndSettle();
     expect(find.textContaining(system.path), findsOneWidget);
+    expect(find.text('Собрано задолго до рассвета'), findsOneWidget);
+    expect(find.text('Лицензии и исходники'), findsOneWidget);
+    expect(find.text('Закрыть плеер'), findsOneWidget);
 
     await tester.tap(find.text('Сбросить накопленное…'));
     await tester.pumpAndSettle();

@@ -123,7 +123,11 @@ class _PlayerKeys extends StatelessWidget {
       for (final k in playerKeys(playback, lists: lists, find: find))
         for (final key in k.keys) key: _KeyIntent(k.run),
     },
-    child: Actions(actions: {_KeyIntent: _KeyAction()}, child: child),
+    child: Actions(
+      actions: {_KeyIntent: _KeyAction()},
+      // После клика мимо поля фокус возвращается сюда, внутри клавиш плеера.
+      child: FocusScope(child: child),
+    ),
   );
 }
 
@@ -219,7 +223,7 @@ class _MoveAction extends Action<_MoveIntent> {
     if (from == null || here == null) return null;
     // Внутри библиотеки — сперва по её плиткам и строкам: кнопка порядка над сеткой «ближе» соседней плитки,
     // и стрелка уводила из библиотеки. Наружу — только когда в эту сторону плиток нет
-    final library = from.ancestors.where((n) => n.debugLabel == _stopLabel).firstOrNull;
+    final library = from.ancestors.whereType<_LibraryFocusNode>().firstOrNull;
     final best = (library == null ? null : _nearest(_targets(library), from, here, intent)) ??
         _nearest(_targets(area), from, here, intent);
     final context = best?.context;
@@ -261,7 +265,7 @@ class _MoveAction extends Action<_MoveIntent> {
 
   /// Цели стрелок: самые внешние (сердце внутри плитки не цель); остановка библиотеки — не деталь.
   static Iterable<FocusNode> _targets(FocusNode area) {
-    bool target(FocusNode n) => n.canRequestFocus && n is! FocusScopeNode && n.debugLabel != _stopLabel;
+    bool target(FocusNode n) => n.canRequestFocus && n is! FocusScopeNode && n is! _LibraryFocusNode;
     return area.descendants.where((node) {
       if (!target(node)) return false;
       for (final up in node.ancestors) {
@@ -310,7 +314,7 @@ class _LibraryStop extends StatefulWidget {
 }
 
 class _LibraryStopState extends State<_LibraryStop> {
-  final _stop = FocusNode(debugLabel: _stopLabel);
+  final _stop = _LibraryFocusNode();
 
   @override
   void dispose() {
@@ -357,7 +361,9 @@ class _LibraryStopState extends State<_LibraryStop> {
   );
 }
 
-const _stopLabel = 'остановка библиотеки';
+class _LibraryFocusNode extends FocusNode {
+  _LibraryFocusNode() : super(debugLabel: 'остановка библиотеки');
+}
 
 class _LeaveIntent extends Intent {
   const _LeaveIntent({required this.forward});

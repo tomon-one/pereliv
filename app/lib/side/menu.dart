@@ -1,23 +1,35 @@
 part of '../side.dart';
 
+typedef _TrackAction = (String, Glyph, String);
+
+const _queueActions = <_TrackAction>[
+  ('next', Glyph.playNext, 'Играть следующим'),
+  ('last', Glyph.playLast, 'В конец очереди'),
+];
+
 /// Меню трека: на телефоне шторка снизу, на ПК — у курсора.
 Future<void> showTrackMenu(BuildContext context, Offset at, Track track, Lists lists, {Covers? covers}) async {
   final editing = TrackEditing.maybeOf(context);
   final put = editing?.put;
-  final actions = <(String, Glyph, String)>[
-    if (put != null) ...[('next', Glyph.playNext, 'Играть следующим'), ('last', Glyph.playLast, 'В конец очереди')],
-    ('playlist', Glyph.playlistAdd, 'В плейлист…'),
-    if (editing != null) ('edit', Glyph.edit, 'Изменить трек…'),
-    if (editing?.folder?.call() ?? false) ('folder', Glyph.folderOpen, 'Показать в папке'),
-    if (editing?.remove != null) ('remove', Glyph.trash, 'Удалить файл…'),
-    if (Net.shops && Net.on) ('shop', Glyph.store, 'Где поддержать исполнителя'),
+  final favorite = lists.isFavorite(track.path);
+  final groups = <List<_TrackAction>>[
+    if (editing != null) [('edit', Glyph.edit, 'Изменить трек…')],
+    [
+      if (!onPhone)
+        ('favorite', favorite ? Glyph.heartFull : Glyph.heart, favorite ? 'Убрать из избранного' : 'В избранное'),
+      ('playlist', Glyph.playlistAdd, 'В плейлист…'),
+      if (put != null) ('queue', Glyph.playlist, 'Очередь'),
+      if (editing?.folder?.call() ?? false) ('folder', Glyph.folderOpen, 'Показать в папке'),
+      if (Net.shops && Net.on) ('shop', Glyph.store, 'Где поддержать исполнителя'),
+    ],
+    if (editing?.remove != null) [('remove', Glyph.trash, 'Удалить файл…')],
   ];
   final choice = onPhone
       ? await showGlassSheet<String>(
           context,
-          builder: (context) => _TrackSheet(track: track, lists: lists, covers: covers, actions: actions),
+          builder: (context) => _TrackSheet(track: track, lists: lists, covers: covers, groups: groups),
         )
-      : await _trackPopup(context, at, track, lists, actions);
+      : await _trackPopup(context, at, [track.title, ?track.info.artist].join(' — '), groups);
   if (!context.mounted) return;
   switch (choice) {
     case 'favorite':
@@ -75,57 +87,87 @@ Future<void> showInFolder(String path) async {
 Future<String?> _trackPopup(
   BuildContext context,
   Offset at,
-  Track track,
-  Lists lists,
-  List<(String, Glyph, String)> actions,
+  String title,
+  List<List<_TrackAction>> groups,
 ) {
   final tone = Tone.of(context);
-  final favorite = lists.isFavorite(track.path);
+  (String, Widget) row(_TrackAction action) {
+    final (value, icon, label) = action;
+    final danger = value == 'remove' ? tone.bad : null;
+    return (
+      value,
+      Row(
+        children: [
+          GlyphIcon(icon, size: 18, color: danger ?? tone.mute),
+          const SizedBox(width: 12),
+          Expanded(child: Text(label, style: TextStyle(color: danger))),
+          if (value == 'queue')
+            RotatedBox(quarterTurns: 1, child: GlyphIcon(Glyph.chevron, size: 14, color: tone.mute)),
+        ],
+      ),
+    );
+  }
+
   return glassMenu<String>(
     context,
     at: at,
     minWidth: 220,
+    sections: {'queue': _queueActions.map(row).toList()},
     items: [
       (
         null,
         Text(
-          [track.title, ?track.info.artist].join(' — '),
+          title,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(fontSize: 12, color: tone.mute),
         ),
       ),
-      for (final (value, icon, label) in [
-        ('favorite', favorite ? Glyph.heartFull : Glyph.heart, favorite ? 'Убрать из избранного' : 'В избранное'),
-        ...actions,
-      ])
-        (
-          value,
-          Row(
-            children: [
-              GlyphIcon(icon, size: 18, color: tone.mute),
-              const SizedBox(width: 12),
-              Expanded(child: Text(label)),
-            ],
-          ),
-        ),
+      for (final (i, group) in groups.indexed) ...[
+        if (i != 0) (null, Divider(height: 8, indent: 8, endIndent: 8, color: tone.line)),
+        ...group.map(row),
+      ],
     ],
   );
 }
 
-class _TrackSheet extends StatelessWidget {
-  const _TrackSheet({required this.track, required this.lists, required this.covers, required this.actions});
+class _TrackSheet extends StatefulWidget {
+  const _TrackSheet({required this.track, required this.lists, required this.covers, required this.groups});
 
   final Track track;
   final Lists lists;
   final Covers? covers;
-  final List<(String, Glyph, String)> actions;
+  final List<List<_TrackAction>> groups;
+
+  @override
+  State<_TrackSheet> createState() => _TrackSheetState();
+}
+
+class _TrackSheetState extends State<_TrackSheet> {
+  bool _queueOpen = false;
 
   @override
   Widget build(BuildContext context) {
     final tone = Tone.of(context);
-    final covers = this.covers;
+    final track = widget.track;
     final under = underOf(track);
+    Widget tile(_TrackAction action) {
+      final (value, icon, label) = action;
+      final danger = value == 'remove' ? tone.bad : null;
+      final queue = value == 'queue';
+      return Semantics(
+        expanded: queue ? _queueOpen : null,
+        child: ListTile(
+          leading: GlyphIcon(icon, color: danger),
+          title: Text(label, style: TextStyle(fontSize: 15, color: danger)),
+          trailing: queue
+              ? RotatedBox(quarterTurns: _queueOpen ? 3 : 1, child: GlyphIcon(Glyph.chevron, size: 16, color: tone.mute))
+              : null,
+          onTap: queue ? () => setState(() => _queueOpen = !_queueOpen) : () => Navigator.pop(context, value),
+        ),
+      );
+    }
+
     return SafeArea(
       top: false,
       child: Padding(
@@ -140,21 +182,24 @@ class _TrackSheet extends StatelessWidget {
                   children: [
                     SizedBox.square(
                       dimension: 52,
-                      child: CoverImage(path: track.path, title: track.title, covers: covers, size: 52),
+                      child: CoverImage(path: track.path, title: track.title, covers: widget.covers, size: 52),
                     ),
                     const SizedBox(width: 14),
                     Expanded(child: TwoLines(track.title, under, size: 16, underSize: 13, weight: FontWeight.w600)),
-                    Heart(path: track.path, lists: lists, size: 24),
+                    Heart(path: track.path, lists: widget.lists, size: 24),
                   ],
                 ),
               ),
               Divider(height: 24, color: tone.line),
-              for (final (value, icon, label) in actions)
-                ListTile(
-                  leading: GlyphIcon(icon),
-                  title: Text(label, style: const TextStyle(fontSize: 15)),
-                  onTap: () => Navigator.pop(context, value),
-                ),
+              for (final (i, group) in widget.groups.indexed) ...[
+                if (i != 0) Divider(height: 12, indent: 12, endIndent: 12, color: tone.line),
+                for (final action in group) ...[
+                  tile(action),
+                  if (action.$1 == 'queue' && _queueOpen)
+                    for (final option in _queueActions)
+                      Padding(padding: const EdgeInsets.only(left: 16), child: tile(option)),
+                ],
+              ],
             ],
           ),
         ),
@@ -253,7 +298,7 @@ class _ToPlaylistState extends State<_ToPlaylist> {
     );
     return GlassWindow(
       body: body,
-      action: FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Готово')),
+      action: _naming ? null : FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Готово')),
       phoneAction: false,
     );
   }

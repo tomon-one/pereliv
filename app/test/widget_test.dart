@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pereliv/edit.dart' show TrackEditing;
 import 'package:pereliv/engine.dart';
 import 'package:pereliv/kit.dart';
 import 'package:pereliv/library.dart';
@@ -12,6 +13,7 @@ import 'package:pereliv/playback.dart';
 import 'package:pereliv/screen.dart';
 import 'package:pereliv/settings.dart' show showLicenses;
 import 'package:pereliv/shapes.dart';
+import 'package:pereliv/side.dart' show showTrackMenu;
 
 import 'glyph_finder.dart';
 
@@ -156,6 +158,63 @@ void main() {
     await tester.pumpAndSettle();
     await tester.sendKeyEvent(LogicalKeyboardKey.space);
     expect(playback.playing, isFalse);
+  });
+
+  testWidgets('пробел управляет воспроизведением после клика мимо поля поиска', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('pereliv-space-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final playback = Playback(sound: FakeSound(), memory: File('${dir.path}/s.json'))
+      ..setLibrary([_track('Первая', 'Кто-то', 'А')])
+      ..playAt(0);
+    await tester.pumpWidget(
+      MaterialApp(home: HomeScreen(playback: playback, covers: Covers((_) async => null), lists: _lists())),
+    );
+    await tester.tap(find.byTooltip('Поиск по библиотеке (Ctrl+F)'));
+    await tester.pumpAndSettle();
+    final field = tester.widget<TextField>(find.byType(TextField));
+    expect(field.focusNode!.hasFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space, character: ' ');
+    expect(playback.playing, isTrue);
+    final inBar = find.descendant(of: find.byType(PlayerBar), matching: find.text('Первая'));
+    await tester.tap(inBar, kind: PointerDeviceKind.mouse);
+    await tester.pumpAndSettle();
+    expect(field.focusNode!.hasFocus, isFalse);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    expect(playback.playing, isFalse);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    expect(playback.playing, isTrue);
+  });
+
+  testWidgets('удаление играющего файла сразу включает следующий трек', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('pereliv-delete-playing-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/playing.flac')..createSync();
+    final track = Track(path: file.path, modified: 0, size: 0, info: const TrackInfo(title: 'Играющий'));
+    final next = _track('Следующий', 'Кто-то', 'А');
+    final playback = Playback(sound: FakeSound(), memory: File('${dir.path}/s.json'))
+      ..setLibrary([track, next])
+      ..eraseNow = true
+      ..playAt(0);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: HomeScreen(playback: playback, covers: Covers((_) async => null), lists: _lists(), onEdited: (_) {}),
+      ),
+    );
+    final context = tester.element(find.byType(PlayerBar));
+    late Future<void> removing;
+    await tester.runAsync(() async {
+      removing = TrackEditing.maybeOf(context)!.remove!(context, track);
+    });
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Удалить'));
+      await removing.timeout(const Duration(seconds: 5));
+    });
+    await tester.pumpAndSettle();
+    expect(file.existsSync(), isFalse);
+    expect(playback.current, next);
+    expect(playback.playing, isTrue);
+    expect(playback.queue, [next]);
   });
 
   testWidgets('клавиши — по месту на клавиатуре: любая раскладка и Caps Lock', (tester) async {
@@ -335,6 +394,43 @@ void main() {
     expect(find.byType(TextField), findsOneWidget);
   });
 
+  testWidgets('переход к играющему треку с пустым и заполненным поиском', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('pereliv-show-playing-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final playback = Playback(sound: FakeSound(), memory: File('${dir.path}/s.json'))
+      ..setLibrary([for (var i = 0; i < 48; i++) _track('Песня $i', i.isEven ? 'Первый' : 'Второй', 'А')])
+      ..order = LibraryOrder.own
+      ..view = LibraryView.listening
+      ..playAt(24);
+    await tester.pumpWidget(
+      MaterialApp(home: HomeScreen(playback: playback, covers: Covers((_) async => null), lists: _lists())),
+    );
+    await tester.tap(find.byTooltip('Поиск по библиотеке (Ctrl+F)'));
+    await tester.pumpAndSettle();
+    tester.widget<ReorderableListView>(find.byType(ReorderableListView)).scrollController!.jumpTo(0);
+    await tester.pumpAndSettle();
+
+    final title = find.text('Песня 24');
+    final inBar = find.descendant(of: find.byType(PlayerBar), matching: title);
+    Future<void> showPlaying() async {
+      expect(title.hitTestable(), findsOneWidget);
+      await tester.tap(inBar);
+      await tester.pumpAndSettle();
+      expect(title.hitTestable(), findsNWidgets(2));
+    }
+
+    await showPlaying();
+    expect(find.byType(TextField), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'Первый');
+    await tester.pumpAndSettle();
+    await showPlaying();
+    expect(find.widgetWithText(TextField, 'Первый'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'Второй');
+    await tester.pumpAndSettle();
+    await showPlaying();
+    expect(find.byType(TextField), findsNothing);
+  });
+
   testWidgets('«Прослушивание»: широкое — обложка и список, узкое — только список', (tester) async {
     final dir = Directory.systemTemp.createTempSync('pereliv-listen-');
     addTearDown(() => dir.deleteSync(recursive: true));
@@ -497,6 +593,7 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MaterialApp(
+        theme: ThemeData(extensions: [Tone.dark.copyWith(motion: true)]),
         home: HomeScreen(playback: playback, covers: Covers((_) async => null), lists: lists),
       ),
     );
@@ -512,9 +609,47 @@ void main() {
     await tester.tap(find.text('Вторая'), buttons: kSecondaryButton);
     await tester.pumpAndSettle();
     expect(find.text('Показать в папке'), findsOneWidget);
+    final edit = find.text('Изменить трек…');
+    final playlist = find.text('В плейлист…');
+    expect(tester.getBottomLeft(edit).dy, lessThan(tester.getTopLeft(playlist).dy));
+    expect(find.text('Играть следующим'), findsNothing);
+    final queueMenu = find.text('Очередь');
+    final queuePosition = tester.getCenter(queueMenu);
+    final below = find.text('Показать в папке');
+    final closedY = tester.getCenter(below).dy;
+    await tester.tap(queueMenu);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 35));
+    expect(tester.getCenter(queueMenu), queuePosition);
+    expect(edit, findsOneWidget);
     expect(find.text('Играть следующим'), findsOneWidget);
+    final openingY = tester.getCenter(below).dy;
+    await tester.pumpAndSettle();
+    final openY = tester.getCenter(below).dy;
+    expect(openingY, inExclusiveRange(closedY, openY));
+    await tester.tap(queueMenu);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 35));
+    expect(tester.getCenter(below).dy, inExclusiveRange(closedY, openY));
+    await tester.pumpAndSettle();
+    expect(find.text('Играть следующим'), findsNothing);
+    await tester.tap(queueMenu);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('В конец очереди'));
+    await tester.pumpAndSettle();
+    expect(playback.queue.last.title, 'Вторая');
+    final menu = showTrackMenu(
+      tester.element(find.byType(PlayerBar)), const Offset(300, 790), playback.library[1], lists,
+    );
+    await tester.pumpAndSettle();
+    final closedNearEdge = tester.getCenter(queueMenu).dy;
+    await tester.tap(queueMenu);
+    await tester.pumpAndSettle();
+    expect(closedNearEdge - tester.getCenter(queueMenu).dy, closeTo(72, 0.1));
+    expect(tester.getBottomLeft(below).dy, lessThan(800));
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
+    await menu;
     playback.showFolder = false;
     await tester.tap(find.text('Вторая'), buttons: kSecondaryButton);
     await tester.pumpAndSettle();
@@ -530,7 +665,7 @@ void main() {
     await tester.tap(find.text('Новый плейлист'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'Вечер');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.tap(find.byTooltip('Создать плейлист'));
     await tester.pumpAndSettle();
     expect(find.text('Вечер'), findsOneWidget);
     expect(byGlyph(Glyph.check), findsOneWidget);
@@ -566,12 +701,15 @@ void main() {
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
     expect(lists.playlists.map((l) => l.name), ['Вечер', 'Ночь']);
+    playback.playList([playback.library.first], 'Плейлист «Ночь»');
     await tester.tap(find.byTooltip('Переименовать'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'Ночная поездка');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
     expect(lists.playlists.last.name, 'Ночная поездка');
+    expect(playback.source, 'Плейлист «Ночная поездка»');
+    expect(playback.playing, isTrue);
     await tester.tap(find.text('Удалить'));
     await tester.pumpAndSettle();
     expect(find.text('Удалить «Ночная поездка»?'), findsOneWidget);
@@ -584,6 +722,14 @@ void main() {
     await tester.tap(find.text('Удалить').last);
     await tester.pumpAndSettle();
     expect(lists.playlists.map((l) => l.name), ['Вечер']);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Управление плейлистами'), findsNothing);
+    await tester.tap(find.byTooltip('Очередь, избранное и плейлисты (Q)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Плейлисты'));
+    await tester.pumpAndSettle();
+    expect(find.text('Новый плейлист').hitTestable(), findsOneWidget);
   });
 
   testWidgets('«Добавить треки»: галочка — сразу в плейлисте, снята — убран; поиск', (tester) async {
@@ -741,10 +887,57 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('В плейлист…'), findsOneWidget);
     expect(find.byTooltip('В избранное'), findsOneWidget);
+    expect(find.text('Играть следующим'), findsNothing);
+    await tester.tap(find.text('Очередь'));
+    await tester.pumpAndSettle();
+    expect(find.text('Играть следующим'), findsOneWidget);
+    expect(find.text('В конец очереди'), findsOneWidget);
+    expect(find.text('В плейлист…'), findsOneWidget);
+    await tester.tap(find.text('Очередь'));
+    await tester.pumpAndSettle();
+    expect(find.text('Играть следующим'), findsNothing);
     // Шторку закрывает свайп вниз
     await tester.fling(find.text('В плейлист…'), const Offset(0, 400), 1500);
     await tester.pumpAndSettle();
     expect(find.text('В плейлист…'), findsNothing);
+  });
+
+  testWidgets('меню трека: удаление внизу, красным и с подтверждением на ПК и телефоне', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('pereliv-remove-menu-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    addTearDown(() => onPhone = false);
+    final playback = Playback(sound: FakeSound(), memory: File('${dir.path}/s.json'))
+      ..setLibrary([_track('Первая', 'Кто-то', 'А')]);
+    final lists = Lists(File('${dir.path}/lists.json'));
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final phone in [false, true]) {
+      onPhone = phone;
+      tester.view.physicalSize = phone ? const Size(392, 894) : const Size(1280, 800);
+      await tester.pumpWidget(
+        MaterialApp(
+          key: ValueKey(phone),
+          home: HomeScreen(playback: playback, covers: Covers((_) async => null), lists: lists, onEdited: (_) {}),
+        ),
+      );
+      final track = find.text('Первая');
+      if (phone) {
+        await tester.longPress(track);
+      } else {
+        await tester.tap(track, buttons: kSecondaryButton);
+      }
+      await tester.pumpAndSettle();
+      final remove = find.text('Удалить файл…');
+      expect(tester.widget<Text>(remove).style?.color, Tone.of(tester.element(remove)).bad);
+      expect(tester.getTopLeft(remove).dy, greaterThan(tester.getBottomLeft(find.text('Очередь')).dy));
+      await tester.tap(remove);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(find.text('Удалить файл?'), findsOneWidget);
+      await tester.tap(find.text('Отмена'));
+      await tester.pumpAndSettle();
+    }
   });
 
   testWidgets('настройки: высота строки, перенос брошенного, перечитать теги', (tester) async {
@@ -770,7 +963,7 @@ void main() {
     await tester.tap(find.byTooltip('Настройки'));
     await tester.pumpAndSettle();
     // Настройки — вкладками: открыть раздел
-    await tester.tap(find.text('Библиотека').first);
+    await tester.tap(find.text('Библиотека').hitTestable());
     await tester.pumpAndSettle();
     await tester.tap(find.text('Переносить файлы, брошенные в окно'));
     await tester.pump();
@@ -813,7 +1006,7 @@ void main() {
     );
     await tester.tap(find.byTooltip('Настройки'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Библиотека').first);
+    await tester.tap(find.text('Библиотека').hitTestable());
     await tester.pumpAndSettle();
     expect(find.text('Переносить файлы, брошенные в окно'), findsOneWidget);
     await tester.restartAndRestore();
@@ -853,7 +1046,7 @@ void main() {
     );
     await tester.tap(find.byTooltip('Настройки'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Библиотека').first);
+    await tester.tap(find.text('Библиотека').hitTestable());
     await tester.pumpAndSettle();
     expect(find.text('Не прочитались: 1'), findsOneWidget);
     unreadableFiles.value = const [];
@@ -861,7 +1054,7 @@ void main() {
     expect(find.text('Не прочитались: 1'), findsNothing);
   });
 
-  testWidgets('стрелки в окне обычного размера: по плиткам библиотеки, а не на кнопки над ней', (tester) async {
+  testWidgets('стрелки по плиткам библиотеки и строкам без отладочной метки, как в релизе', (tester) async {
     tester.view.physicalSize = const Size(1280, 720);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -875,13 +1068,20 @@ void main() {
       ),
     );
     await tester.pump();
+    final libraryStop = find.byWidgetPredicate(
+      (widget) => widget is Focus && widget.focusNode?.debugLabel == 'остановка библиотеки',
+    );
+    tester.widget<Focus>(libraryStop).focusNode!.debugLabel = null;
     String? focused() => FocusManager.instance.primaryFocus?.debugLabel;
-    var steps = 0;
-    while (focused() != 'Трек 1' && steps++ < 30) {
-      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-      await tester.pump();
+    Future<void> focusFirstTrack() async {
+      for (var steps = 0; focused() != 'Трек 1' && steps < 30; steps++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+      }
+      expect(focused(), 'Трек 1');
     }
-    expect(focused(), 'Трек 1');
+
+    await focusFirstTrack();
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     await tester.pump();
     expect(focused(), 'Трек 2');
@@ -889,6 +1089,21 @@ void main() {
     await tester.pump();
     expect(focused(), startsWith('Трек '));
     expect(focused(), isNot('Трек 2'));
+
+    playback.view = LibraryView.listening;
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await focusFirstTrack();
+    for (final (key, title) in [
+      (LogicalKeyboardKey.arrowDown, 'Трек 2'),
+      (LogicalKeyboardKey.arrowDown, 'Трек 3'),
+      (LogicalKeyboardKey.arrowUp, 'Трек 2'),
+    ]) {
+      await tester.sendKeyEvent(key);
+      await tester.pump();
+      expect(focused(), title);
+    }
   });
 
   testWidgets('клавиатура: Tab по областям, библиотека — одна остановка, стрелки по плиткам, Enter — играть, Esc', (
@@ -948,6 +1163,112 @@ void main() {
     expect(sound.log.last, startsWith('seek /m/Первая.flac 5'));
   });
 
+  testWidgets('выбор плейлиста над треками открывает его порядок и очередь', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 800);
+    addTearDown(tester.view.reset);
+    final dir = Directory.systemTemp.createTempSync('pereliv-source-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final tracks = [
+      _track('Первая', 'Кто-то', 'А'),
+      _track('Вторая', 'Кто-то', 'А'),
+      _track('Третья', 'Кто-то', 'А'),
+      for (var i = 4; i <= 12; i++) _track('Трек $i', 'Кто-то', 'А'),
+    ];
+    final playback = Playback(sound: FakeSound(), memory: File('${dir.path}/s.json'))..setLibrary(tracks)..order = LibraryOrder.own;
+    final lists = Lists(File('${dir.path}/lists.json'));
+    final playlist = lists.create('Вечер');
+    lists.toggleIn(playlist, tracks[2].path);
+    lists.toggleIn(playlist, tracks[0].path);
+    await tester.pumpWidget(
+      MaterialApp(home: HomeScreen(playback: playback, covers: Covers((_) async => null), lists: lists)),
+    );
+    await tester.tap(find.text('Библиотека'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Вечер'));
+    await tester.pumpAndSettle();
+    expect(find.text('Вторая'), findsNothing);
+    expect(playback.current, isNull);
+    expect(playback.queue, [tracks[2], tracks[0]]);
+    await tester.tap(find.text('Первая'));
+    expect(playback.source, 'Плейлист «Вечер»');
+    expect(playback.queue, [tracks[2], tracks[0]]);
+    expect(playback.current, tracks[0]);
+    playback.view = LibraryView.listening;
+    await tester.pumpAndSettle();
+    expect(find.text('Вторая'), findsNothing);
+    final selector = tester.getCenter(find.text('Вечер'));
+    expect(selector.dx, greaterThan(640));
+    expect(selector.dy, lessThan(tester.getTopLeft(find.text('Третья')).dy));
+    final order = find.text('Как в плейлисте');
+    expect(order, findsOneWidget);
+    expect(find.text('2 трека'), findsOneWidget);
+    final orderPosition = tester.getTopLeft(order);
+    final firstRow = find.descendant(of: find.byType(HoldMenu), matching: find.text('Первая'));
+    final trackLeft = tester.getTopLeft(firstRow).dx;
+    await tester.tap(find.text('Третья'));
+    expect(playback.current, tracks[2]);
+    await tester.tap(find.text('Вечер'));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.text('Вечер'), findsOneWidget);
+    expect(find.text('Вторая'), findsNothing);
+    await tester.tap(find.text('Вечер'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Библиотека'));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(find.text('Библиотека')).dy, selector.dy);
+    expect(find.text('Вторая'), findsOneWidget);
+    expect(tester.getTopLeft(firstRow).dx, trackLeft);
+    expect(tester.getTopLeft(find.text('Свой')), orderPosition);
+    expect(find.text('12 треков'), findsOneWidget);
+    expect(playback.current, tracks[2]);
+    expect(playback.source, isNull);
+    expect(playback.queue, tracks);
+  });
+
+  testWidgets('источник без плейлистов и меню с длинным списком', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1000, 620);
+    addTearDown(tester.view.reset);
+    final dir = Directory.systemTemp.createTempSync('pereliv-many-sources-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final playback = Playback(sound: FakeSound(), memory: File('${dir.path}/s.json'))
+      ..setLibrary([_track('Трек', 'Кто-то', 'А')])
+      ..view = LibraryView.listening;
+    final lists = Lists(File('${dir.path}/lists.json'));
+    await tester.pumpWidget(
+      MaterialApp(home: HomeScreen(playback: playback, covers: Covers((_) async => null), lists: lists)),
+    );
+    final source = find.text('Библиотека');
+    await tester.tap(source);
+    await tester.pumpAndSettle();
+    expect(source, findsOneWidget);
+    for (var i = 1; i <= 20; i++) {
+      lists.create('Плейлист $i');
+    }
+    await tester.pumpAndSettle();
+    await tester.tap(source);
+    await tester.pumpAndSettle();
+    final last = find.text('Плейлист 20');
+    expect(last.hitTestable(), findsNothing);
+    final menu = find.byType(SingleChildScrollView).hitTestable();
+    expect(tester.getSize(menu).height, lessThanOrEqualTo(320));
+    await tester.drag(menu, const Offset(0, -600));
+    await tester.pumpAndSettle();
+    await tester.tap(last.hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text('Плейлист пуст'), findsOneWidget);
+    expect(find.text('0 треков'), findsOneWidget);
+    await tester.tap(last);
+    await tester.pumpAndSettle();
+    expect(last.hitTestable(), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(last, findsOneWidget);
+  });
+
   testWidgets('очередь открывается на играющем: отыгранное выше, до него листать вверх', (tester) async {
     final dir = Directory.systemTemp.createTempSync('pereliv-queue-');
     addTearDown(() => dir.deleteSync(recursive: true));
@@ -964,6 +1285,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('ИГРАЕТ ИЗ').hitTestable(), findsOneWidget);
     expect(find.text('ОТЫГРАНО').hitTestable(), findsNothing);
+    final queue = find.byType(CustomScrollView).hitTestable();
+    final scroll = tester.widget<CustomScrollView>(queue).controller!;
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    final point = tester.getCenter(queue);
+    await mouse.addPointer(location: point);
+    await tester.sendEventToBinding(PointerScrollEvent(position: point, scrollDelta: const Offset(0, 100)));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(scroll.offset, inExclusiveRange(0, 100));
+    await tester.pumpAndSettle();
+    expect(scroll.offset, 100);
+    scroll.jumpTo(0);
+    await mouse.removePointer();
+    await tester.pump();
     // Вверх — недавно отыгранное, по порядку
     await tester.drag(find.textContaining('ИГРАЕТ ИЗ'), const Offset(0, 300));
     await tester.pumpAndSettle();

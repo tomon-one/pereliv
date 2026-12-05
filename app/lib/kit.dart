@@ -1,6 +1,6 @@
 import 'dart:async' show Timer;
 import 'dart:io' show Platform;
-import 'dart:math' show exp, max, min, pi, pow, sin;
+import 'dart:math' show cos, exp, max, min, pi, pow, sin;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/gestures.dart';
@@ -166,13 +166,22 @@ class _MenuIntent extends Intent {
 
 /// Tab приводит фокус, кольцо видно только при клавишах (мышь его не зажигает). Обе null — деталь недоступна.
 class KeyTarget extends StatefulWidget {
-  const KeyTarget({super.key, required this.child, this.onActivate, this.onMenu, this.radius = 8, this.label});
+  const KeyTarget({
+    super.key,
+    required this.child,
+    this.onActivate,
+    this.onMenu,
+    this.radius = 8,
+    this.label,
+    this.ringGap,
+  });
 
   final Widget child;
   final VoidCallback? onActivate;
   final void Function(Offset at)? onMenu;
 
   final double radius;
+  final double? ringGap;
 
   final String? label;
 
@@ -215,6 +224,8 @@ class _KeyTargetState extends State<KeyTarget> {
     final onActivate = widget.onActivate;
     final onMenu = widget.onMenu;
     final tone = Tone.of(context);
+    final gap = widget.ringGap;
+    const ringWidth = 2.0;
     return FocusableActionDetector(
       enabled: onActivate != null || onMenu != null,
       focusNode: _focus,
@@ -230,7 +241,15 @@ class _KeyTargetState extends State<KeyTarget> {
         position: DecorationPosition.foreground,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(widget.radius),
-          border: _ring ? Border.all(color: tone.fg.withValues(alpha: 0.85), width: 2) : null,
+          border: _ring
+              ? Border.all(
+                  color: tone.fg.withValues(alpha: 0.85),
+                  width: ringWidth,
+                  strokeAlign: gap == null
+                      ? BorderSide.strokeAlignInside
+                      : BorderSide.strokeAlignOutside + 2 * gap / ringWidth,
+                )
+              : null,
         ),
         child: widget.child,
       ),
@@ -794,10 +813,15 @@ abstract final class Beat {
   static double _shown = 0;
   static double _top = 0.05;
   static double _at = 0;
+  static Duration? _frame;
 
   static const _quiet = 0.45;
 
   static double read() {
+    // Движок отдаёт пик и сбрасывает его. Волна и значок делят один замер на кадр.
+    final frame = SchedulerBinding.instance.currentFrameTimeStamp;
+    if (_frame == frame) return _shown;
+    _frame = frame;
     final raw = source?.call() ?? 0;
     final now = Pulse.bar.seconds;
     final dt = (now - _at).clamp(0.0, 0.2);
@@ -871,9 +895,6 @@ class _WavePaint extends CustomPainter {
   final List<Color> run;
   final double thick;
 
-  static const _length = 26.0;
-  static const _height = 1.2;
-
   static const _fade = 8.0;
 
   @override
@@ -881,16 +902,43 @@ class _WavePaint extends CustomPainter {
     final width = size.width;
     if (width <= 0) return;
     final mid = size.height / 2;
-    final amp = _height * Curves.easeInOut.transform(calm.value);
-    // Гребни одной высоты, линия идёт из-за краёв: сход на нет читался кривым крючком.
+    final ease = Curves.easeInOut.transform(calm.value);
+    final amp = ease == 0 ? 0.0 : ease * (0.9 + 0.55 * Beat.read());
+    final time = Pulse.bar.seconds;
+    const mainRate = 2 * pi / 32;
+    const rippleRate = 2 * pi / 52;
+    final drift = time * 2 * pi / 3.8;
+    final rippleDrift = time * 2 * pi / 4.7;
+    ({double y, double slope}) at(double x) {
+      final main = x * mainRate - drift;
+      final ripple = x * rippleRate - rippleDrift;
+      return (
+        y: mid + amp * (sin(main) + 0.24 * sin(ripple)),
+        slope: amp * (mainRate * cos(main) + 0.24 * rippleRate * cos(ripple)),
+      );
+    }
+
     canvas.clipRect(Rect.fromLTWH(0, 0, width, size.height));
     final end = width - thick / 2;
-    double at(double x) => mid + amp * sin((x / _length - Pulse.bar.seconds / 3.2) * 2 * pi);
-    final path = Path()..moveTo(-_length, at(-_length));
-    for (var x = -_length + 1.5; x < end; x += 1.5) {
-      path.lineTo(x, at(x));
+    var x = -thick / 2;
+    var point = at(x);
+    final path = Path()..moveTo(x, point.y);
+    // Касательные соединяют участки без углов при прежнем таймере.
+    while (x < end) {
+      final next = min(x + 8, end);
+      final target = at(next);
+      final handle = (next - x) / 3;
+      path.cubicTo(
+        x + handle,
+        point.y + point.slope * handle,
+        next - handle,
+        target.y - target.slope * handle,
+        next,
+        target.y,
+      );
+      x = next;
+      point = target;
     }
-    path.lineTo(end, at(end));
     final fade = (_fade / width).clamp(0.0, 0.5);
     final stops = [for (var i = 0; i < run.length; i++) (1 - fade) * (run.length == 1 ? 0 : i / (run.length - 1)), 1.0];
     canvas.drawPath(

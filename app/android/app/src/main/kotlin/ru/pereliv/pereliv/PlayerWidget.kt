@@ -134,7 +134,8 @@ open class PlayerWidget : AppWidgetProvider() {
                 v.setImageViewResource(R.id.play, if (playing) R.drawable.widget_pause else R.drawable.widget_play)
             } else if (playing) {
                 v.setImageViewResource(R.id.play, R.drawable.audio_service_pause)
-                v.setInt(R.id.play, "setColorFilter", 0xFF111111.toInt())
+                val ink = if (v.layoutId == R.layout.widget_bar) context.getColor(R.color.widget_fg) else 0xFF111111.toInt()
+                v.setInt(R.id.play, "setColorFilter", ink)
             } else {
                 // Ставить на паузу нечего — не белый круг: «играть» скромно, как «назад» и «дальше»
                 v.setImageViewResource(R.id.play, R.drawable.audio_service_play_arrow)

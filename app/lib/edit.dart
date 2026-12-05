@@ -121,7 +121,7 @@ class EditTrack extends StatefulWidget {
 enum _Cover { keep, remove, set }
 
 class _EditTrackState extends State<EditTrack> with SingleTickerProviderStateMixin {
-  late final _tabs = TabController(length: 3, vsync: this);
+  late final _tabs = TabController(length: 2, vsync: this);
   late final Track track = widget.track;
   late final _title = TextEditingController(text: track.info.title ?? '');
   late final _artist = TextEditingController(text: track.info.artist ?? '');
@@ -264,7 +264,7 @@ class _EditTrackState extends State<EditTrack> with SingleTickerProviderStateMix
     final name = _name.text.trim();
     if (name.isEmpty || name.contains('/') || name.startsWith('.')) {
       setState(() => _problem = 'Имя файла не годится');
-      _tabs.animateTo(2);
+      _tabs.animateTo(1);
       return;
     }
     final title = _changed(_title, track.info.title);
@@ -406,6 +406,8 @@ class _EditTrackState extends State<EditTrack> with SingleTickerProviderStateMix
         _field('Исполнитель', _artist, chosen?.artist),
         _field('Альбом', _album, chosen?.album),
         SizedBox(width: 140, child: _field('Год', _year, chosen?.year, keyboard: TextInputType.number)),
+        const SizedBox(height: 12),
+        _coverControls(),
       ],
     );
     if (wide) {
@@ -431,62 +433,36 @@ class _EditTrackState extends State<EditTrack> with SingleTickerProviderStateMix
     );
   }
 
-  Widget _coverTab(bool wide) {
-    final tone = Tone.of(context);
-    final fromCatalog = _chosen?.cover != null;
-    return LayoutBuilder(
-      builder: (context, box) {
-        final side = (box.maxWidth - 32).clamp(120.0, wide ? 280.0 : 320.0);
-        return SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            children: [
-              _preview(side),
-              const SizedBox(height: 16),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                alignment: WrapAlignment.center,
-                children: [
-                  OutlinedButton.icon(
-                    onPressed: _busy ? null : _pickCover,
-                    icon: const GlyphIcon(Glyph.image, size: 18),
-                    label: const Text('Своя…'),
-                  ),
-                  if (fromCatalog)
-                    OutlinedButton.icon(
-                      onPressed: _busy ? null : _takeCover,
-                      icon: const GlyphIcon(Glyph.globeSearch, size: 18),
-                      label: Text('Из ${_chosen!.source}'),
-                    ),
-                  if (_cover != _Cover.remove)
-                    OutlinedButton.icon(
-                      onPressed: _busy ? null : () => _setCover(_Cover.remove),
-                      icon: const GlyphIcon(Glyph.trash, size: 18),
-                      label: const Text('Убрать'),
-                    ),
-                  if (_cover != _Cover.keep)
-                    TextButton(
-                      onPressed: _busy ? null : () => _setCover(_Cover.keep),
-                      child: const Text('Вернуть как было'),
-                    ),
-                ],
+  Widget _coverControls() => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      _preview(96),
+      const SizedBox(width: 12),
+      Expanded(
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            OutlinedButton.icon(
+              onPressed: _busy ? null : _pickCover,
+              icon: const GlyphIcon(Glyph.image, size: 18),
+              label: const Text('Выбрать обложку…'),
+            ),
+            if (_cover != _Cover.remove)
+              TextButton(
+                onPressed: _busy ? null : () => _setCover(_Cover.remove),
+                child: const Text('Убрать обложку'),
               ),
-              if (!fromCatalog)
-                Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: Text(
-                    'Обложка из каталога — найдите оригинал на вкладке «Теги»',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 12, color: tone.mute),
-                  ),
-                ),
-            ],
-          ),
-        );
-      },
-    );
-  }
+            if (_cover != _Cover.keep)
+              TextButton(
+                onPressed: _busy ? null : () => _setCover(_Cover.keep),
+                child: const Text('Вернуть обложку'),
+              ),
+          ],
+        ),
+      ),
+    ],
+  );
 
   Widget _fileTab() {
     final tone = Tone.of(context);
@@ -586,7 +562,6 @@ class _EditTrackState extends State<EditTrack> with SingleTickerProviderStateMix
           labelPadding: const EdgeInsets.symmetric(horizontal: 12),
           tabs: const [
             Tab(text: 'Теги'),
-            Tab(text: 'Обложка'),
             Tab(text: 'Файл'),
           ],
         ),
@@ -595,7 +570,7 @@ class _EditTrackState extends State<EditTrack> with SingleTickerProviderStateMix
           child: TabBarView(
             controller: _tabs,
             physics: const NeverScrollableScrollPhysics(),
-            children: [_tagsTab(wide), _coverTab(wide), _fileTab()],
+            children: [_tagsTab(wide), _fileTab()],
           ),
         ),
         if (problem != null)
@@ -624,7 +599,6 @@ class _EditTrackState extends State<EditTrack> with SingleTickerProviderStateMix
   }
 
   Widget _catalog(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final found = _found;
     final chosen = _chosen;
     final query = _title.text.trim();
@@ -636,18 +610,20 @@ class _EditTrackState extends State<EditTrack> with SingleTickerProviderStateMix
             Flexible(
               child: OutlinedButton.icon(
                 onPressed: _searching || _busy ? null : _search,
-                icon: const GlyphIcon(Glyph.globeSearch, size: 18),
-                label: const Text('Найти оригинал в каталогах'),
+                icon: AnimatedSwitcher(
+                  duration: Tone.of(context).motion ? const Duration(milliseconds: 120) : Duration.zero,
+                  child: _searching ? const Spinner() : const GlyphIcon(Glyph.globeSearch, size: 18),
+                ),
+                label: Text(_searching ? 'Идёт поиск…' : 'Найти оригинал в каталогах'),
               ),
             ),
-            if (_searching) ...[const SizedBox(width: 12), const Spinner()],
           ],
         ),
         if (found == null)
           Padding(
             padding: const EdgeInsets.only(top: 8),
             child: Text(
-              '$_catalogs: название, альбом, год и обложка оригинала. Выбор сам ничего не меняет.',
+              '$_catalogs: название, альбом, год и обложка оригинала.',
               style: TextStyle(fontSize: 12, color: Tone.of(context).mute),
             ),
           ),
@@ -698,9 +674,8 @@ class _EditTrackState extends State<EditTrack> with SingleTickerProviderStateMix
                         _take(c, value);
                       }
                     },
-                    child: Text('Взять всё: заменит ${differs.map((d) => d.$1).join(', ')}'),
+                    child: Text('Применить теги: ${differs.map((d) => d.$1).join(', ')}'),
                   ),
-                Text('Выбор сам ничего не меняет', style: TextStyle(color: scheme.onSurfaceVariant)),
               ],
             ),
           ),
