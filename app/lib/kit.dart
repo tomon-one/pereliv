@@ -775,7 +775,7 @@ class Pulse extends ChangeNotifier {
 
   double get seconds => _clock.elapsedMicroseconds / 1e6;
 
-  /// Окно спрятано — таймер стоит: проверка inFront в тике будила плеер 19 раз в секунду впустую (P2, D32-1).
+  /// Окно спрятано — таймер стоит: проверка inFront в тике будила плеер 19 раз в секунду впустую.
   AppLifecycleListener? _life;
 
   @visibleForTesting
@@ -1450,7 +1450,7 @@ class Glass extends StatelessWidget {
     return Perch(seed: perch, child: glass);
   }
 
-  /// Текст на стекле — читаемый и тогда, когда под ним просвечивает самое тёмное (светлая тема) или самое светлое (D34-10).
+  /// Текст на стекле — читаемый и тогда, когда под ним просвечивает самое тёмное (светлая тема) или самое светлое.
   Widget _clear(BuildContext context, Tone tone) {
     final under = tone.raise.computeLuminance() > 0.5 ? const Color(0xFF000000) : const Color(0xFFFFFFFF);
     final worst = Color.alphaBlend(tone.raise.withValues(alpha: glassAlpha * tone.veil), under);

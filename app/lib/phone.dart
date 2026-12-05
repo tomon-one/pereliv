@@ -220,7 +220,7 @@ Future<void> startWidgets(Playback playback, Future<String?> Function(Track) art
 /// Доступ к музыке и уведомлению. «Ко всем файлам» не просит (правила Google Play): чужой файл меняется с разрешения на каждую правку.
 Future<bool> askPhoneAccess() async {
   if (!Platform.isAndroid) return true;
-  // «Фото» — только обложки из папок альбомов (D33A-1); на старых Android это тот же доступ к памяти
+  // «Фото» — только обложки из папок альбомов; на старых Android это тот же доступ к памяти
   final results = await [
     Permission.audio,
     Permission.storage,

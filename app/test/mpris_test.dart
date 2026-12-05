@@ -152,8 +152,8 @@ void main() {
     await card.callMethod(player, 'SetPosition', [trackIdOf('/m/Первая.flac'), const DBusInt64(5000000)],
         replySignature: DBusSignature(''));
     expect(sound.log.last, 'seek /m/Вторая.flac 30.0');
-    // Место за концом трека или меньше нуля — по спецификации не исполняется
-    // (обход ПК 19.10: уходило на следующий трек)
+    // Место за концом трека или меньше нуля — по спецификации не исполняется:
+    // иначе уводило на следующий трек
     for (final at in [500000000, -1000000]) {
       await card.callMethod(player, 'SetPosition', [trackIdOf('/m/Вторая.flac'), DBusInt64(at)],
           replySignature: DBusSignature(''));

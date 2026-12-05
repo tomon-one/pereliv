@@ -44,7 +44,7 @@ void writeAtomic(File file, List<int> bytes, {bool private = false, bool durable
   }
   if (durable) {
     syncFile(file.path);
-    // Подмена — запись в каталоге: без его сброса обрыв питания возвращал прежнюю версию файла (C21-11)
+    // Подмена — запись в каталоге: без его сброса обрыв питания возвращал прежнюю версию файла
     syncFolder(file.parent.path);
   }
 }

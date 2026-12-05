@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Передний план значка: волна знака. Своё поле 108 точек, видна середина 72;
-     волна — чуть больше половины видимого, как знаки соседних значков (его слово
-     19.10: прежняя, во весь значок, выбивалась из ряда). Те же линии — splash_wave.xml. -->
+     волна — чуть больше половины видимого, как знаки соседних значков.
+     Те же линии — splash_wave.xml. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"

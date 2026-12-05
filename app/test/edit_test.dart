@@ -136,7 +136,7 @@ void main() {
     var offline = false;
     final firstSearch = Completer<void>();
     lists.setOrigin(track.path, 'Deezer', at: DateTime(2026, 10, 1));
-    // Окно высокое: находки должны поместиться
+    // Окно высокое: пункты должны поместиться
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1280, 1600);
     addTearDown(tester.view.reset);

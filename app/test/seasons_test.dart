@@ -107,7 +107,7 @@ void main() {
     expect(readCollection(vault), isNull);
   });
 
-  test('сбор — по времени из сети, а без сети — по часам устройства (его слово 19.10)', () async {
+  test('сбор — по времени из сети, а без сети — по часам устройства', () async {
     final look = Look(File('${dir.path}/look.json'))..load();
     // Сеть есть — её дата важнее часов устройства
     startSeasons(look, clock: () async => DateTime(2026, 2, 14), local: () => DateTime(2026, 7, 1)).cancel();

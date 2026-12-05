@@ -20,7 +20,7 @@ class AppWindow extends ChangeNotifier {
   bool own = false;
   bool maximized = false;
 
-  /// Жетон активации Wayland для окна другой программы: с ним GNOME открывает её поверх плеера, а не позади (D33V-3).
+  /// Жетон активации Wayland для окна другой программы: с ним GNOME открывает её поверх плеера, а не позади.
   /// Нет его (GTK-запускатель, X11, композитор молчит) — пустая строка.
   static Future<String> activationToken() async {
     try {

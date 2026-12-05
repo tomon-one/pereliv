@@ -18,7 +18,7 @@ import 'package:pereliv/screen.dart' show sortTracks;
 import 'package:pereliv/updates.dart';
 import 'package:pereliv/window.dart';
 
-/// Мелкие находки аудита (уровень «Н»): по одному случаю на каждую.
+/// Мелкие исправления: по одному случаю на каждое.
 void main() {
   late Directory dir;
   setUp(() => dir = Directory.systemTemp.createTempSync('pereliv-low-'));

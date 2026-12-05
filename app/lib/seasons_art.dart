@@ -297,7 +297,7 @@ TextPainter _bit(int bit, int level, bool dark) => _bits.putIfAbsent(
 );
 
 /// Лист цифр: 0 и 1 в восьми прозрачностях, нарисован раз (вдвое крупнее — чёткость на плотных экранах).
-/// Весь дождь — одним drawAtlas: ~140 абзацев на кадр держали тему на 6–9 % ядра (D32-2).
+/// Весь дождь — одним drawAtlas: ~140 абзацев на кадр держали тему на 6–9 % ядра.
 final _sheets = <bool, ui.Image>{};
 const _cell = Size(12, 20);
 const _sharp = 2.0;

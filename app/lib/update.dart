@@ -9,7 +9,7 @@ import 'package:ed25519_edwards/ed25519_edwards.dart' as ed;
 import 'catalog.dart' show Net;
 import 'version.dart';
 
-/// Узнать о новом выпуске и насколько громко об этом сказать. Срок проверки — как у byway: раз в 12–23 ч, случайно, не повторяясь.
+/// Узнать о новом выпуске и насколько громко об этом сказать. Срок проверки — раз в 12–23 ч, случайно, не повторяясь.
 
 String get newsFile => Platform.isAndroid ? 'latest-android.json' : 'latest-linux.json';
 
@@ -19,7 +19,7 @@ const newsHome = 'https://github.com/tomon-one/pereliv/releases/latest/download'
 /// Откуда разрешено брать сборку: выпуски того же репозитория.
 const buildsHome = 'https://github.com/tomon-one/pereliv/releases/download/';
 
-/// Открытый ключ выпусков (ed25519, base64), пара — у владельца (`tool/make_key.dart`). Пусто — обновления не ставятся вовсе.
+/// Открытый ключ выпусков (ed25519, base64), закрытая пара — не в репозитории (`tool/make_key.dart`). Пусто — обновления не ставятся вовсе.
 const releaseKey = '3TGCdG7HzgJZmdrSsQROCTTOKcna3/Rdd16nzpwx90w=';
 
 /// Сборка среди выпусков своего репозитория: [buildsHome], метка, имя — и ничего сверх. Сверяется разобранный адрес: `..` после верного начала увёл бы из выпусков.
@@ -46,7 +46,7 @@ const checkTo = Duration(hours: 23);
 
 const checkApart = Duration(minutes: 30);
 
-/// Связи не было — повтор через час, а не через полсуток (как у byway).
+/// Связи не было — повтор через час, а не через полсуток.
 const checkAgainOffline = Duration(hours: 1);
 
 Duration nextCheck(Random random, {Duration? last}) {
