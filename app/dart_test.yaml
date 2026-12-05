@@ -1,0 +1,5 @@
+# Снимки окон (test/zz_*_shot_test.dart) — съёмка для глаза, не проверка:
+# в обычный прогон не входят. Снять: flutter test --run-skipped -t shot
+tags:
+  shot:
+    skip: "снимки — flutter test --run-skipped -t shot"

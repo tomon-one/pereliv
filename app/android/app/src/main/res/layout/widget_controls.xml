@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ряд «назад · играть · дальше» поровну — для высокого и большого виджета -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/controls" android:layout_width="match_parent" android:layout_height="48dp"
+    android:orientation="horizontal" android:gravity="center_vertical">
+    <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" />
+    <ImageView android:id="@+id/prev" style="@style/WidgetKnob" android:src="@drawable/audio_service_skip_previous" />
+    <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" />
+    <ImageView android:id="@+id/play" style="@style/WidgetPlay" />
+    <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" />
+    <ImageView android:id="@+id/next" style="@style/WidgetKnob" android:src="@drawable/audio_service_skip_next" />
+    <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" />
+</LinearLayout>

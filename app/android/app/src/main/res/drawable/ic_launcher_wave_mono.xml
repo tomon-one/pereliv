@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Передний план значка: волна знака. Своё поле 108 точек, видна середина 72;
+     волна — чуть больше половины видимого, как знаки соседних значков (его слово
+     19.10: прежняя, во весь значок, выбивалась из ряда). Те же линии — splash_wave.xml. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <group android:pivotX="256" android:pivotY="256" android:scaleX="0.46" android:scaleY="0.46">
+        <path
+            android:pathData="M76.00 292.00C86.00 275.34 96.00 258.70 106.00 244.00C116.00 229.30 126.00 216.58 136.00 207.25C146.00 197.92 156.00 192.00 166.00 190.00C176.00 188.00 186.00 189.92 196.00 195.25C206.00 200.58 216.00 209.30 226.00 220.00C236.00 230.70 246.00 243.34 256.00 256.00C266.00 268.66 276.00 281.30 286.00 292.00C296.00 302.70 306.00 311.42 316.00 316.75C326.00 322.08 336.00 324.00 346.00 322.00C356.00 320.00 366.00 314.08 376.00 304.75C386.00 295.42 396.00 282.70 406.00 268.00C416.00 253.30 426.00 236.66 436.00 220.00"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="60"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round">
+            
+        </path>
+    </group>
+</vector>

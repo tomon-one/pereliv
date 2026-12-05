@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Заставка до Android 12: фон плеера и волна посередине, как у системной -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/ic_launcher_background" />
+    <item
+        android:drawable="@drawable/splash_wave"
+        android:gravity="center"
+        android:width="240dp"
+        android:height="240dp" />
+</layer-list>

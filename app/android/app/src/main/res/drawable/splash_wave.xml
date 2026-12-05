@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Заставка: волна знака цветами «Перелива». Внутри круга заставки Android 12
+     (две трети значка) — потому уменьшена к середине. Те же размеры у волны
+     в main.dart (_Intro): плеер продолжает с неё без скачка. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="240dp"
+    android:height="240dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <group android:pivotX="256" android:pivotY="256" android:scaleX="0.62" android:scaleY="0.62">
+        <path
+            android:pathData="M76.00 292.00C86.00 275.34 96.00 258.70 106.00 244.00C116.00 229.30 126.00 216.58 136.00 207.25C146.00 197.92 156.00 192.00 166.00 190.00C176.00 188.00 186.00 189.92 196.00 195.25C206.00 200.58 216.00 209.30 226.00 220.00C236.00 230.70 246.00 243.34 256.00 256.00C266.00 268.66 276.00 281.30 286.00 292.00C296.00 302.70 306.00 311.42 316.00 316.75C326.00 322.08 336.00 324.00 346.00 322.00C356.00 320.00 366.00 314.08 376.00 304.75C386.00 295.42 396.00 282.70 406.00 268.00C416.00 253.30 426.00 236.66 436.00 220.00"
+            android:strokeWidth="56"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round">
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="76" android:startY="256"
+                    android:endX="436" android:endY="256"
+                    android:startColor="#FF6FA8DC"
+                    android:endColor="#FF8B7CF6" />
+            </aapt:attr>
+        </path>
+    </group>
+</vector>

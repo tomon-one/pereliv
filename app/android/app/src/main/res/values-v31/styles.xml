@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+: системная заставка — фон плеера и неподвижная волна. Анимацию
+         система показывает с опозданием и обрывает (его замечание 18.10) — «перелив»
+         по волне рисует уже сам плеер с первого кадра (main.dart, _Intro) -->
+    <style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">
+        <item name="android:windowSplashScreenBackground">@color/ic_launcher_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_wave</item>
+        <item name="android:windowBackground">@drawable/launch_background</item>
+    </style>
+    <!-- Под окном Flutter до первого кадра — тот же фон, без белой или чёрной вспышки -->
+    <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">
+        <item name="android:windowBackground">@drawable/launch_background</item>
+    </style>
+</resources>

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Название под значком: по языку системы (русский — values-ru). -->
+<resources>
+    <string name="app_name">Pereliv</string>
+</resources>

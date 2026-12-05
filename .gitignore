@@ -1,0 +1,29 @@
+# сборка — на HDD, путь у каждой машины свой
+/.cargo/config.toml
+/target/
+/build/
+# сборка по README без своего пути: cargo кладёт в engine/target, Kotlin — свой кэш
+/engine/target/
+/app/android/.kotlin/
+
+# ключи и подписи — никогда в git (имя ключа проекта — apk.properties)
+*.key
+*.jks
+*.keystore
+*.pem
+apk.properties
+key.properties
+.env
+.env.*
+
+# выпуски и сборки
+*.apk
+*.aab
+*.AppImage
+latest-*.json
+/app/android/build/
+
+# записи машины и снимки окон для проверки глазами — вне репозитория
+CLAUDE.md
+/.claude/
+zz_*_shot_test.dart

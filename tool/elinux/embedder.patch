@@ -1,0 +1,2945 @@
+diff --git a/cmake/build.cmake b/cmake/build.cmake
+index ad69502..0207c35 100644
+--- a/cmake/build.cmake
++++ b/cmake/build.cmake
+@@ -68,6 +68,23 @@ else()
+     CODE_FILE "${_wayland_protocols_src_dir}/xdg-decoration-unstable-v1-protocol.c"
+     HEADER_FILE "${_wayland_protocols_src_dir}/xdg-decoration-unstable-v1-protocol.h")
+ 
++  # Cloudless: дробный масштаб — viewporter + fractional-scale.
++  generate_wayland_client_protocol(
++    PROTOCOL_FILE "${_wayland_protocols_xml_dir}/stable/viewporter/viewporter.xml"
++    CODE_FILE "${_wayland_protocols_src_dir}/viewporter-protocol.c"
++    HEADER_FILE "${_wayland_protocols_src_dir}/viewporter-client-protocol.h")
++
++  generate_wayland_client_protocol(
++    PROTOCOL_FILE "${_wayland_protocols_xml_dir}/staging/fractional-scale/fractional-scale-v1.xml"
++    CODE_FILE "${_wayland_protocols_src_dir}/fractional-scale-v1-protocol.c"
++    HEADER_FILE "${_wayland_protocols_src_dir}/fractional-scale-v1-client-protocol.h")
++
++  # Cloudless: xdg-activation — поднять окно по просьбе снаружи.
++  generate_wayland_client_protocol(
++    PROTOCOL_FILE "${_wayland_protocols_xml_dir}/staging/xdg-activation/xdg-activation-v1.xml"
++    CODE_FILE "${_wayland_protocols_src_dir}/xdg-activation-v1-protocol.c"
++    HEADER_FILE "${_wayland_protocols_src_dir}/xdg-activation-v1-client-protocol.h")
++
+   add_definitions(-DFLUTTER_TARGET_BACKEND_WAYLAND)
+   add_definitions(-DDISPLAY_BACKEND_TYPE_WAYLAND)
+   set(DISPLAY_BACKEND_SRC
+@@ -76,6 +93,9 @@ else()
+     "${_wayland_protocols_src_dir}/text-input-unstable-v3-protocol.c"
+     "${_wayland_protocols_src_dir}/presentation-time-protocol.c"
+     "${_wayland_protocols_src_dir}/xdg-decoration-unstable-v1-protocol.c"
++    "${_wayland_protocols_src_dir}/xdg-activation-v1-protocol.c"
++    "${_wayland_protocols_src_dir}/viewporter-protocol.c"
++    "${_wayland_protocols_src_dir}/fractional-scale-v1-protocol.c"
+     "src/flutter/shell/platform/linux_embedded/window/elinux_window_wayland.cc"
+     "src/flutter/shell/platform/linux_embedded/window/native_window_wayland.cc"
+     "src/flutter/shell/platform/linux_embedded/window/native_window_wayland_decoration.cc"
+@@ -156,6 +176,7 @@ set(ELINUX_COMMON_SRC
+   "src/flutter/shell/platform/linux_embedded/plugins/mouse_cursor_plugin.cc"
+   "src/flutter/shell/platform/linux_embedded/plugins/navigation_plugin.cc"
+   "src/flutter/shell/platform/linux_embedded/plugins/platform_plugin.cc"
++  "src/flutter/shell/platform/linux_embedded/plugins/drop_plugin.cc"
+   "src/flutter/shell/platform/linux_embedded/plugins/platform_views_plugin.cc"
+   "src/flutter/shell/platform/linux_embedded/plugins/settings_plugin.cc"
+   "src/flutter/shell/platform/linux_embedded/plugins/text_input_plugin.cc"
+diff --git a/src/client_wrapper/flutter_engine.cc b/src/client_wrapper/flutter_engine.cc
+index 4cf2667..4307a3a 100644
+--- a/src/client_wrapper/flutter_engine.cc
++++ b/src/client_wrapper/flutter_engine.cc
+@@ -68,6 +68,14 @@ std::chrono::nanoseconds FlutterEngine::ProcessMessages() {
+   return std::chrono::nanoseconds(FlutterDesktopEngineProcessMessages(engine_));
+ }
+ 
++int FlutterEngine::WakeFd() {
++  return FlutterDesktopEngineGetWakeFd(engine_);
++}
++
++void FlutterEngine::ClearWake() {
++  FlutterDesktopEngineClearWake(engine_);
++}
++
+ void FlutterEngine::ReloadSystemFonts() {
+   FlutterDesktopEngineReloadSystemFonts(engine_);
+ }
+diff --git a/src/client_wrapper/flutter_view_controller.cc b/src/client_wrapper/flutter_view_controller.cc
+index 47f8152..7559a13 100644
+--- a/src/client_wrapper/flutter_view_controller.cc
++++ b/src/client_wrapper/flutter_view_controller.cc
+@@ -45,6 +45,8 @@ FlutterViewController::FlutterViewController(
+   c_view_properties.force_scale_factor = view_properties.force_scale_factor;
+   c_view_properties.scale_factor = view_properties.scale_factor;
+   c_view_properties.enable_vsync = view_properties.enable_vsync;
++  c_view_properties.margin_dip = view_properties.margin_dip;
++  c_view_properties.grab_dip = view_properties.grab_dip;
+ 
+   controller_ = FlutterDesktopViewControllerCreate(&c_view_properties,
+                                                    engine_->RelinquishEngine());
+diff --git a/src/client_wrapper/include/flutter/flutter_engine.h b/src/client_wrapper/include/flutter/flutter_engine.h
+index 4cb7f1d..24c9e59 100644
+--- a/src/client_wrapper/include/flutter/flutter_engine.h
++++ b/src/client_wrapper/include/flutter/flutter_engine.h
+@@ -53,6 +53,12 @@ class FlutterEngine : public PluginRegistry {
+   // last return value from this function.
+   std::chrono::nanoseconds ProcessMessages();
+ 
++  // Cloudless: descriptor readable when a platform task is posted; -1 if none.
++  int WakeFd();
++
++  // Cloudless: resets the wake descriptor after ProcessMessages().
++  void ClearWake();
++
+   // Tells the engine that the system font list has changed. Should be called
+   // by clients when OS-level font changes happen (e.g., WM_FONTCHANGE in a
+   // Win32 application).
+diff --git a/src/client_wrapper/include/flutter/flutter_view.h b/src/client_wrapper/include/flutter/flutter_view.h
+index 31a0b43..960900f 100644
+--- a/src/client_wrapper/include/flutter/flutter_view.h
++++ b/src/client_wrapper/include/flutter/flutter_view.h
+@@ -7,6 +7,9 @@
+ 
+ #include <flutter_elinux.h>
+ 
++#include <functional>
++#include <string>
++
+ namespace flutter {
+ 
+ // A view displaying Flutter content.
+@@ -24,9 +27,47 @@ class FlutterView {
+   // you have to call this every time in the main loop.
+   bool DispatchEvent() { return FlutterDesktopViewDispatchEvent(view_); }
+ 
++  // Cloudless: sleeps until an event, one of |fds| or the timeout.
++  bool WaitAndDispatch(int64_t timeout_nanos, const int* fds, size_t fd_count) {
++    return FlutterDesktopViewWaitAndDispatch(view_, timeout_nanos, fds, fd_count);
++  }
++
+   // Returns the display frame rate.
+   int32_t GetFrameRate() { return FlutterDesktopViewGetFrameRate(view_); }
+ 
++  // Cloudless: asks the compositor to raise and focus the window.
++  void Activate(const std::string& token) {
++    FlutterDesktopViewActivate(view_, token.c_str());
++  }
++
++  // Pereliv: a fresh activation token for another program's window.
++  void RequestActivationToken(std::function<void(const std::string&)> done) {
++    FlutterDesktopViewRequestActivationToken(
++        view_,
++        [](const char* token, void* data) {
++          auto* f = static_cast<std::function<void(const std::string&)>*>(data);
++          (*f)(token ? token : "");
++          delete f;
++        },
++        new std::function<void(const std::string&)>(std::move(done)));
++  }
++
++  // Cloudless: the exit code asked by Dart, once DispatchEvent() is false.
++  int GetExitCode() { return FlutterDesktopViewGetExitCode(view_); }
++
++  // Cloudless: window operations for an app-drawn title bar.
++  void StartMove() { FlutterDesktopViewStartMove(view_); }
++  void StartResize(uint32_t edges) {
++    FlutterDesktopViewStartResize(view_, edges);
++  }
++  void SetMaximized(bool on) { FlutterDesktopViewSetMaximized(view_, on); }
++  bool IsMaximized() { return FlutterDesktopViewIsMaximized(view_); }
++  void Minimize() { FlutterDesktopViewMinimize(view_); }
++  void SetMargins(int32_t margin_dip, int32_t grab_dip) {
++    FlutterDesktopViewSetMargins(view_, margin_dip, grab_dip);
++  }
++  int32_t EffectiveMargin() { return FlutterDesktopViewEffectiveMargin(view_); }
++
+  private:
+   // Handle for interacting with the C API's view.
+   FlutterDesktopViewRef view_ = nullptr;
+diff --git a/src/client_wrapper/include/flutter/flutter_view_controller.h b/src/client_wrapper/include/flutter/flutter_view_controller.h
+index 2abf0e6..7d2038e 100644
+--- a/src/client_wrapper/include/flutter/flutter_view_controller.h
++++ b/src/client_wrapper/include/flutter/flutter_view_controller.h
+@@ -90,6 +90,10 @@ class FlutterViewController {
+     // True:  Sync to compositor redraw/v-blank  (eglSwapInterval 1)
+     // False: Do not sync to compositor redraw/v-blank (eglSwapInterval 0)
+     bool enable_vsync;
++
++    // Cloudless: поля вокруг окна под тень и захваты своей полосы.
++    int32_t margin_dip = 0;
++    int32_t grab_dip = 0;
+   } ViewProperties;
+ 
+   // Creates a FlutterView that can be parented into a Windows View hierarchy
+diff --git a/src/flutter/shell/platform/common/client_wrapper/include/flutter/binary_messenger.h b/src/flutter/shell/platform/common/client_wrapper/include/flutter/binary_messenger.h
+index d552b49..553ba0b 100644
+--- a/src/flutter/shell/platform/common/client_wrapper/include/flutter/binary_messenger.h
++++ b/src/flutter/shell/platform/common/client_wrapper/include/flutter/binary_messenger.h
+@@ -5,6 +5,7 @@
+ #ifndef FLUTTER_SHELL_PLATFORM_COMMON_CLIENT_WRAPPER_INCLUDE_FLUTTER_BINARY_MESSENGER_H_
+ #define FLUTTER_SHELL_PLATFORM_COMMON_CLIENT_WRAPPER_INCLUDE_FLUTTER_BINARY_MESSENGER_H_
+ 
++#include <cstdint>
+ #include <functional>
+ #include <string>
+ 
+diff --git a/src/flutter/shell/platform/common/client_wrapper/include/flutter/message_codec.h b/src/flutter/shell/platform/common/client_wrapper/include/flutter/message_codec.h
+index c84d25f..0bd0287 100644
+--- a/src/flutter/shell/platform/common/client_wrapper/include/flutter/message_codec.h
++++ b/src/flutter/shell/platform/common/client_wrapper/include/flutter/message_codec.h
+@@ -5,6 +5,7 @@
+ #ifndef FLUTTER_SHELL_PLATFORM_COMMON_CLIENT_WRAPPER_INCLUDE_FLUTTER_MESSAGE_CODEC_H_
+ #define FLUTTER_SHELL_PLATFORM_COMMON_CLIENT_WRAPPER_INCLUDE_FLUTTER_MESSAGE_CODEC_H_
+ 
++#include <cstdint>
+ #include <memory>
+ #include <string>
+ #include <vector>
+diff --git a/src/flutter/shell/platform/common/engine_switches.cc b/src/flutter/shell/platform/common/engine_switches.cc
+index 37b98fa..1550876 100644
+--- a/src/flutter/shell/platform/common/engine_switches.cc
++++ b/src/flutter/shell/platform/common/engine_switches.cc
+@@ -4,6 +4,9 @@
+ 
+ #include "flutter/shell/platform/common/engine_switches.h"
+ 
++#include <charconv>
++#include <cstring>
++
+ #include <algorithm>
+ #include <cstdlib>
+ #include <iostream>
+@@ -22,7 +25,12 @@ std::vector<std::string> GetSwitchesFromEnvironment() {
+   if (!switch_count_string) {
+     return switches;
+   }
+-  int switch_count = std::min(kMaxSwitchCount, atoi(switch_count_string));
++  // Cloudless: не atoi — glibc 2.38+ разворачивает его в __isoc23_strtol,
++  // и бинарь требует новой glibc на чужой машине. from_chars — libstdc++.
++  int parsed = 0;
++  std::from_chars(switch_count_string,
++                  switch_count_string + strlen(switch_count_string), parsed);
++  int switch_count = std::min(kMaxSwitchCount, parsed);
+   for (int i = 1; i <= switch_count; ++i) {
+     std::ostringstream switch_key;
+     switch_key << "FLUTTER_ENGINE_SWITCH_" << i;
+diff --git a/src/flutter/shell/platform/linux_embedded/flutter_elinux.cc b/src/flutter/shell/platform/linux_embedded/flutter_elinux.cc
+index 2d3587f..11c5c06 100644
+--- a/src/flutter/shell/platform/linux_embedded/flutter_elinux.cc
++++ b/src/flutter/shell/platform/linux_embedded/flutter_elinux.cc
+@@ -130,10 +130,78 @@ bool FlutterDesktopViewDispatchEvent(FlutterDesktopViewRef view) {
+   return ViewFromHandle(view)->DispatchEvent();
+ }
+ 
++bool FlutterDesktopViewWaitAndDispatch(FlutterDesktopViewRef view,
++                                       int64_t timeout_nanos,
++                                       const int* fds,
++                                       size_t fd_count) {
++  return ViewFromHandle(view)->WaitAndDispatch(timeout_nanos, fds, fd_count);
++}
++
++int FlutterDesktopEngineGetWakeFd(FlutterDesktopEngineRef engine) {
++  return static_cast<flutter::TaskRunner*>(
++             EngineFromHandle(engine)->task_runner())
++      ->WakeFd();
++}
++
++void FlutterDesktopEngineClearWake(FlutterDesktopEngineRef engine) {
++  static_cast<flutter::TaskRunner*>(EngineFromHandle(engine)->task_runner())
++      ->ClearWake();
++}
++
+ int32_t FlutterDesktopViewGetFrameRate(FlutterDesktopViewRef view) {
+   return ViewFromHandle(view)->GetFrameRate();
+ }
+ 
++void FlutterDesktopViewActivate(FlutterDesktopViewRef view,
++                                const char* token) {
++  ViewFromHandle(view)->Activate(token ? token : "");
++}
++
++void FlutterDesktopViewRequestActivationToken(
++    FlutterDesktopViewRef view,
++    FlutterDesktopActivationTokenCallback done,
++    void* user_data) {
++  ViewFromHandle(view)->RequestActivationToken(
++      [done, user_data](const std::string& token) {
++        done(token.c_str(), user_data);
++      });
++}
++
++int FlutterDesktopViewGetExitCode(FlutterDesktopViewRef view) {
++  return ViewFromHandle(view)->ExitCode();
++}
++
++void FlutterDesktopViewStartMove(FlutterDesktopViewRef view) {
++  ViewFromHandle(view)->StartMove();
++}
++
++void FlutterDesktopViewStartResize(FlutterDesktopViewRef view,
++                                   uint32_t edges) {
++  ViewFromHandle(view)->StartResize(edges);
++}
++
++void FlutterDesktopViewSetMaximized(FlutterDesktopViewRef view, bool on) {
++  ViewFromHandle(view)->SetMaximized(on);
++}
++
++bool FlutterDesktopViewIsMaximized(FlutterDesktopViewRef view) {
++  return ViewFromHandle(view)->IsMaximized();
++}
++
++void FlutterDesktopViewMinimize(FlutterDesktopViewRef view) {
++  ViewFromHandle(view)->Minimize();
++}
++
++void FlutterDesktopViewSetMargins(FlutterDesktopViewRef view,
++                                  int32_t margin_dip,
++                                  int32_t grab_dip) {
++  ViewFromHandle(view)->SetMargins(margin_dip, grab_dip);
++}
++
++int32_t FlutterDesktopViewEffectiveMargin(FlutterDesktopViewRef view) {
++  return ViewFromHandle(view)->EffectiveMargin();
++}
++
+ FlutterDesktopEngineRef FlutterDesktopEngineCreate(
+     const FlutterDesktopEngineProperties* engine_properties) {
+   flutter::FlutterProjectBundle project(*engine_properties);
+diff --git a/src/flutter/shell/platform/linux_embedded/flutter_elinux_engine.cc b/src/flutter/shell/platform/linux_embedded/flutter_elinux_engine.cc
+index 45a922e..73bc811 100644
+--- a/src/flutter/shell/platform/linux_embedded/flutter_elinux_engine.cc
++++ b/src/flutter/shell/platform/linux_embedded/flutter_elinux_engine.cc
+@@ -168,6 +168,12 @@ FlutterELinuxEngine::FlutterELinuxEngine(const FlutterProjectBundle& project)
+ 
+ FlutterELinuxEngine::~FlutterELinuxEngine() {
+   Stop();
++  // Cloudless: снимок AOT не выгружаем. ВМ Dart движок за собой не
++  // убирает, и её нити (сборщик мусора, фоновые изоляты) ещё читают этот
++  // снимок: Dart_UnloadELF отнимал его у них из-под ног — SIGSEGV при
++  // выходе, пока делаются миниатюры (аудит, А-411). Процесс на этом
++  // кончается, память вернёт система.
++  (void)aot_data_.release();
+ }
+ 
+ void FlutterELinuxEngine::SetSwitches(
+@@ -248,6 +254,11 @@ bool FlutterELinuxEngine::RunWithEntrypoint(const char* entrypoint) {
+   args.vsync_callback = [](void* user_data, intptr_t baton) -> void {
+     auto host = static_cast<FlutterELinuxEngine*>(user_data);
+     host->vsync_waiter_->NotifyWaitForVsync(baton);
++    // Cloudless: окно ответит сразу, если в полёте нет кадра, иначе —
++    // по отметке композитора.
++    if (host->view_) {
++      host->view_->OnFrameWanted();
++    }
+   };
+ #endif
+ #endif
+diff --git a/src/flutter/shell/platform/linux_embedded/flutter_elinux_view.cc b/src/flutter/shell/platform/linux_embedded/flutter_elinux_view.cc
+index 9775d20..d7f45e3 100644
+--- a/src/flutter/shell/platform/linux_embedded/flutter_elinux_view.cc
++++ b/src/flutter/shell/platform/linux_embedded/flutter_elinux_view.cc
+@@ -51,6 +51,12 @@ bool FlutterELinuxView::DispatchEvent() {
+   return binding_handler_->DispatchEvent();
+ }
+ 
++bool FlutterELinuxView::WaitAndDispatch(int64_t timeout_nanos,
++                                        const int* fds,
++                                        size_t fd_count) {
++  return binding_handler_->WaitAndDispatch(timeout_nanos, fds, fd_count);
++}
++
+ void FlutterELinuxView::SetEngine(std::unique_ptr<FlutterELinuxEngine> engine) {
+   engine_ = std::move(engine);
+ 
+@@ -71,6 +77,8 @@ void FlutterELinuxView::SetEngine(std::unique_ptr<FlutterELinuxEngine> engine) {
+       internal_plugin_messenger, binding_handler_.get());
+   platform_handler_ = std::make_unique<flutter::PlatformPlugin>(
+       internal_plugin_messenger, binding_handler_.get());
++  drop_handler_ =
++      std::make_unique<flutter::DropPlugin>(internal_plugin_messenger);
+   cursor_handler_ = std::make_unique<flutter::MouseCursorPlugin>(
+       internal_plugin_messenger, binding_handler_.get());
+   lifecycle_handler_ =
+@@ -296,6 +304,57 @@ void FlutterELinuxView::OnVirtualSpecialKey(uint32_t keycode) {
+   textinput_handler_->OnKeyPressed(keycode, code_point);
+ }
+ 
++void FlutterELinuxView::OnDragEnter(double x, double y) {
++  if (drop_handler_) {
++    drop_handler_->Entered(x, y);
++  }
++}
++
++void FlutterELinuxView::OnDragMove(double x, double y) {
++  if (drop_handler_) {
++    drop_handler_->Moved(x, y);
++  }
++}
++
++void FlutterELinuxView::OnDragLeave() {
++  if (drop_handler_) {
++    drop_handler_->Left();
++  }
++}
++
++void FlutterELinuxView::OnDrop(const std::string& uri_list,
++                               double x,
++                               double y) {
++  if (drop_handler_) {
++    drop_handler_->Dropped(uri_list, x, y);
++  }
++}
++
++// Cloudless: Flutter различает resumed (на виду и в фокусе), inactive
++// (на виду, без фокуса) и hidden (не на виду). Складываем из двух флагов.
++void FlutterELinuxView::OnWindowVisible(bool visible) {
++  window_visible_ = visible;
++  SendLifecycle();
++}
++
++void FlutterELinuxView::OnWindowFocused(bool focused) {
++  window_focused_ = focused;
++  SendLifecycle();
++}
++
++void FlutterELinuxView::SendLifecycle() {
++  if (!lifecycle_handler_) {
++    return;
++  }
++  if (!window_visible_) {
++    lifecycle_handler_->OnHidden();
++  } else if (window_focused_) {
++    lifecycle_handler_->OnResumed();
++  } else {
++    lifecycle_handler_->OnInactive();
++  }
++}
++
+ void FlutterELinuxView::OnScroll(double x,
+                                  double y,
+                                  double delta_x,
+@@ -511,6 +570,51 @@ int32_t FlutterELinuxView::GetFrameRate() {
+   return binding_handler_->GetFrameRate();
+ }
+ 
++void FlutterELinuxView::Activate(const std::string& token) {
++  binding_handler_->Activate(token);
++}
++
++void FlutterELinuxView::RequestActivationToken(
++    std::function<void(const std::string&)> done) {
++  binding_handler_->RequestActivationToken(std::move(done));
++}
++
++int FlutterELinuxView::ExitCode() {
++  return binding_handler_->ExitCode();
++}
++
++void FlutterELinuxView::OnFrameWanted() {
++  binding_handler_->OnFrameWanted();
++}
++
++void FlutterELinuxView::StartMove() {
++  binding_handler_->StartMove();
++}
++
++void FlutterELinuxView::StartResize(uint32_t edges) {
++  binding_handler_->StartResize(edges);
++}
++
++void FlutterELinuxView::SetMaximized(bool on) {
++  binding_handler_->SetMaximized(on);
++}
++
++bool FlutterELinuxView::IsMaximized() {
++  return binding_handler_->IsMaximized();
++}
++
++void FlutterELinuxView::Minimize() {
++  binding_handler_->Minimize();
++}
++
++void FlutterELinuxView::SetMargins(int32_t margin_dip, int32_t grab_dip) {
++  binding_handler_->SetMargins(margin_dip, grab_dip);
++}
++
++int32_t FlutterELinuxView::EffectiveMargin() {
++  return binding_handler_->EffectiveMargin();
++}
++
+ FlutterTransformation FlutterELinuxView::GetRootSurfaceTransformation() {
+   auto degree = binding_handler_->GetRotationDegree();
+   if (view_rotation_degree_ != degree) {
+diff --git a/src/flutter/shell/platform/linux_embedded/flutter_elinux_view.h b/src/flutter/shell/platform/linux_embedded/flutter_elinux_view.h
+index 0d6ed8d..4de3c4c 100644
+--- a/src/flutter/shell/platform/linux_embedded/flutter_elinux_view.h
++++ b/src/flutter/shell/platform/linux_embedded/flutter_elinux_view.h
+@@ -6,6 +6,7 @@
+ #define FLUTTER_SHELL_PLATFORM_LINUX_EMBEDDED_FLUTTER_ELINUX_VIEW_H_
+ 
+ #include <memory>
++#include <functional>
+ #include <string>
+ #include <vector>
+ 
+@@ -17,6 +18,7 @@
+ #include "flutter/shell/platform/linux_embedded/plugins/lifecycle_plugin.h"
+ #include "flutter/shell/platform/linux_embedded/plugins/mouse_cursor_plugin.h"
+ #include "flutter/shell/platform/linux_embedded/plugins/navigation_plugin.h"
++#include "flutter/shell/platform/linux_embedded/plugins/drop_plugin.h"
+ #include "flutter/shell/platform/linux_embedded/plugins/platform_plugin.h"
+ #include "flutter/shell/platform/linux_embedded/plugins/platform_views_plugin.h"
+ #include "flutter/shell/platform/linux_embedded/plugins/settings_plugin.h"
+@@ -43,6 +45,9 @@ class FlutterELinuxView : public WindowBindingHandlerDelegate {
+   // you have to call this every time in the main loop.
+   bool DispatchEvent();
+ 
++  // Cloudless: как DispatchEvent, но со сном до события или срока.
++  bool WaitAndDispatch(int64_t timeout_nanos, const int* fds, size_t fd_count);
++
+   // Configures the window instance with an instance of a running Flutter
+   // engine.
+   void SetEngine(std::unique_ptr<FlutterELinuxEngine> engine);
+@@ -71,6 +76,28 @@ class FlutterELinuxView : public WindowBindingHandlerDelegate {
+   // Returns the frame rate of the display.
+   int32_t GetFrameRate();
+ 
++  // Cloudless: asks the compositor to raise and focus the window.
++  void Activate(const std::string& token);
++
++  // Pereliv: see WindowBindingHandler::RequestActivationToken.
++  void RequestActivationToken(std::function<void(const std::string&)> done);
++
++  // Cloudless: the exit code asked by Dart (System.exitApplication);
++  // meaningful once DispatchEvent() has returned false.
++  int ExitCode();
++
++  // Cloudless: the engine asked for a vsync; see WindowBindingHandler.
++  void OnFrameWanted();
++
++  // Cloudless: window operations for an app-drawn title bar.
++  void StartMove();
++  void StartResize(uint32_t edges);
++  void SetMaximized(bool on);
++  bool IsMaximized();
++  void Minimize();
++  void SetMargins(int32_t margin_dip, int32_t grab_dip);
++  int32_t EffectiveMargin();
++
+   // Callbacks for clearing context, settings context and swapping buffers.
+   void* ProcResolver(const char* name);
+   bool MakeCurrent();
+@@ -145,6 +172,16 @@ class FlutterELinuxView : public WindowBindingHandlerDelegate {
+   void OnVsync(uint64_t frame_start_time_nanos,
+                uint64_t frame_target_time_nanos) override;
+ 
++  // |WindowBindingHandlerDelegate|
++  void OnDragEnter(double x, double y) override;
++  void OnDragMove(double x, double y) override;
++  void OnDragLeave() override;
++  void OnDrop(const std::string& uri_list, double x, double y) override;
++
++  // |WindowBindingHandlerDelegate|
++  void OnWindowVisible(bool visible) override;
++  void OnWindowFocused(bool focused) override;
++
+   // |WindowBindingHandlerDelegate|
+   void UpdateHighContrastEnabled(bool enabled) override;
+ 
+@@ -291,12 +328,20 @@ class FlutterELinuxView : public WindowBindingHandlerDelegate {
+   // Handler for the flutter/platform channel.
+   std::unique_ptr<flutter::PlatformPlugin> platform_handler_;
+ 
++  // Cloudless: перетаскивание файлов в окно.
++  std::unique_ptr<flutter::DropPlugin> drop_handler_;
++
+   // Handler for cursor events.
+   std::unique_ptr<flutter::MouseCursorPlugin> cursor_handler_;
+ 
+   // Handler for app lifecycle events.
+   std::unique_ptr<flutter::LifecyclePlugin> lifecycle_handler_;
+ 
++  // Cloudless: из чего складывается жизненный цикл.
++  void SendLifecycle();
++  bool window_visible_ = true;
++  bool window_focused_ = true;
++
+   // Handler for flutter/navigation channel.
+   std::unique_ptr<flutter::NavigationPlugin> navigation_handler_;
+ 
+diff --git a/src/flutter/shell/platform/linux_embedded/plugins/drop_plugin.cc b/src/flutter/shell/platform/linux_embedded/plugins/drop_plugin.cc
+new file mode 100644
+index 0000000..caeb82c
+--- /dev/null
++++ b/src/flutter/shell/platform/linux_embedded/plugins/drop_plugin.cc
+@@ -0,0 +1,43 @@
++#include "flutter/shell/platform/linux_embedded/plugins/drop_plugin.h"
++
++#include "flutter/shell/platform/common/client_wrapper/include/flutter/standard_method_codec.h"
++
++namespace flutter {
++
++namespace {
++constexpr char kChannelName[] = "desktop_drop";
++}  // namespace
++
++DropPlugin::DropPlugin(BinaryMessenger* messenger)
++    : channel_(std::make_unique<MethodChannel<EncodableValue>>(
++          messenger,
++          kChannelName,
++          &StandardMethodCodec::GetInstance())) {}
++
++void DropPlugin::Entered(double x, double y) {
++  channel_->InvokeMethod(
++      "entered", std::make_unique<EncodableValue>(EncodableList{
++                     EncodableValue(x), EncodableValue(y)}));
++}
++
++void DropPlugin::Moved(double x, double y) {
++  channel_->InvokeMethod(
++      "updated", std::make_unique<EncodableValue>(EncodableList{
++                     EncodableValue(x), EncodableValue(y)}));
++}
++
++void DropPlugin::Left() {
++  channel_->InvokeMethod("exited", std::make_unique<EncodableValue>());
++}
++
++void DropPlugin::Dropped(const std::string& uri_list, double x, double y) {
++  // Как у GTK-плагина: сырой text/uri-list и место броска
++  channel_->InvokeMethod(
++      "performOperation_linux",
++      std::make_unique<EncodableValue>(EncodableList{
++          EncodableValue(uri_list),
++          EncodableValue(EncodableList{EncodableValue(x), EncodableValue(y)}),
++      }));
++}
++
++}  // namespace flutter
+diff --git a/src/flutter/shell/platform/linux_embedded/plugins/drop_plugin.h b/src/flutter/shell/platform/linux_embedded/plugins/drop_plugin.h
+new file mode 100644
+index 0000000..32fcccb
+--- /dev/null
++++ b/src/flutter/shell/platform/linux_embedded/plugins/drop_plugin.h
+@@ -0,0 +1,33 @@
++#ifndef FLUTTER_SHELL_PLATFORM_LINUX_EMBEDDED_PLUGINS_DROP_PLUGIN_H_
++#define FLUTTER_SHELL_PLATFORM_LINUX_EMBEDDED_PLUGINS_DROP_PLUGIN_H_
++
++#include <memory>
++#include <string>
++
++#include "flutter/shell/platform/common/client_wrapper/include/flutter/binary_messenger.h"
++#include "flutter/shell/platform/common/client_wrapper/include/flutter/encodable_value.h"
++#include "flutter/shell/platform/common/client_wrapper/include/flutter/method_channel.h"
++
++namespace flutter {
++
++// Cloudless: перетаскивание файлов в окно — тем же каналом и теми же
++// методами, что у плагина desktop_drop для GTK ("entered", "updated",
++// "exited", "performOperation_linux"). Dart-сторона плагина не знает,
++// кто с ней говорит, и разбирает text/uri-list сама.
++class DropPlugin {
++ public:
++  explicit DropPlugin(BinaryMessenger* messenger);
++  ~DropPlugin() = default;
++
++  void Entered(double x, double y);
++  void Moved(double x, double y);
++  void Left();
++  void Dropped(const std::string& uri_list, double x, double y);
++
++ private:
++  std::unique_ptr<MethodChannel<EncodableValue>> channel_;
++};
++
++}  // namespace flutter
++
++#endif  // FLUTTER_SHELL_PLATFORM_LINUX_EMBEDDED_PLUGINS_DROP_PLUGIN_H_
+diff --git a/src/flutter/shell/platform/linux_embedded/plugins/key_event_plugin.cc b/src/flutter/shell/platform/linux_embedded/plugins/key_event_plugin.cc
+index dff808e..3118371 100644
+--- a/src/flutter/shell/platform/linux_embedded/plugins/key_event_plugin.cc
++++ b/src/flutter/shell/platform/linux_embedded/plugins/key_event_plugin.cc
+@@ -82,6 +82,81 @@ uint32_t KeyeventPlugin::GetCodePoint(uint32_t keycode) {
+   return xkb_keysym_to_utf32(sym);
+ }
+ 
++namespace {
++// Латинская буква или цифра физической клавиши по раскладке US — то, что
++// Flutter зовёт «целью» раскладки (layout goals). Коды evdev.
++constexpr struct {
++  uint32_t keycode;
++  char latin;
++} kUsLayout[] = {
++    {2, '1'},  {3, '2'},  {4, '3'},  {5, '4'},  {6, '5'},  {7, '6'},
++    {8, '7'},  {9, '8'},  {10, '9'}, {11, '0'}, {12, '-'}, {13, '='},
++    {16, 'q'}, {17, 'w'}, {18, 'e'}, {19, 'r'}, {20, 't'}, {21, 'y'},
++    {22, 'u'}, {23, 'i'}, {24, 'o'}, {25, 'p'}, {26, '['}, {27, ']'},
++    {30, 'a'}, {31, 's'}, {32, 'd'}, {33, 'f'}, {34, 'g'}, {35, 'h'},
++    {36, 'j'}, {37, 'k'}, {38, 'l'}, {39, ';'}, {40, '\''}, {41, '`'},
++    {43, '\\'}, {44, 'z'}, {45, 'x'}, {46, 'c'}, {47, 'v'}, {48, 'b'},
++    {49, 'n'}, {50, 'm'}, {51, ','}, {52, '.'}, {53, '/'},
++};
++
++bool IsLatinGoal(uint32_t code_point) {
++  return (code_point >= 'a' && code_point <= 'z') ||
++         (code_point >= 'A' && code_point <= 'Z') ||
++         (code_point >= '0' && code_point <= '9');
++}
++}  // namespace
++
++bool KeyeventPlugin::ShortcutModifiersHeld() {
++  if (!xkb_keymap_) {
++    return false;
++  }
++  auto ctrl = xkb_keymap_mod_get_index(xkb_keymap_, XKB_MOD_NAME_CTRL);
++  auto alt = xkb_keymap_mod_get_index(xkb_keymap_, XKB_MOD_NAME_ALT);
++  auto logo = xkb_keymap_mod_get_index(xkb_keymap_, XKB_MOD_NAME_LOGO);
++  uint32_t mask = 0;
++  if (ctrl != XKB_MOD_INVALID) mask |= 1u << ctrl;
++  if (alt != XKB_MOD_INVALID) mask |= 1u << alt;
++  if (logo != XKB_MOD_INVALID) mask |= 1u << logo;
++  return (xkb_mods_mask_ & mask) != 0;
++}
++
++// Cloudless: ЛОГИЧЕСКАЯ КЛАВИША СОЧЕТАНИЯ — ЛАТИНИЦЕЙ, И НА РУССКОЙ РАСКЛАДКЕ.
++//
++// Flutter по этому каналу выводит логическую клавишу из unicodeScalarValues,
++// а на русской раскладке Ctrl+C приезжал как «с» (U+0441): сочетание
++// «Control + keyC» не сходилось, и копирование, вставка, выделение
++// в полях не работали — владелец: «ctrl + c не работает». Родные
++// встраиватели Flutter (GTK, Windows) для этого держат «цели раскладки»:
++// буква или цифра, которую физическая клавиша даёт без модификаторов;
++// если это не латиница — берётся буква той же клавиши по раскладке US.
++// Делаем так же, но только когда зажаты Ctrl/Alt/Super: тогда ввод текста
++// и без того подавлен, и код нужен лишь сочетаниям. Без модификаторов
++// код остаётся настоящим — символ раскладки.
++uint32_t KeyeventPlugin::GetShortcutCodePoint(uint32_t keycode,
++                                              uint32_t code_point) {
++  if (!ShortcutModifiersHeld() || !xkb_keymap_ || !xkb_state_) {
++    return code_point;
++  }
++  // Что эта клавиша даёт без модификаторов в нынешней раскладке
++  const xkb_keycode_t key = keycode + 8;
++  const xkb_layout_index_t layout = xkb_state_key_get_layout(xkb_state_, key);
++  const xkb_keysym_t* syms = nullptr;
++  const int count =
++      xkb_keymap_key_get_syms_by_level(xkb_keymap_, key, layout, 0, &syms);
++  if (count > 0 && syms) {
++    const uint32_t base = xkb_keysym_to_utf32(syms[0]);
++    if (IsLatinGoal(base)) {
++      return (base >= 'A' && base <= 'Z') ? base + ('a' - 'A') : base;
++    }
++  }
++  for (const auto& one : kUsLayout) {
++    if (one.keycode == keycode) {
++      return static_cast<uint32_t>(one.latin);
++    }
++  }
++  return code_point;
++}
++
+ bool KeyeventPlugin::IsTextInputSuppressed(uint32_t code_point) {
+   if (code_point) {
+     auto ctrl_key_index =
+@@ -101,10 +176,15 @@ void KeyeventPlugin::OnKey(uint32_t keycode, bool pressed) {
+   // backends. In this case, we need to handle it by using xkb_state_update_key.
+   OnModifiers(keycode, pressed);
+ #endif
+-  auto unicode = GetCodePoint(keycode);
++  auto unicode = GetShortcutCodePoint(keycode, GetCodePoint(keycode));
+   auto mods = GetGlfwModifiers(xkb_keymap_, xkb_mods_mask_);
+   auto keyscancode = GetGlfwKeycode(keycode);
+-  SendKeyEvent(keyscancode, unicode, mods, pressed);
++  // Cloudless: scanCode — код клавиши xkb (evdev + 8), а не код GLFW.
++  // Flutter при keymap=linux берёт физическую клавишу из scanCode по
++  // таблице xkb-кодов (kLinuxToPhysicalKey: 9 — Escape, 65 — пробел);
++  // с кодом GLFW пробел (32) выходил клавишей «O», и все горячие клавиши
++  // по физическим клавишам промахивались.
++  SendKeyEvent(keyscancode, keycode + 8, unicode, mods, pressed);
+ }
+ 
+ void KeyeventPlugin::OnModifiers(uint32_t mods_depressed,
+@@ -118,6 +198,7 @@ void KeyeventPlugin::OnModifiers(uint32_t mods_depressed,
+ }
+ 
+ void KeyeventPlugin::SendKeyEvent(uint32_t keycode,
++                                  uint32_t scancode,
+                                   uint32_t unicode,
+                                   uint32_t modifiers,
+                                   bool pressed) {
+@@ -126,7 +207,7 @@ void KeyeventPlugin::SendKeyEvent(uint32_t keycode,
+   event.AddMember(kKeyCodeKey, keycode, allocator);
+   event.AddMember(kKeyMapKey, kLinuxKeyMap, allocator);
+   event.AddMember(kToolkitKey, kGLFWKey, allocator);
+-  event.AddMember(kScanCodeKey, keycode, allocator);
++  event.AddMember(kScanCodeKey, scancode, allocator);
+   event.AddMember(kModifiersKey, modifiers, allocator);
+   if (unicode != 0) {
+     event.AddMember(kUnicodeScalarValues, unicode, allocator);
+diff --git a/src/flutter/shell/platform/linux_embedded/plugins/key_event_plugin.h b/src/flutter/shell/platform/linux_embedded/plugins/key_event_plugin.h
+index d7e4fe4..1369cfb 100644
+--- a/src/flutter/shell/platform/linux_embedded/plugins/key_event_plugin.h
++++ b/src/flutter/shell/platform/linux_embedded/plugins/key_event_plugin.h
+@@ -34,8 +34,15 @@ class KeyeventPlugin {
+ 
+   bool IsTextInputSuppressed(uint32_t code_point);
+ 
++  // Cloudless: код для логической клавиши в сочетании (Ctrl/Alt зажаты):
++  // латинская буква или цифра той же физической клавиши, даже когда
++  // раскладка русская. См. GetShortcutCodePoint в .cc.
++  uint32_t GetShortcutCodePoint(uint32_t keycode, uint32_t code_point);
++  bool ShortcutModifiersHeld();
++
+  private:
+   void SendKeyEvent(uint32_t keycode,
++                    uint32_t scancode,
+                     uint32_t unicode,
+                     uint32_t modifiers,
+                     bool pressed);
+diff --git a/src/flutter/shell/platform/linux_embedded/plugins/platform_plugin.cc b/src/flutter/shell/platform/linux_embedded/plugins/platform_plugin.cc
+index 7670c15..d13ab60 100644
+--- a/src/flutter/shell/platform/linux_embedded/plugins/platform_plugin.cc
++++ b/src/flutter/shell/platform/linux_embedded/plugins/platform_plugin.cc
+@@ -4,6 +4,11 @@
+ 
+ #include "flutter/shell/platform/linux_embedded/plugins/platform_plugin.h"
+ 
++#include <cstdlib>
++#include <cstring>
++
++#include "flutter/shell/platform/common/client_wrapper/include/flutter/method_result_functions.h"
++
+ #include "flutter/shell/platform/common/json_method_codec.h"
+ 
+ // Avoids the following build error:
+@@ -25,7 +30,19 @@ constexpr char kChannelName[] = "flutter/platform";
+ 
+ constexpr char kGetClipboardDataMethod[] = "Clipboard.getData";
+ constexpr char kSetClipboardDataMethod[] = "Clipboard.setData";
++// Cloudless: каркас спрашивает это перед показом кнопки «Вставить»;
++// без ответа кнопки нет.
++constexpr char kHasStringsMethod[] = "Clipboard.hasStrings";
++constexpr char kValueKey[] = "value";
+ constexpr char kSystemNavigatorPopMethod[] = "SystemNavigator.pop";
++// Протокол выхода каркаса Flutter (см. flutter/services: ServicesBinding).
++constexpr char kExitApplicationMethod[] = "System.exitApplication";
++constexpr char kRequestAppExitMethod[] = "System.requestAppExit";
++constexpr char kExitTypeKey[] = "type";
++constexpr char kExitTypeRequired[] = "required";
++constexpr char kExitCodeKey[] = "exitCode";
++constexpr char kExitResponseKey[] = "response";
++constexpr char kExitResponseExit[] = "exit";
+ 
+ constexpr char kTextPlainFormat[] = "text/plain";
+ constexpr char kTextKey[] = "text";
+@@ -34,6 +51,71 @@ constexpr char kUnknownClipboardFormatError[] =
+     "Unknown clipboard format error";
+ }  // namespace
+ 
++PlatformPlugin* PlatformPlugin::current_ = nullptr;
++
++PlatformPlugin::~PlatformPlugin() {
++  if (current_ == this) {
++    current_ = nullptr;
++  }
++}
++
++bool PlatformPlugin::RequestExitFromWindow() {
++  if (current_ == nullptr) {
++    return false;
++  }
++  current_->RequestAppExit(EXIT_SUCCESS, nullptr);
++  return true;
++}
++
++// Спрашивает Dart, можно ли выйти, и выходит по ответу «exit».
++// reply_to — кому ответить (Dart, звавший System.exitApplication); пусто,
++// если звало окно.
++void PlatformPlugin::RequestAppExit(
++    int exit_code,
++    std::shared_ptr<flutter::MethodResult<rapidjson::Document>> reply_to) {
++  auto args = std::make_unique<rapidjson::Document>();
++  args->SetObject();
++  args->AddMember(rapidjson::Value(kExitTypeKey, args->GetAllocator()),
++                  rapidjson::Value("cancelable", args->GetAllocator()),
++                  args->GetAllocator());
++  auto finish = [this, exit_code, reply_to](bool leave) {
++    if (reply_to) {
++      rapidjson::Document answer;
++      answer.SetObject();
++      answer.AddMember(
++          rapidjson::Value(kExitResponseKey, answer.GetAllocator()),
++          rapidjson::Value(leave ? kExitResponseExit : "cancel",
++                           answer.GetAllocator()),
++          answer.GetAllocator());
++      reply_to->Success(answer);
++    }
++    if (leave) {
++      // Dart дописал своё и ответил — останавливаем цикл окна. НЕ exit():
++      // поток рисования может быть внутри вызова GL, и статические
++      // деструкторы под ним кончаются SIGSEGV в Mesa. Цикл выходит,
++      // хозяин разрушает движок (тот дожидается своих потоков) и отдаёт
++      // код из main.
++      delegate_->Quit(exit_code);
++    }
++  };
++  channel_->InvokeMethod(
++      kRequestAppExitMethod, std::move(args),
++      std::make_unique<flutter::MethodResultFunctions<rapidjson::Document>>(
++          [finish](const rapidjson::Document* reply) {
++            bool leave = true;
++            if (reply != nullptr && reply->IsObject()) {
++              auto it = reply->FindMember(kExitResponseKey);
++              if (it != reply->MemberEnd() && it->value.IsString()) {
++                leave = strcmp(it->value.GetString(), kExitResponseExit) == 0;
++              }
++            }
++            finish(leave);
++          },
++          [finish](const std::string&, const std::string&,
++                   const rapidjson::Document*) { finish(true); },
++          [finish]() { finish(true); }));
++}
++
+ PlatformPlugin::PlatformPlugin(BinaryMessenger* messenger,
+                                WindowBindingHandler* delegate)
+     : channel_(std::make_unique<MethodChannel<rapidjson::Document>>(
+@@ -41,6 +123,7 @@ PlatformPlugin::PlatformPlugin(BinaryMessenger* messenger,
+           kChannelName,
+           &flutter::JsonMethodCodec::GetInstance())),
+       delegate_(delegate) {
++  current_ = this;
+   channel_->SetMethodCallHandler(
+       [this](
+           const flutter::MethodCall<rapidjson::Document>& call,
+@@ -71,6 +154,14 @@ void PlatformPlugin::HandleMethodCall(
+                        rapidjson::Value(clipboardData.c_str(), allocator),
+                        allocator);
+     result->Success(document);
++  } else if (method.compare(kHasStringsMethod) == 0) {
++    rapidjson::Document document;
++    document.SetObject();
++    rapidjson::Document::AllocatorType& allocator = document.GetAllocator();
++    document.AddMember(rapidjson::Value(kValueKey, allocator),
++                       rapidjson::Value(delegate_->HasClipboardData()),
++                       allocator);
++    result->Success(document);
+   } else if (method.compare(kSetClipboardDataMethod) == 0) {
+     const rapidjson::Value& document = *method_call.arguments();
+     rapidjson::Value::ConstMemberIterator itr = document.FindMember(kTextKey);
+@@ -82,9 +173,37 @@ void PlatformPlugin::HandleMethodCall(
+     delegate_->SetClipboardData(itr->value.GetString());
+     result->Success();
+   } else if (method.compare(kSystemNavigatorPopMethod) == 0) {
+-    // todo: it is necessary to consider whether exit() is okay
+-    exit(EXIT_SUCCESS);
++    // Cloudless: не exit() — см. Quit() у окна.
++    delegate_->Quit(EXIT_SUCCESS);
+     result->Success();
++  } else if (method.compare(kExitApplicationMethod) == 0) {
++    // Dart просит выйти. «required» — выходим сразу; «cancelable» — сперва
++    // даём каркасу спросить своих наблюдателей и дописать недописанное.
++    std::string type;
++    int exit_code = EXIT_SUCCESS;
++    const rapidjson::Document* args = method_call.arguments();
++    if (args != nullptr && args->IsObject()) {
++      auto t = args->FindMember(kExitTypeKey);
++      if (t != args->MemberEnd() && t->value.IsString()) {
++        type = t->value.GetString();
++      }
++      auto c = args->FindMember(kExitCodeKey);
++      if (c != args->MemberEnd() && c->value.IsInt()) {
++        exit_code = c->value.GetInt();
++      }
++    }
++    if (type == kExitTypeRequired) {
++      rapidjson::Document answer;
++      answer.SetObject();
++      answer.AddMember(
++          rapidjson::Value(kExitResponseKey, answer.GetAllocator()),
++          rapidjson::Value(kExitResponseExit, answer.GetAllocator()),
++          answer.GetAllocator());
++      result->Success(answer);
++      delegate_->Quit(exit_code);
++      return;
++    }
++    RequestAppExit(exit_code, std::move(result));
+   } else {
+     result->NotImplemented();
+   }
+diff --git a/src/flutter/shell/platform/linux_embedded/plugins/platform_plugin.h b/src/flutter/shell/platform/linux_embedded/plugins/platform_plugin.h
+index 4f0eb82..5876fbf 100644
+--- a/src/flutter/shell/platform/linux_embedded/plugins/platform_plugin.h
++++ b/src/flutter/shell/platform/linux_embedded/plugins/platform_plugin.h
+@@ -18,9 +18,21 @@ namespace flutter {
+ class PlatformPlugin {
+  public:
+   PlatformPlugin(BinaryMessenger* messenger, WindowBindingHandler* delegate);
+-  ~PlatformPlugin() = default;
++  ~PlatformPlugin();
++
++  // Cloudless: просьба закрыть приложение так, как закрывает крестик у
++  // штатного встраивателя GTK — сперва спросить Dart (System.requestAppExit),
++  // дать ему дописать своё, и выйти только после ответа «exit».
++  // Возвращает false, если плагина ещё нет и звать некого.
++  static bool RequestExitFromWindow();
+ 
+  private:
++  void RequestAppExit(
++      int exit_code,
++      std::shared_ptr<flutter::MethodResult<rapidjson::Document>> reply_to);
++
++  static PlatformPlugin* current_;
++
+   // Called when a method is called on |channel_|;
+   void HandleMethodCall(
+       const flutter::MethodCall<rapidjson::Document>& method_call,
+diff --git a/src/flutter/shell/platform/linux_embedded/public/flutter_elinux.h b/src/flutter/shell/platform/linux_embedded/public/flutter_elinux.h
+index eacb526..e36f68c 100644
+--- a/src/flutter/shell/platform/linux_embedded/public/flutter_elinux.h
++++ b/src/flutter/shell/platform/linux_embedded/public/flutter_elinux.h
+@@ -120,6 +120,11 @@ typedef struct {
+   // True:  Sync to compositor redraw/v-blank  (eglSwapInterval 1)
+   // False: Do not sync to compositor redraw/v-blank (eglSwapInterval 0)
+   bool enable_vsync;
++
++  // Cloudless: transparent margins around the window for an app-drawn shadow
++  // and resize handles (see FlutterDesktopViewSetMargins). Zero — none.
++  int32_t margin_dip;
++  int32_t grab_dip;
+ } FlutterDesktopViewProperties;
+ 
+ // ========== View Controller ==========
+@@ -161,10 +166,59 @@ FlutterDesktopViewControllerGetView(FlutterDesktopViewControllerRef controller);
+ 
+ FLUTTER_EXPORT bool FlutterDesktopViewDispatchEvent(FlutterDesktopViewRef view);
+ 
++// Cloudless: as FlutterDesktopViewDispatchEvent, but sleeps until an event
++// arrives on the display, on any of |fds|, or |timeout_nanos| runs out
++// (negative: no limit). Returns false when the loop must end.
++FLUTTER_EXPORT bool FlutterDesktopViewWaitAndDispatch(FlutterDesktopViewRef view,
++                                                      int64_t timeout_nanos,
++                                                      const int* fds,
++                                                      size_t fd_count);
++
+ // Returns the display frame rate by the given controller.
+ FLUTTER_EXPORT int32_t
+ FlutterDesktopViewGetFrameRate(FlutterDesktopViewRef view);
+ 
++// Cloudless: asks the compositor to raise and focus the window. |token| is
++// an xdg-activation token (may be empty or null: the view asks for its own).
++FLUTTER_EXPORT void FlutterDesktopViewActivate(FlutterDesktopViewRef view,
++                                               const char* token);
++
++// Pereliv: asks the compositor for a fresh xdg-activation token for another
++// program's window; |done| is called once with it (empty: no activation).
++typedef void (*FlutterDesktopActivationTokenCallback)(const char* token,
++                                                      void* user_data);
++FLUTTER_EXPORT void FlutterDesktopViewRequestActivationToken(
++    FlutterDesktopViewRef view,
++    FlutterDesktopActivationTokenCallback done,
++    void* user_data);
++
++// Cloudless: the exit code Dart asked for through System.exitApplication.
++// Meaningful once FlutterDesktopViewDispatchEvent has returned false; the
++// host is expected to destroy the controller and return this from main.
++FLUTTER_EXPORT int FlutterDesktopViewGetExitCode(FlutterDesktopViewRef view);
++
++// Cloudless: window operations for a title bar drawn by the app (client-side
++// decorations; the host passes use_window_decoration = false). |edges| is
++// the xdg_toplevel_resize_edge bit mask: top 1, bottom 2, left 4, right 8.
++FLUTTER_EXPORT void FlutterDesktopViewStartMove(FlutterDesktopViewRef view);
++FLUTTER_EXPORT void FlutterDesktopViewStartResize(FlutterDesktopViewRef view,
++                                                  uint32_t edges);
++FLUTTER_EXPORT void FlutterDesktopViewSetMaximized(FlutterDesktopViewRef view,
++                                                   bool on);
++FLUTTER_EXPORT bool FlutterDesktopViewIsMaximized(FlutterDesktopViewRef view);
++FLUTTER_EXPORT void FlutterDesktopViewMinimize(FlutterDesktopViewRef view);
++
++// Cloudless: transparent margins around the window geometry for an
++// app-drawn shadow and resize handles; see WindowBindingHandler::SetMargins.
++// The buffer grows by |margin_dip| on each side; |grab_dip| of it still takes
++// pointer input. Margins collapse to zero while maximized/fullscreen/tiled —
++// FlutterDesktopViewEffectiveMargin tells what is in effect right now.
++FLUTTER_EXPORT void FlutterDesktopViewSetMargins(FlutterDesktopViewRef view,
++                                                 int32_t margin_dip,
++                                                 int32_t grab_dip);
++FLUTTER_EXPORT int32_t
++FlutterDesktopViewEffectiveMargin(FlutterDesktopViewRef view);
++
+ // ========== Engine ==========
+ 
+ // Creates a Flutter engine with the given properties.
+@@ -201,6 +255,13 @@ FLUTTER_EXPORT bool FlutterDesktopEngineRun(FlutterDesktopEngineRef engine,
+ FLUTTER_EXPORT uint64_t
+ FlutterDesktopEngineProcessMessages(FlutterDesktopEngineRef engine);
+ 
++// Cloudless: a descriptor that becomes readable when a task is posted to the
++// platform thread; wait on it alongside the display. -1 if unavailable.
++FLUTTER_EXPORT int FlutterDesktopEngineGetWakeFd(FlutterDesktopEngineRef engine);
++
++// Cloudless: resets the wake descriptor after tasks were processed.
++FLUTTER_EXPORT void FlutterDesktopEngineClearWake(FlutterDesktopEngineRef engine);
++
+ FLUTTER_EXPORT void FlutterDesktopEngineReloadSystemFonts(
+     FlutterDesktopEngineRef engine);
+ 
+diff --git a/src/flutter/shell/platform/linux_embedded/surface/elinux_egl_surface.cc b/src/flutter/shell/platform/linux_embedded/surface/elinux_egl_surface.cc
+index 914ab73..afadf09 100644
+--- a/src/flutter/shell/platform/linux_embedded/surface/elinux_egl_surface.cc
++++ b/src/flutter/shell/platform/linux_embedded/surface/elinux_egl_surface.cc
+@@ -87,11 +87,16 @@ bool ELinuxEGLSurface::MakeCurrent() const {
+   //   - https://github.com/sony/flutter-embedded-linux/issues/230
+   //   - https://github.com/sony/flutter-embedded-linux/issues/234
+   //   - https://github.com/sony/flutter-embedded-linux/issues/220
+-  if (!vsync_enabled_) {
+-    if (eglSwapInterval(display_, 0) != EGL_TRUE) {
+-      ELINUX_LOG(ERROR) << "Failed to eglSwapInterval(Free): "
+-                        << get_egl_error_cause();
+-    }
++  // Cloudless: обмен буферов НЕ блокируется никогда, и при vsync тоже.
++  // С интервалом 1 Mesa ждёт в eglSwapBuffers кадровую отметку
++  // композитора; свёрнутому окну KWin её не шлёт, поток рисования висит
++  // в ppoll, а FlutterEngineShutdown ждёт его — плеер не мог закрыться
++  // из свёрнутого состояния (14 сентября 2026). Темп кадров теперь задают
++  // сами отметки wl_surface.frame: движок получает vsync только когда
++  // композитор показал предыдущий кадр (см. ELinuxWindowWayland).
++  if (eglSwapInterval(display_, 0) != EGL_TRUE) {
++    ELINUX_LOG(ERROR) << "Failed to eglSwapInterval(Free): "
++                      << get_egl_error_cause();
+   }
+ 
+   return true;
+diff --git a/src/flutter/shell/platform/linux_embedded/surface/surface_gl.cc b/src/flutter/shell/platform/linux_embedded/surface/surface_gl.cc
+index cdd0eb4..d6f80df 100644
+--- a/src/flutter/shell/platform/linux_embedded/surface/surface_gl.cc
++++ b/src/flutter/shell/platform/linux_embedded/surface/surface_gl.cc
+@@ -19,6 +19,7 @@ bool SurfaceGl::GLContextClearCurrent() const {
+ }
+ 
+ bool SurfaceGl::GLContextPresent(uint32_t fbo_id) const {
++  native_window_->PrepareSwap();
+   if (!onscreen_surface_->SwapBuffers()) {
+     return false;
+   }
+@@ -27,6 +28,7 @@ bool SurfaceGl::GLContextPresent(uint32_t fbo_id) const {
+ }
+ 
+ bool SurfaceGl::GLContextPresentWithInfo(const FlutterPresentInfo* info) const {
++  native_window_->PrepareSwap();
+   if (!onscreen_surface_->SwapBuffers(info)) {
+     return false;
+   }
+diff --git a/src/flutter/shell/platform/linux_embedded/task_runner.cc b/src/flutter/shell/platform/linux_embedded/task_runner.cc
+index 8a5b617..b0aba93 100644
+--- a/src/flutter/shell/platform/linux_embedded/task_runner.cc
++++ b/src/flutter/shell/platform/linux_embedded/task_runner.cc
+@@ -4,6 +4,9 @@
+ 
+ #include "flutter/shell/platform/linux_embedded/task_runner.h"
+ 
++#include <sys/eventfd.h>
++#include <unistd.h>
++
+ #include <atomic>
+ #include <iostream>
+ #include <utility>
+@@ -15,7 +18,27 @@ TaskRunner::TaskRunner(std::thread::id main_thread_id,
+                        const TaskExpiredCallback& on_task_expired)
+     : main_thread_id_(main_thread_id),
+       get_current_time_(get_current_time),
+-      on_task_expired_(std::move(on_task_expired)) {}
++      on_task_expired_(std::move(on_task_expired)) {
++  // Cloudless: цикл окна спит в poll, а не по часам, и задача, положенная
++  // из другого потока, обязана его разбудить. Неблокирующий — читать его
++  // можно не глядя, был ли сигнал.
++  wake_fd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
++}
++
++TaskRunner::~TaskRunner() {
++  if (wake_fd_ >= 0) {
++    close(wake_fd_);
++  }
++}
++
++void TaskRunner::ClearWake() {
++  if (wake_fd_ < 0) {
++    return;
++  }
++  uint64_t count = 0;
++  // Пусто — и ладно: нас интересует только, чтобы счётчик обнулился
++  [[maybe_unused]] auto got = read(wake_fd_, &count, sizeof(count));
++}
+ 
+ bool TaskRunner::RunsTasksOnCurrentThread() const {
+   return std::this_thread::get_id() == main_thread_id_;
+@@ -41,8 +64,16 @@ void TaskRunner::EnqueueTask(Task task) {
+ 
+   task.order = ++sGlobalTaskOrder;
+ 
+-  std::lock_guard<std::mutex> lock(task_queue_mutex_);
+-  task_queue_.push(task);
++  {
++    std::lock_guard<std::mutex> lock(task_queue_mutex_);
++    task_queue_.push(task);
++  }
++  // Cloudless: будим цикл окна. Пишем и с главного потока тоже — тогда
++  // следующий poll вернётся сразу, и задача не пролежит до чужого события
++  if (wake_fd_ >= 0) {
++    const uint64_t one = 1;
++    [[maybe_unused]] auto put = write(wake_fd_, &one, sizeof(one));
++  }
+ }
+ 
+ std::chrono::nanoseconds TaskRunner::ProcessTasks() {
+diff --git a/src/flutter/shell/platform/linux_embedded/task_runner.h b/src/flutter/shell/platform/linux_embedded/task_runner.h
+index 9b88d3d..17dc187 100644
+--- a/src/flutter/shell/platform/linux_embedded/task_runner.h
++++ b/src/flutter/shell/platform/linux_embedded/task_runner.h
+@@ -29,7 +29,7 @@ class TaskRunner {
+   TaskRunner(std::thread::id main_thread_id,
+              CurrentTimeProc get_current_time,
+              const TaskExpiredCallback& on_task_expired);
+-  ~TaskRunner() = default;
++  ~TaskRunner();
+ 
+   // Returns if the current thread is the UI thread.
+   bool RunsTasksOnCurrentThread() const;
+@@ -54,6 +54,15 @@ class TaskRunner {
+   // Process a Flutter engine tasks.
+   std::chrono::nanoseconds ProcessTasks();
+ 
++  // Cloudless: дескриптор, который становится читаемым, когда в очередь
++  // положили задачу. Цикл окна ждёт на нём вместе с дескриптором Wayland
++  // вместо того, чтобы просыпаться по часам. -1 — завести не вышло.
++  int WakeFd() const { return wake_fd_; }
++
++  // Cloudless: сбрасывает пробуждение. Звать после того, как дескриптор
++  // сработал и очередь разобрана.
++  void ClearWake();
++
+  private:
+   typedef std::variant<FlutterTask, TaskClosure> TaskVariant;
+ 
+@@ -84,6 +93,9 @@ class TaskRunner {
+   TaskExpiredCallback on_task_expired_;
+   std::mutex task_queue_mutex_;
+   std::priority_queue<Task, std::deque<Task>, Task::Comparer> task_queue_;
++
++  // Cloudless: eventfd для пробуждения цикла окна.
++  int wake_fd_ = -1;
+ };
+ 
+ }  // namespace flutter
+diff --git a/src/flutter/shell/platform/linux_embedded/window/elinux_window.h b/src/flutter/shell/platform/linux_embedded/window/elinux_window.h
+index e9b6bf6..b7b8010 100644
+--- a/src/flutter/shell/platform/linux_embedded/window/elinux_window.h
++++ b/src/flutter/shell/platform/linux_embedded/window/elinux_window.h
+@@ -5,6 +5,7 @@
+ #ifndef FLUTTER_SHELL_PLATFORM_LINUX_EMBEDDED_WINDOW_ELINUX_WINDOW_H_
+ #define FLUTTER_SHELL_PLATFORM_LINUX_EMBEDDED_WINDOW_ELINUX_WINDOW_H_
+ 
++#include <atomic>
+ #include <cmath>
+ 
+ #include "flutter/shell/platform/linux_embedded/public/flutter_elinux.h"
+@@ -58,7 +59,8 @@ class ELinuxWindow {
+ 
+   int32_t display_max_width_ = -1;
+   int32_t display_max_height_ = -1;
+-  int32_t frame_rate_ = 60000;
++  // Cloudless: atomic — читается с потока движка (AnswerVsync).
++  std::atomic<int32_t> frame_rate_{60000};
+   double current_scale_ = 1.0;
+   uint16_t current_rotation_ = 0;
+   // The x coordinate of the pointer in physical pixels.
+diff --git a/src/flutter/shell/platform/linux_embedded/window/elinux_window_wayland.cc b/src/flutter/shell/platform/linux_embedded/window/elinux_window_wayland.cc
+index 6467bf9..ac8b661 100644
+--- a/src/flutter/shell/platform/linux_embedded/window/elinux_window_wayland.cc
++++ b/src/flutter/shell/platform/linux_embedded/window/elinux_window_wayland.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "flutter/shell/platform/linux_embedded/window/elinux_window_wayland.h"
+ 
++#include "flutter/shell/platform/linux_embedded/plugins/platform_plugin.h"
++
+ #include <fcntl.h>
+ #include <linux/input-event-codes.h>
+ #include <poll.h>
+@@ -12,10 +14,14 @@
+ 
+ #include <algorithm>
+ #include <cassert>
++#include <cerrno>
++#include <charconv>
++#include <cstring>
+ #include <cmath>
+ #include <codecvt>
+ #include <locale>
+ #include <unordered_map>
++#include <vector>
+ 
+ #include "flutter/shell/platform/linux_embedded/logger.h"
+ #include "flutter/shell/platform/linux_embedded/surface/context_egl.h"
+@@ -26,6 +32,10 @@ namespace {
+ constexpr char kZwpTextInputManagerV1[] = "zwp_text_input_manager_v1";
+ constexpr char kZwpTextInputManagerV3[] = "zwp_text_input_manager_v3";
+ constexpr char kZxdgDecorationManagerV1[] = "zxdg_decoration_manager_v1";
++constexpr char kXdgActivationV1[] = "xdg_activation_v1";
++constexpr char kWpViewporter[] = "wp_viewporter";
++constexpr char kWpFractionalScaleManagerV1[] = "wp_fractional_scale_manager_v1";
++constexpr char kDragMimeTypeUriList[] = "text/uri-list";
+ 
+ constexpr char kWlCursorThemeBottomLeftCorner[] = "bottom_left_corner";
+ constexpr char kWlCursorThemeBottomRightCorner[] = "bottom_right_corner";
+@@ -42,7 +52,39 @@ constexpr char kWlCursorThemeHand1[] = "hand1";
+ constexpr char kWlCursorThemeWatch[] = "watch";
+ constexpr char kCursorNameNone[] = "none";
+ 
+-constexpr char kClipboardMimeTypeText[] = "text/plain";
++// Cloudless: текст в буфере обмена ходит под несколькими именами, и кто
++// что просит — дело вкуса программы: GTK и Chromium — с charset, Qt и
++// терминалы — то UTF8_STRING, то text/plain. Sony предлагали один
++// text/plain и на любой другой запрос молчали, не закрыв даже трубу:
++// Ctrl+C в плеере «не работал» — вставка на той стороне ждала впустую.
++constexpr const char* kClipboardTextTypes[] = {
++    "text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "STRING",
++    "TEXT",
++};
++
++bool IsClipboardTextType(const char* mime_type) {
++  for (const char* known : kClipboardTextTypes) {
++    if (!strcmp(mime_type, known)) {
++      return true;
++    }
++  }
++  return false;
++}
++
++// Пишет всё до конца; труба вправе принять меньше, чем дали.
++void WriteAll(int fd, const std::string& data) {
++  size_t at = 0;
++  while (at < data.size()) {
++    ssize_t put = write(fd, data.data() + at, data.size() - at);
++    if (put < 0) {
++      if (errno == EINTR) {
++        continue;
++      }
++      break;  // читающий закрыл трубу — дальше некому
++    }
++    at += static_cast<size_t>(put);
++  }
++}
+ }  // namespace
+ 
+ const wl_registry_listener ELinuxWindowWayland::kWlRegistryListener = {
+@@ -99,7 +141,13 @@ const xdg_surface_listener ELinuxWindowWayland::kXdgSurfaceListener = {
+               height = std::min(height, self->display_max_height_);
+             }
+           }
+-          xdg_surface_set_window_geometry(xdg_surface, x, y, width, height);
++          // Cloudless: с полями геометрия окна — внутри буфера, с отступом
++          // в поле; ввод — геометрия плюс полоса захвата
++          if (self->margin_dip_ > 0 && !self->window_decorations_) {
++            self->ApplyGeometry();
++          } else {
++            xdg_surface_set_window_geometry(xdg_surface, x, y, width, height);
++          }
+ 
+           xdg_surface_ack_configure(xdg_surface, serial);
+           if (self->wait_for_configure_) {
+@@ -120,12 +168,62 @@ const xdg_toplevel_listener ELinuxWindowWayland::kXdgToplevelListener = {
+               << "xdg_toplevel_listener.configure: " << width << ", " << height;
+ 
+           auto self = reinterpret_cast<ELinuxWindowWayland*>(data);
++          // Cloudless: развёрнуто ли — по словам композитора, а не по
++          // своей кнопке: развернуть могут клавишами или прилипанием
++          // к краю экрана, и своя полоса заголовка обязана это видеть
++          {
++            bool maximized = false, fullscreen = false, tiled = false;
++            bool activated = false;
++            const uint32_t* state;
++            for (state = static_cast<const uint32_t*>(states->data);
++                 reinterpret_cast<const char*>(state) <
++                 static_cast<const char*>(states->data) + states->size;
++                 ++state) {
++              switch (*state) {
++                case XDG_TOPLEVEL_STATE_MAXIMIZED:
++                  maximized = true;
++                  break;
++                case XDG_TOPLEVEL_STATE_FULLSCREEN:
++                  fullscreen = true;
++                  break;
++                case XDG_TOPLEVEL_STATE_ACTIVATED:
++                  activated = true;
++                  break;
++                case XDG_TOPLEVEL_STATE_TILED_LEFT:
++                case XDG_TOPLEVEL_STATE_TILED_RIGHT:
++                case XDG_TOPLEVEL_STATE_TILED_TOP:
++                case XDG_TOPLEVEL_STATE_TILED_BOTTOM:
++                  tiled = true;
++                  break;
++                default:
++                  break;
++              }
++            }
++            if (activated != self->activated_) {
++              self->activated_ = activated;
++              if (self->binding_handler_delegate_) {
++                self->binding_handler_delegate_->OnWindowFocused(activated);
++              }
++            }
++            const bool was_flat = self->EffectiveMarginConst() == 0;
++            self->maximised_ = maximized;
++            self->fullscreen_ = fullscreen;
++            self->tiled_ = tiled;
++            // Поля появились или пропали — буфер другого размера, даже
++            // если геометрия та же
++            if (was_flat != (self->EffectiveMarginConst() == 0)) {
++              self->request_redraw_ = true;
++            }
++          }
+           if (self->current_rotation_ == 90 || self->current_rotation_ == 270) {
+             std::swap(width, height);
+           }
+ 
+-          int32_t next_width_dip = width / self->current_scale_;
+-          int32_t next_height_dip = height / self->current_scale_;
++          // Cloudless: xdg_toplevel.configure называет размер в логических
++          // точках — делить на масштаб, как делали Sony, значит на масштабе 2
++          // получать окно вдвое меньше просимого
++          int32_t next_width_dip = width;
++          int32_t next_height_dip = height;
+           if (self->restore_window_required_) {
+             self->restore_window_required_ = false;
+             next_width_dip = self->restore_window_width_;
+@@ -149,7 +247,10 @@ const xdg_toplevel_listener ELinuxWindowWayland::kXdgToplevelListener = {
+           ELINUX_LOG(TRACE) << "xdg_toplevel_listener.close";
+ 
+           auto self = reinterpret_cast<ELinuxWindowWayland*>(data);
+-          self->running_ = false;
++          // Cloudless: сперва спросить Dart, дать ему дописать своё
++          if (!PlatformPlugin::RequestExitFromWindow()) {
++            self->running_ = false;
++          }
+         }};
+ 
+ const wl_surface_listener ELinuxWindowWayland::kWlSurfaceListener = {
+@@ -228,8 +329,13 @@ const wp_presentation_feedback_listener
+                   (((static_cast<uint64_t>(tv_sec_hi) << 32) + tv_sec_lo) *
+                    1000000000) +
+                   tv_nsec;
+-              self->frame_rate_ =
+-                  static_cast<int32_t>(std::round(1000000000000.0 / refresh));
++              // CLOUDLESS: refresh = 0 — частота неизвестна (VRR, окно
++              // на весь экран): деление давало INT_MIN, и часы кадров
++              // застывали на последнем показе. Держим прежнюю
++              if (refresh != 0) {
++                self->frame_rate_ =
++                    static_cast<int32_t>(std::round(1000000000000.0 / refresh));
++              }
+ 
+               if (self->window_decorations_) {
+                 self->window_decorations_->Draw();
+@@ -265,22 +371,27 @@ const wl_callback_listener ELinuxWindowWayland::kWlSurfaceFrameListener = {
+         [](void* data, wl_callback* wl_callback, uint32_t time) {
+           ELINUX_LOG(TRACE) << "wl_callback_listener.done";
+ 
+-          // The presentation-time is an extended protocol and isn't supported
+-          // by all compositors. This path is for when it wasn't supported.
++          // Cloudless: отметка на коммит, который просил её в
++          // RequestFrameCallback(). Композитор показал кадр — можно
++          // следующий. Время берём отсюда только без presentation-time.
+           auto self = reinterpret_cast<ELinuxWindowWayland*>(data);
+-          if (self->wp_presentation_clk_id_ != UINT32_MAX) {
+-            return;
++          wl_callback_destroy(wl_callback);
++          if (self->wp_presentation_clk_id_ == UINT32_MAX) {
++            if (self->window_decorations_) {
++              self->window_decorations_->Draw();
++            }
++            self->last_frame_time_nanos_ =
++                static_cast<uint64_t>(time) * 1000000;
+           }
+-
+-          if (self->window_decorations_) {
+-            self->window_decorations_->Draw();
++          self->frame_pending_ = false;
++          if (self->hidden_) {
++            // Отметка пришла — окно снова показывают
++            self->hidden_ = false;
++            if (self->binding_handler_delegate_) {
++              self->binding_handler_delegate_->OnWindowVisible(true);
++            }
+           }
+-
+-          self->last_frame_time_nanos_ = static_cast<uint64_t>(time) * 1000000;
+-
+-          auto callback = wl_surface_frame(self->native_window_->Surface());
+-          wl_callback_destroy(wl_callback);
+-          wl_callback_add_listener(callback, &kWlSurfaceFrameListener, data);
++          self->AnswerVsync();
+         },
+ };
+ 
+@@ -300,6 +411,12 @@ const wl_seat_listener ELinuxWindowWayland::kWlSeatListener = {
+         inputs.pointer = wl_seat_get_pointer(seat);
+         wl_pointer_add_listener(inputs.pointer, &kWlPointerListener, self);
+       } else if (!(caps & WL_SEAT_CAPABILITY_POINTER) && inputs.pointer) {
++        // Cloudless: курсор помнит этот же указатель — забываем и там,
++        // иначе следующая смена курсора шлёт запрос освобождённому
++        // proxy и процесс падает с SIGSEGV (аудит, А-261)
++        if (self->cursor_info_.pointer == inputs.pointer) {
++          self->cursor_info_.pointer = nullptr;
++        }
+         wl_pointer_release(inputs.pointer);
+         inputs.pointer = nullptr;
+       }
+@@ -425,7 +542,9 @@ const wl_pointer_listener ELinuxWindowWayland::kWlPointerListener = {
+             self->window_decorations_->IsMatched(
+                 self->wl_current_surface_,
+                 WindowDecoration::DecorationType::CLOSE_BUTTON)) {
+-          self->running_ = false;
++          if (!PlatformPlugin::RequestExitFromWindow()) {
++            self->running_ = false;
++          }
+           return;
+         }
+ 
+@@ -500,8 +619,13 @@ const wl_pointer_listener ELinuxWindowWayland::kWlPointerListener = {
+ 
+       auto self = reinterpret_cast<ELinuxWindowWayland*>(data);
+       if (self->binding_handler_delegate_) {
+-        double delta = wl_fixed_to_double(value);
+-        constexpr int32_t kScrollOffsetMultiplier = 20;
++        // Cloudless: та же мера, что у GTK-встраивателя Flutter. GDK делит
++        // сырое значение оси Wayland на 10 (щелчок колеса у KWin — 15
++        // единиц) и умножает на 53 — множитель Chromium; выходит ~80 точек
++        // на щелчок. Прежние сырые 15 × 20 давали 300 — вчетверо быстрее,
++        // чем привык человек.
++        double delta = wl_fixed_to_double(value) / 10.0;
++        constexpr int32_t kScrollOffsetMultiplier = 53;
+         self->binding_handler_delegate_->OnScroll(
+             self->pointer_x_, self->pointer_y_,
+             axis == WL_POINTER_AXIS_VERTICAL_SCROLL ? 0 : delta,
+@@ -601,6 +725,16 @@ const wl_keyboard_listener ELinuxWindowWayland::kWlKeyboardListener = {
+ 
+       auto self = reinterpret_cast<ELinuxWindowWayland*>(data);
+       self->serial_ = serial;
++      // Cloudless: клавиатура ушла — держать нечего; зажатое отпускаем,
++      // иначе отпускание досталось бы другому окну (см. held_keys_)
++      self->repeat_key_ = 0;
++      const auto held = std::move(self->held_keys_);
++      self->held_keys_.clear();
++      if (self->binding_handler_delegate_) {
++        for (const auto key : held) {
++          self->binding_handler_delegate_->OnKey(key, false);
++        }
++      }
+     },
+     .key = [](void* data,
+               wl_keyboard* wl_keyboard,
+@@ -612,9 +746,28 @@ const wl_keyboard_listener ELinuxWindowWayland::kWlKeyboardListener = {
+ 
+       auto self = reinterpret_cast<ELinuxWindowWayland*>(data);
+       self->serial_ = serial;
++      const bool pressed = state == WL_KEYBOARD_KEY_STATE_PRESSED;
++      // Cloudless: повтор ведём за последней нажатой клавишей; отпустили
++      // её — повтор кончился, отпустили другую — держим дальше
++      if (pressed) {
++        if (self->repeat_rate_ > 0) {
++          self->repeat_key_ = key;
++          self->repeat_due_nanos_ =
++              std::chrono::duration_cast<std::chrono::nanoseconds>(
++                  std::chrono::steady_clock::now().time_since_epoch())
++                  .count() +
++              static_cast<int64_t>(self->repeat_delay_) * 1000000;
++        }
++      } else if (key == self->repeat_key_) {
++        self->repeat_key_ = 0;
++      }
++      if (pressed) {
++        self->held_keys_.insert(key);
++      } else {
++        self->held_keys_.erase(key);
++      }
+       if (self->binding_handler_delegate_) {
+-        self->binding_handler_delegate_->OnKey(
+-            key, state == WL_KEYBOARD_KEY_STATE_PRESSED);
++        self->binding_handler_delegate_->OnKey(key, pressed);
+       }
+     },
+     .modifiers = [](void* data,
+@@ -632,8 +785,15 @@ const wl_keyboard_listener ELinuxWindowWayland::kWlKeyboardListener = {
+             mods_depressed, mods_latched, mods_locked, group);
+       }
+     },
+-    .repeat_info = [](void* data, wl_keyboard* wl_keyboard, int rate, int delay)
+-        -> void { ELINUX_LOG(TRACE) << "wl_keyboard_listener.repeat_info"; },
++    .repeat_info =
++        [](void* data, wl_keyboard* wl_keyboard, int rate, int delay) -> void {
++          ELINUX_LOG(TRACE) << "wl_keyboard_listener.repeat_info";
++          // Cloudless: частота и задержка повтора — как у человека
++          // в настройках; rate 0 значит «без повтора»
++          auto self = reinterpret_cast<ELinuxWindowWayland*>(data);
++          self->repeat_rate_ = rate;
++          self->repeat_delay_ = delay;
++        },
+ };
+ 
+ const wl_output_listener ELinuxWindowWayland::kWlOutputListener = {
+@@ -941,12 +1101,65 @@ const zwp_text_input_v3_listener ELinuxWindowWayland::kZwpTextInputV3Listener =
+         },
+ };
+ 
++// Cloudless: композитор выдал жетон на своё же окно — тут же им и
++// поднимаемся. Жетон одноразовый, дальше он не нужен.
++const xdg_activation_token_v1_listener
++    ELinuxWindowWayland::kXdgActivationTokenListener = {
++        .done =
++            [](void* data, xdg_activation_token_v1* token, const char* value) {
++              auto self = reinterpret_cast<ELinuxWindowWayland*>(data);
++              if (self->xdg_activation_v1_ && self->native_window_ && value) {
++                xdg_activation_v1_activate(self->xdg_activation_v1_, value,
++                                           self->native_window_->Surface());
++              }
++              xdg_activation_token_v1_destroy(token);
++            },
++};
++
++// Cloudless: композитор назвал предпочтительный масштаб (в 1/120).
++const wp_fractional_scale_v1_listener
++    ELinuxWindowWayland::kWpFractionalScaleListener = {
++        .preferred_scale =
++            [](void* data, wp_fractional_scale_v1*, uint32_t scale) {
++              auto self = reinterpret_cast<ELinuxWindowWayland*>(data);
++              if (self->view_properties_.force_scale_factor || scale == 0) {
++                return;
++              }
++              const double next = scale / 120.0;
++              self->fractional_ = true;
++              if (self->current_scale_ == next) {
++                return;
++              }
++              ELINUX_LOG(TRACE) << "fractional scale: " << next;
++              self->current_scale_ = next;
++              self->ApplyViewport();
++              self->request_redraw_ = true;
++            },
++};
++
++// Cloudless: предложение называет свои виды — запоминаем, чтобы при
++// вставке просить тот, что есть.
++const wl_data_offer_listener ELinuxWindowWayland::kWlDataOfferListener = {
++    .offer = [](void* data, wl_data_offer* offer, const char* mime_type) {
++      auto self = reinterpret_cast<ELinuxWindowWayland*>(data);
++      self->offer_types_[offer].emplace_back(mime_type);
++    },
++    .source_actions = [](void* data, wl_data_offer* offer,
++                         uint32_t actions) {},
++    .action = [](void* data, wl_data_offer* offer, uint32_t action) {},
++};
++
+ const wl_data_device_listener ELinuxWindowWayland::kWlDataDeviceListener = {
+     .data_offer = [](void* data,
+                      wl_data_device* wl_data_device,
+                      wl_data_offer* offer) -> void {
+       ELINUX_LOG(TRACE) << "wl_data_device_listener.data_offer";
++      auto self = reinterpret_cast<ELinuxWindowWayland*>(data);
++      self->offer_types_[offer] = {};
++      wl_data_offer_add_listener(offer, &kWlDataOfferListener, data);
+     },
++    // Cloudless: перетаскивание файлов в окно. Берём только text/uri-list
++    // — так отдают файлы Dolphin и любой другой файловый менеджер.
+     .enter = [](void* data,
+                 wl_data_device* wl_data_device,
+                 uint32_t serial,
+@@ -955,9 +1168,38 @@ const wl_data_device_listener ELinuxWindowWayland::kWlDataDeviceListener = {
+                 wl_fixed_t y,
+                 wl_data_offer* offer) -> void {
+       ELINUX_LOG(TRACE) << "wl_data_device_listener.enter";
++      auto self = reinterpret_cast<ELinuxWindowWayland*>(data);
++      self->wl_drag_offer_ = offer;
++      if (offer) {
++        wl_data_offer_accept(offer, serial, kDragMimeTypeUriList);
++        if (self->wl_data_device_manager_version_ >= 3) {
++          wl_data_offer_set_actions(
++              offer, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY,
++              WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
++        }
++      }
++      // В логических точках, не в пикселях: так отдаёт GTK-плагин
++      // desktop_drop, и Dart-сторона ждёт именно их (Offset в точках).
++      // На масштабе 2 умножение уводило бы место броска вдвое
++      double x_dip = wl_fixed_to_double(x);
++      double y_dip = wl_fixed_to_double(y);
++      self->drag_x_ = x_dip;
++      self->drag_y_ = y_dip;
++      if (self->binding_handler_delegate_) {
++        self->binding_handler_delegate_->OnDragEnter(x_dip, y_dip);
++      }
+     },
+     .leave = [](void* data, wl_data_device* wl_data_device) -> void {
+       ELINUX_LOG(TRACE) << "wl_data_device_listener.leave";
++      auto self = reinterpret_cast<ELinuxWindowWayland*>(data);
++      if (self->wl_drag_offer_) {
++        self->offer_types_.erase(self->wl_drag_offer_);
++        wl_data_offer_destroy(self->wl_drag_offer_);
++        self->wl_drag_offer_ = nullptr;
++      }
++      if (self->binding_handler_delegate_) {
++        self->binding_handler_delegate_->OnDragLeave();
++      }
+     },
+     .motion = [](void* data,
+                  wl_data_device* wl_data_device,
+@@ -965,9 +1207,47 @@ const wl_data_device_listener ELinuxWindowWayland::kWlDataDeviceListener = {
+                  wl_fixed_t x,
+                  wl_fixed_t y) -> void {
+       ELINUX_LOG(TRACE) << "wl_data_device_listener.motion";
++      auto self = reinterpret_cast<ELinuxWindowWayland*>(data);
++      // Логические точки, как и при входе: см. enter
++      double x_dip = wl_fixed_to_double(x);
++      double y_dip = wl_fixed_to_double(y);
++      self->drag_x_ = x_dip;
++      self->drag_y_ = y_dip;
++      if (self->binding_handler_delegate_) {
++        self->binding_handler_delegate_->OnDragMove(x_dip, y_dip);
++      }
+     },
+     .drop = [](void* data, wl_data_device* wl_data_device) -> void {
+       ELINUX_LOG(TRACE) << "wl_data_device_listener.drop";
++      auto self = reinterpret_cast<ELinuxWindowWayland*>(data);
++      auto offer = self->wl_drag_offer_;
++      if (!offer) {
++        return;
++      }
++      // Как и буфер обмена: труба, просьба отдать, чтение до конца
++      std::string uris;
++      int fd[2];
++      if (pipe2(fd, O_CLOEXEC) != -1) {
++        wl_data_offer_receive(offer, kDragMimeTypeUriList, fd[1]);
++        close(fd[1]);
++        wl_display_flush(self->wl_display_);
++        char buf[4096];
++        int len;
++        while ((len = read(fd[0], buf, sizeof(buf))) > 0) {
++          uris.append(buf, len);
++        }
++        close(fd[0]);
++      }
++      if (self->wl_data_device_manager_version_ >= 3) {
++        wl_data_offer_finish(offer);
++      }
++      self->offer_types_.erase(offer);
++      wl_data_offer_destroy(offer);
++      self->wl_drag_offer_ = nullptr;
++      if (self->binding_handler_delegate_ && !uris.empty()) {
++        self->binding_handler_delegate_->OnDrop(uris, self->drag_x_,
++                                                self->drag_y_);
++      }
+     },
+     .selection = [](void* data,
+                     wl_data_device* wl_data_device,
+@@ -976,6 +1256,7 @@ const wl_data_device_listener ELinuxWindowWayland::kWlDataDeviceListener = {
+ 
+       auto self = reinterpret_cast<ELinuxWindowWayland*>(data);
+       if (self->wl_data_offer_) {
++        self->offer_types_.erase(self->wl_data_offer_);
+         wl_data_offer_destroy(self->wl_data_offer_);
+       }
+       self->wl_data_offer_ = offer;
+@@ -994,14 +1275,14 @@ const wl_data_source_listener ELinuxWindowWayland::kWlDataSourceListener = {
+                int32_t fd) -> void {
+       ELINUX_LOG(TRACE) << "wl_data_device_listener.send";
+ 
+-      if (strcmp(mime_type, kClipboardMimeTypeText)) {
++      // Cloudless: любой из видов текста — тот же текст; чужой вид —
++      // закрыть трубу, а не оставить вставку ждать
++      auto self = reinterpret_cast<ELinuxWindowWayland*>(data);
++      if (IsClipboardTextType(mime_type)) {
++        WriteAll(fd, self->clipboard_data_);
++      } else {
+         ELINUX_LOG(ERROR) << "Not expected mime_type: " << mime_type;
+-        return;
+       }
+-      auto self = reinterpret_cast<ELinuxWindowWayland*>(data);
+-      // Write the copied data to the clipboard.
+-      write(fd, self->clipboard_data_.c_str(),
+-            strlen(self->clipboard_data_.c_str()));
+       close(fd);
+     },
+     .cancelled = [](void* data, wl_data_source* wl_data_source) -> void {
+@@ -1076,13 +1357,23 @@ ELinuxWindowWayland::ELinuxWindowWayland(
+       wp_presentation_clk_id_(UINT32_MAX),
+       window_decorations_(nullptr) {
+   view_properties_ = view_properties;
++  // Cloudless: поля — с самого начала, чтобы первый кадр был уже нужного
++  // размера, а не перерисовывался следом
++  margin_dip_ = std::max(0, view_properties.margin_dip);
++  grab_dip_ = std::max(0, view_properties.grab_dip);
+   current_scale_ =
+       view_properties.force_scale_factor ? view_properties.scale_factor : 1.0;
+   SetRotation(view_properties_.view_rotation);
+ 
+   auto xcursor_size_string = std::getenv(kXcursorSizeEnvironmentKey);
+-  cursor_size_ =
+-      xcursor_size_string ? atoi(xcursor_size_string) : kDefaultPointerSize;
++  // Cloudless: не atoi — см. engine_switches.cc.
++  cursor_size_ = kDefaultPointerSize;
++  if (xcursor_size_string) {
++    int parsed = 0;
++    std::from_chars(xcursor_size_string,
++                    xcursor_size_string + strlen(xcursor_size_string), parsed);
++    cursor_size_ = parsed;
++  }
+   if (cursor_size_ <= 0) {
+     cursor_size_ = kDefaultPointerSize;
+   }
+@@ -1183,6 +1474,27 @@ ELinuxWindowWayland::~ELinuxWindowWayland() {
+     }
+   }
+ 
++  if (xdg_activation_v1_) {
++    xdg_activation_v1_destroy(xdg_activation_v1_);
++    xdg_activation_v1_ = nullptr;
++  }
++  if (wp_fractional_scale_v1_) {
++    wp_fractional_scale_v1_destroy(wp_fractional_scale_v1_);
++    wp_fractional_scale_v1_ = nullptr;
++  }
++  if (wp_viewport_) {
++    wp_viewport_destroy(wp_viewport_);
++    wp_viewport_ = nullptr;
++  }
++  if (wp_fractional_scale_manager_v1_) {
++    wp_fractional_scale_manager_v1_destroy(wp_fractional_scale_manager_v1_);
++    wp_fractional_scale_manager_v1_ = nullptr;
++  }
++  if (wp_viewporter_) {
++    wp_viewporter_destroy(wp_viewporter_);
++    wp_viewporter_ = nullptr;
++  }
++
+   if (wl_data_offer_) {
+     wl_data_offer_destroy(wl_data_offer_);
+     wl_data_offer_ = nullptr;
+@@ -1210,6 +1522,9 @@ ELinuxWindowWayland::~ELinuxWindowWayland() {
+ 
+   for (auto& [seat, inputs] : seat_inputs_map_) {
+     if (inputs.pointer) {
++      if (cursor_info_.pointer == inputs.pointer) {
++        cursor_info_.pointer = nullptr;
++      }
+       wl_pointer_destroy(inputs.pointer);
+       inputs.pointer = nullptr;
+     }
+@@ -1290,7 +1605,8 @@ double ELinuxWindowWayland::GetDpiScale() {
+ }
+ 
+ PhysicalWindowBounds ELinuxWindowWayland::GetPhysicalWindowBounds() {
+-  return {GetCurrentWidth(), GetCurrentHeight()};
++  // Cloudless: буфер шире геометрии на поля (тень и захваты своей полосы)
++  return {BufferWidthPx(), BufferHeightPx()};
+ }
+ 
+ int32_t ELinuxWindowWayland::GetFrameRate() {
+@@ -1298,6 +1614,44 @@ int32_t ELinuxWindowWayland::GetFrameRate() {
+ }
+ 
+ bool ELinuxWindowWayland::DispatchEvent() {
++  return WaitAndDispatch(0, nullptr, 0);
++}
++
++int64_t ELinuxWindowWayland::NextWakeNanos() const {
++  int64_t due = -1;
++  auto sooner = [&due](int64_t at) {
++    if (due < 0 || at < due) {
++      due = at;
++    }
++  };
++  if (repeat_key_ != 0 && repeat_rate_ > 0) {
++    sooner(repeat_due_nanos_);
++  }
++  // Те же сроки, что смотрит WatchVisibility, только наперёд
++  if (native_window_ && xdg_surface_ && ever_presented_) {
++    constexpr int64_t kHiddenAfterNanos = 1500LL * 1000 * 1000;
++    constexpr int64_t kProbeEveryNanos = 2000LL * 1000 * 1000;
++    if (frame_pending_) {
++      if (!hidden_) {
++        sooner(frame_requested_nanos_ + kHiddenAfterNanos);
++      }
++      // Скрытому окну с висящей отметкой ждать нечего: ответ придёт
++      // событием, когда окно покажут
++    } else {
++      sooner(std::max(probe_nanos_, frame_requested_nanos_.load()) +
++             kProbeEveryNanos);
++    }
++  }
++  return due;
++}
++
++// Cloudless: цикл окна спит здесь — в poll на дескрипторе Wayland и чужих,
++// до ближайшего срока, — а не по часам. У Sony было наоборот: poll с нулём
++// и sleep на кадр (5 мс при 200 Гц): двести пробуждений в секунду в любом
++// состоянии, а ввод и кадровые отметки доезжали с опозданием до кадра.
++bool ELinuxWindowWayland::WaitAndDispatch(int64_t timeout_nanos,
++                                          const int* fds,
++                                          size_t fd_count) {
+   if (!IsValid()) {
+     ELINUX_LOG(ERROR) << "Wayland display is invalid.";
+     return false;
+@@ -1314,11 +1668,10 @@ bool ELinuxWindowWayland::DispatchEvent() {
+                                   view_properties_.height, current_scale_);
+     }
+ 
++    ApplyViewport();
+     if (binding_handler_delegate_) {
+       binding_handler_delegate_->OnWindowSizeChanged(
+-          view_properties_.width * current_scale_,
+-          view_properties_.height * current_scale_ -
+-              WindowDecorationsPhysicalHeight());
++          BufferWidthPx(), BufferHeightPx() - WindowDecorationsPhysicalHeight());
+     }
+     NotifyDisplayInfoUpdates();
+   }
+@@ -1333,18 +1686,40 @@ bool ELinuxWindowWayland::DispatchEvent() {
+   }
+   wl_display_flush(wl_display_);
+ 
+-  // Handle Vsync.
+-  if (binding_handler_delegate_) {
+-    const uint64_t vsync_interval_time_nanos = 1000000000000 / frame_rate_;
+-    binding_handler_delegate_->OnVsync(last_frame_time_nanos_,
+-                                       vsync_interval_time_nanos);
++  // Срок сна — ближайший из своего (NextWakeNanos) и просимого.
++  // Между prepare_read и read_events спать можно: так libwayland и задуман,
++  // другой поток (рисование через Mesa) дочитает дескриптор только вместе
++  // с нами. Перерисовку, попрошенную во время разбора, не задерживаем
++  int timeout_ms = timeout_nanos < 0 ? -1 : static_cast<int>(
++      (timeout_nanos + 999999) / 1000000);
++  const int64_t own = NextWakeNanos();
++  if (own >= 0) {
++    const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
++                            std::chrono::steady_clock::now().time_since_epoch())
++                            .count();
++    const int64_t left = own > now ? own - now : 0;
++    const int own_ms = static_cast<int>((left + 999999) / 1000000);
++    if (timeout_ms < 0 || own_ms < timeout_ms) {
++      timeout_ms = own_ms;
++    }
++  }
++  if (request_redraw_) {
++    timeout_ms = 0;
+   }
+ 
+   // Handle Wayland events.
+-  pollfd fds[] = {
+-      {wl_display_get_fd(wl_display_), POLLIN},
+-  };
+-  if (poll(fds, 1, 0) > 0) {
++  std::vector<pollfd> watched;
++  watched.push_back({wl_display_get_fd(wl_display_), POLLIN, 0});
++  for (size_t at = 0; at < fd_count; at++) {
++    if (fds[at] >= 0) {
++      watched.push_back({fds[at], POLLIN, 0});
++    }
++  }
++  int ready = poll(watched.data(), watched.size(), timeout_ms);
++  if (ready < 0 && errno == EINTR) {
++    ready = 0;
++  }
++  if (ready > 0 && (watched[0].revents & (POLLIN | POLLERR | POLLHUP))) {
+     auto result = wl_display_read_events(wl_display_);
+     if (result == -1) {
+       return false;
+@@ -1358,6 +1733,13 @@ bool ELinuxWindowWayland::DispatchEvent() {
+     wl_display_cancel_read(wl_display_);
+   }
+ 
++  // Cloudless: vsync здесь больше не раздаётся — только по кадровым
++  // отметкам композитора (kWlSurfaceFrameListener) и по просьбе движка,
++  // когда в полёте нет кадра (OnFrameWanted). Сроки окна — после сна:
++  // ради них он и кончился
++  WatchVisibility();
++  RepeatKeys();
++
+   return true;
+ }
+ 
+@@ -1420,12 +1802,36 @@ bool ELinuxWindowWayland::CreateRenderSurface(int32_t width_px,
+   if (view_properties_.app_id != nullptr) {
+     xdg_toplevel_set_app_id(xdg_toplevel_, view_properties_.app_id);
+   }
++  // Cloudless: пол размера окна — меньше мини-вид плеера не помещается
++  // (lib/mini_view.dart: leastWide × leastTall). Плиточный композитор
++  // вправе не послушать — вёрстка это переживает
++  xdg_toplevel_set_min_size(xdg_toplevel_, 240, 150);
+   xdg_toplevel_add_listener(xdg_toplevel_, &kXdgToplevelListener, this);
+-  wl_surface_set_buffer_scale(native_window_->Surface(), current_scale_);
++  if (wp_viewporter_ && wp_fractional_scale_manager_v1_) {
++    // Cloudless: дробный масштаб — буфер в пикселях, показ через viewport,
++    // масштаб буфера всегда 1
++    wp_viewport_ = wp_viewporter_get_viewport(wp_viewporter_,
++                                              native_window_->Surface());
++    wp_fractional_scale_v1_ =
++        wp_fractional_scale_manager_v1_get_fractional_scale(
++            wp_fractional_scale_manager_v1_, native_window_->Surface());
++    wp_fractional_scale_v1_add_listener(wp_fractional_scale_v1_,
++                                        &kWpFractionalScaleListener, this);
++    wl_surface_set_buffer_scale(native_window_->Surface(), 1);
++    ApplyViewport();
++  } else {
++    wl_surface_set_buffer_scale(native_window_->Surface(),
++                                static_cast<int32_t>(current_scale_));
++  }
+ 
+   {
+-    auto* callback = wl_surface_frame(native_window_->Surface());
+-    wl_callback_add_listener(callback, &kWlSurfaceFrameListener, this);
++    // Cloudless: кадровую отметку просим перед каждым коммитом с потока
++    // рисования, а не одну заранее; здесь только presentation-time.
++    frame_pending_ = false;
++    native_window_->SetPrepareSwap([this] {
++      ever_presented_ = true;
++      RequestFrameCallback();
++    });
+ 
+     if (wp_presentation_) {
+       wp_presentation_feedback_add_listener(
+@@ -1463,6 +1869,19 @@ bool ELinuxWindowWayland::CreateRenderSurface(int32_t width_px,
+       int32_t height_dip = height_px / current_scale_;
+       CreateDecoration(width_dip, height_dip);
+     }
++  } else if (zxdg_decoration_manager_v1_) {
++    // Cloudless: полосу рисует само приложение — говорим композитору
++    // прямо, иначе KWin вправе нарисовать свою поверх
++    ELINUX_LOG(INFO) << "Use client-side xdg-decoration mode";
++    zxdg_toplevel_decoration_v1_ =
++        zxdg_decoration_manager_v1_get_toplevel_decoration(
++            zxdg_decoration_manager_v1_, xdg_toplevel_);
++    zxdg_toplevel_decoration_v1_set_mode(
++        zxdg_toplevel_decoration_v1_,
++        ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
++    zxdg_toplevel_decoration_v1_add_listener(
++        zxdg_toplevel_decoration_v1_, &kZxdgToplevelDecorationV1Listener,
++        this);
+   }
+ 
+   // Wait for making sure that xdg_surface has been configured.
+@@ -1524,6 +1943,11 @@ void ELinuxWindowWayland::UpdateFlutterCursor(const std::string& cursor_name) {
+     if (cursor_name.compare(cursor_info_.cursor_name) == 0) {
+       return;
+     }
++    // Cloudless: мыши у сиденья нет — ставить курсор некому. Имя не
++    // запоминаем: вернётся указатель — курсор поставится заново (А-261)
++    if (!cursor_info_.pointer) {
++      return;
++    }
+     cursor_info_.cursor_name = cursor_name;
+ 
+     if (cursor_name.compare(kCursorNameNone) == 0) {
+@@ -1536,7 +1960,8 @@ void ELinuxWindowWayland::UpdateFlutterCursor(const std::string& cursor_name) {
+       return;
+     }
+ 
+-    auto wl_cursor = GetWlCursor(cursor_name, cursor_size_ * current_scale_);
++    // Курсор масштабируется только целым: на 1,25 берём 2 и буфер 2
++    auto wl_cursor = GetWlCursor(cursor_name, cursor_size_ * WholeScale());
+     if (!wl_cursor) {
+       return;
+     }
+@@ -1545,44 +1970,91 @@ void ELinuxWindowWayland::UpdateFlutterCursor(const std::string& cursor_name) {
+     if (buffer) {
+       wl_pointer_set_cursor(
+           cursor_info_.pointer, cursor_info_.serial, wl_cursor_surface_,
+-          image->hotspot_x / current_scale_, image->hotspot_y / current_scale_);
++          image->hotspot_x / WholeScale(), image->hotspot_y / WholeScale());
+       wl_surface_attach(wl_cursor_surface_, buffer, 0, 0);
+       wl_surface_damage(wl_cursor_surface_, 0, 0, image->width, image->height);
+-      wl_surface_set_buffer_scale(wl_cursor_surface_, current_scale_);
++      wl_surface_set_buffer_scale(wl_cursor_surface_, WholeScale());
+       wl_surface_commit(wl_cursor_surface_);
+     }
+   }
+ }
+ 
+-std::string ELinuxWindowWayland::GetClipboardData() {
+-  std::string str = "";
+-
+-  if (wl_data_offer_) {
+-    int fd[2];
+-    if (pipe2(fd, O_CLOEXEC) == -1) {
+-      return str;
++// Cloudless: какой вид текста просить у этого предложения. Пусто — текста
++// там нет. Видов не назвали вовсе — просим text/plain наудачу.
++const char* ELinuxWindowWayland::PickClipboardType(wl_data_offer* offer) const {
++  auto found = offer_types_.find(offer);
++  if (found == offer_types_.end()) {
++    return kClipboardTextTypes[1];
++  }
++  for (const char* wanted : kClipboardTextTypes) {
++    for (const auto& have : found->second) {
++      if (have == wanted) {
++        return wanted;
++      }
+     }
++  }
++  return nullptr;
++}
+ 
+-    wl_data_offer_receive(wl_data_offer_, kClipboardMimeTypeText, fd[1]);
+-    close(fd[1]);
+-    wl_display_dispatch(wl_display_);
++bool ELinuxWindowWayland::HasClipboardData() {
++  if (wl_data_source_ && !clipboard_data_.empty()) {
++    return true;
++  }
++  return wl_data_offer_ && PickClipboardType(wl_data_offer_) != nullptr;
++}
+ 
+-    char buf[256];
+-    int len;
+-    // Read data form the clipboard.
+-    while ((len = read(fd[0], buf, sizeof(buf))) > 0) {
+-      str.append(buf, len);
+-    }
+-    close(fd[0]);
++std::string ELinuxWindowWayland::GetClipboardData() {
++  // Свой же текст — без похода на шину. Иначе тупик: просьба отдать ушла
++  // бы к нам самим, а ответить на неё некому — этот же поток ждёт трубу
++  if (wl_data_source_ && !clipboard_data_.empty()) {
++    return clipboard_data_;
++  }
++  std::string str = "";
++  if (!wl_data_offer_) {
+     return str;
+   }
+-
++  const char* type = PickClipboardType(wl_data_offer_);
++  if (!type) {
++    return str;
++  }
++  int fd[2];
++  if (pipe2(fd, O_CLOEXEC | O_NONBLOCK) == -1) {
++    return str;
++  }
++  wl_data_offer_receive(wl_data_offer_, type, fd[1]);
++  close(fd[1]);
++  // Не dispatch, а flush: события тут ни к чему, просьбе надо лишь уехать.
++  // Источник — чужая программа, пишет в трубу сама; ждём её со сроком,
++  // чтобы зависшая чужая не повесила нас
++  wl_display_flush(wl_display_);
++  char buf[4096];
++  for (int waited = 0; waited < 2000;) {
++    pollfd want = {fd[0], POLLIN, 0};
++    const int ready = poll(&want, 1, 50);
++    if (ready < 0 && errno == EINTR) {
++      continue;
++    }
++    if (ready == 0) {
++      waited += 50;
++      continue;
++    }
++    const ssize_t len = read(fd[0], buf, sizeof(buf));
++    if (len > 0) {
++      str.append(buf, static_cast<size_t>(len));
++      continue;
++    }
++    if (len < 0 && (errno == EAGAIN || errno == EINTR)) {
++      continue;
++    }
++    break;  // конец данных или ошибка
++  }
++  close(fd[0]);
+   return str;
+ }
+ 
+ void ELinuxWindowWayland::SetClipboardData(const std::string& data) {
+   clipboard_data_ = data;
+-  if (wl_data_device_manager_) {
++  if (wl_data_device_manager_ && wl_data_device_) {
+     if (wl_data_source_) {
+       wl_data_source_destroy(wl_data_source_);
+       wl_data_source_ = nullptr;
+@@ -1594,9 +2066,14 @@ void ELinuxWindowWayland::SetClipboardData(const std::string& data) {
+       return;
+     }
+ 
+-    wl_data_source_offer(wl_data_source_, kClipboardMimeTypeText);
++    for (const char* type : kClipboardTextTypes) {
++      wl_data_source_offer(wl_data_source_, type);
++    }
+     wl_data_source_add_listener(wl_data_source_, &kWlDataSourceListener, this);
+     wl_data_device_set_selection(wl_data_device_, wl_data_source_, serial_);
++    // Выбор должен уехать сейчас, а не с ближайшим событием: человек уже
++    // тянется вставлять в соседнее окно
++    wl_display_flush(wl_display_);
+   }
+ }
+ 
+@@ -1716,6 +2193,249 @@ void ELinuxWindowWayland::WlRegistryHandler(wl_registry* wl_registry,
+             std::min(kMaxVersion, version)));
+     return;
+   }
++
++  if (!strcmp(interface, kWpViewporter)) {
++    wp_viewporter_ = static_cast<decltype(wp_viewporter_)>(
++        wl_registry_bind(wl_registry, name, &wp_viewporter_interface, 1));
++    return;
++  }
++
++  if (!strcmp(interface, kWpFractionalScaleManagerV1)) {
++    wp_fractional_scale_manager_v1_ =
++        static_cast<decltype(wp_fractional_scale_manager_v1_)>(wl_registry_bind(
++            wl_registry, name, &wp_fractional_scale_manager_v1_interface, 1));
++    return;
++  }
++
++  if (!strcmp(interface, kXdgActivationV1)) {
++    constexpr uint32_t kMaxVersion = 1;
++    xdg_activation_v1_ = static_cast<decltype(xdg_activation_v1_)>(
++        wl_registry_bind(wl_registry, name, &xdg_activation_v1_interface,
++                         std::min(kMaxVersion, version)));
++    return;
++  }
++}
++
++// Поток рисования, перед самым коммитом: отметка на этот кадр.
++void ELinuxWindowWayland::RequestFrameCallback() {
++  if (!native_window_) {
++    return;
++  }
++  // Флаг — до просьбы: ответ композитора не может обогнать её.
++  frame_pending_ = true;
++  frame_requested_nanos_ =
++      std::chrono::duration_cast<std::chrono::nanoseconds>(
++          std::chrono::steady_clock::now().time_since_epoch())
++          .count();
++  auto* callback = wl_surface_frame(native_window_->Surface());
++  wl_callback_add_listener(callback, &kWlSurfaceFrameListener, this);
++}
++
++// Отдаёт движку vsync, если тот его ждёт. Любой поток.
++void ELinuxWindowWayland::AnswerVsync() {
++  if (!binding_handler_delegate_) {
++    return;
++  }
++  const uint64_t vsync_interval_time_nanos = 1000000000000 / frame_rate_;
++  binding_handler_delegate_->OnVsync(last_frame_time_nanos_,
++                                     vsync_interval_time_nanos);
++}
++
++// Главный поток, на каждом обороте цикла: удержанная клавиша повторяется.
++void ELinuxWindowWayland::RepeatKeys() {
++  if (repeat_key_ == 0 || repeat_rate_ <= 0 || !binding_handler_delegate_) {
++    return;
++  }
++  const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
++                          std::chrono::steady_clock::now().time_since_epoch())
++                          .count();
++  if (now < repeat_due_nanos_) {
++    return;
++  }
++  // Повторное нажатие: Flutter сам различит его как повтор — клавиша
++  // у него уже нажата
++  binding_handler_delegate_->OnKey(repeat_key_, true);
++  repeat_due_nanos_ = now + 1000000000LL / repeat_rate_;
++}
++
++// Главный поток, на каждом обороте цикла.
++void ELinuxWindowWayland::WatchVisibility() {
++  constexpr int64_t kHiddenAfterNanos = 1500LL * 1000 * 1000;
++  constexpr int64_t kProbeEveryNanos = 2000LL * 1000 * 1000;
++  // До первого кадра ничего не решаем и ничего не просим: поверхность
++  // ещё не показана, отметок ей не шлют
++  if (!native_window_ || !xdg_surface_ || !ever_presented_) {
++    return;
++  }
++  const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
++                          std::chrono::steady_clock::now().time_since_epoch())
++                          .count();
++  if (frame_pending_) {
++    if (!hidden_ && now - frame_requested_nanos_ > kHiddenAfterNanos) {
++      hidden_ = true;
++      if (binding_handler_delegate_) {
++        binding_handler_delegate_->OnWindowVisible(false);
++      }
++    }
++    return;
++  }
++  // Пробуем только в тишине: две секунды без кадров и без проб. Пустой
++  // коммит сразу после ack_configure отдавал бы новый размер со старым
++  // буфером — по xdg-shell так нельзя
++  if (now - probe_nanos_ < kProbeEveryNanos ||
++      now - frame_requested_nanos_ < kProbeEveryNanos) {
++    return;
++  }
++  probe_nanos_ = now;
++  // Пустой коммит с просьбой отметки: буфер тот же, композитор ответит,
++  // когда окно у него на виду, — и не ответит, пока нет
++  RequestFrameCallback();
++  wl_surface_commit(native_window_->Surface());
++}
++
++void ELinuxWindowWayland::OnFrameWanted() {
++  // Кадр в полёте — ответим по его отметке. Нет — ждать нечего: первый
++  // кадр, окно после простоя, вернувшийся из свёрнутого состояния.
++  if (!frame_pending_) {
++    AnswerVsync();
++  }
++}
++
++// Cloudless: операции окна для своей полосы заголовка. Серийник — от
++// последнего нажатия: composer примет перетаскивание только по нему.
++void ELinuxWindowWayland::StartMove() {
++  if (!xdg_toplevel_ || seat_inputs_map_.empty()) {
++    return;
++  }
++  xdg_toplevel_move(xdg_toplevel_, seat_inputs_map_.begin()->first, serial_);
++}
++
++void ELinuxWindowWayland::StartResize(uint32_t edges) {
++  if (!xdg_toplevel_ || seat_inputs_map_.empty() || maximised_) {
++    return;
++  }
++  xdg_toplevel_resize(xdg_toplevel_, seat_inputs_map_.begin()->first,
++                      serial_, edges);
++}
++
++void ELinuxWindowWayland::SetMaximized(bool on) {
++  if (!xdg_toplevel_ || on == maximised_) {
++    return;
++  }
++  if (on) {
++    restore_window_width_ = view_properties_.width;
++    restore_window_height_ = view_properties_.height;
++    restore_window_required_ = false;
++    xdg_toplevel_set_maximized(xdg_toplevel_);
++  } else {
++    xdg_toplevel_unset_maximized(xdg_toplevel_);
++    // Композитор вправе ответить нулевым размером — «сам решай»; тогда
++    // вернём тот, что был до разворота
++    restore_window_required_ = true;
++  }
++}
++
++void ELinuxWindowWayland::Minimize() {
++  if (xdg_toplevel_) {
++    xdg_toplevel_set_minimized(xdg_toplevel_);
++  }
++}
++
++// Cloudless: поля вокруг окна — тень и захваты рисует и ловит приложение.
++void ELinuxWindowWayland::SetMargins(int32_t margin_dip, int32_t grab_dip) {
++  margin_dip_ = std::max(0, margin_dip);
++  grab_dip_ = std::max(0, grab_dip);
++  if (native_window_ && xdg_surface_) {
++    ApplyGeometry();
++    request_redraw_ = true;
++  }
++}
++
++// Геометрия окна — внутри буфера с отступом в поле; ввод наш — геометрия
++// плюс полоса захвата, остальное поле (тень) отдаём тем, кто под нами.
++void ELinuxWindowWayland::ApplyGeometry() {
++  const int32_t m = EffectiveMarginConst();
++  const int32_t width = view_properties_.width;
++  const int32_t height = view_properties_.height;
++  xdg_surface_set_window_geometry(xdg_surface_, m, m, width, height);
++  if (wl_compositor_ && native_window_) {
++    const int32_t grab = std::min(grab_dip_, m);
++    wl_region* input = wl_compositor_create_region(wl_compositor_);
++    wl_region_add(input, m - grab, m - grab, width + 2 * grab,
++                  height + 2 * grab);
++    wl_surface_set_input_region(native_window_->Surface(), input);
++    wl_region_destroy(input);
++  }
++}
++
++void ELinuxWindowWayland::Activate(const std::string& token) {
++  if (!xdg_activation_v1_ || !native_window_) {
++    ELINUX_LOG(WARNING) << "xdg_activation_v1 is not available.";
++    return;
++  }
++
++  // Жетон дал тот, кто просил (второй запуск из панели задач несёт его в
++  // XDG_ACTIVATION_TOKEN) — им и поднимаемся.
++  if (!token.empty()) {
++    xdg_activation_v1_activate(xdg_activation_v1_, token.c_str(),
++                               native_window_->Surface());
++    return;
++  }
++
++  // Жетона нет (просьба Raise по MPRIS, запуск из терминала) — просим
++  // композитор выдать свой. Без свежего ввода он вправе не поднимать окно,
++  // а лишь пометить его в панели задач как «просит внимания»; это честно.
++  auto request = xdg_activation_v1_get_activation_token(xdg_activation_v1_);
++  if (!request) {
++    return;
++  }
++  xdg_activation_token_v1_add_listener(request, &kXdgActivationTokenListener,
++                                       this);
++  xdg_activation_token_v1_set_surface(request, native_window_->Surface());
++  if (view_properties_.app_id && *view_properties_.app_id) {
++    xdg_activation_token_v1_set_app_id(request, view_properties_.app_id);
++  }
++  if (serial_ && !seat_inputs_map_.empty()) {
++    xdg_activation_token_v1_set_serial(request, serial_,
++                                       seat_inputs_map_.begin()->first);
++  }
++  xdg_activation_token_v1_commit(request);
++}
++
++// Жетон для чужого окна: отдаётся тому, кто просил, а не тратится на своё.
++const xdg_activation_token_v1_listener
++    ELinuxWindowWayland::kXdgGivenTokenListener = {
++        .done =
++            [](void* data, xdg_activation_token_v1* token, const char* value) {
++              auto* done =
++                  static_cast<std::function<void(const std::string&)>*>(data);
++              (*done)(value ? value : "");
++              delete done;
++              xdg_activation_token_v1_destroy(token);
++            },
++};
++
++void ELinuxWindowWayland::RequestActivationToken(
++    std::function<void(const std::string&)> done) {
++  if (!xdg_activation_v1_ || !native_window_) {
++    done("");
++    return;
++  }
++  auto request = xdg_activation_v1_get_activation_token(xdg_activation_v1_);
++  if (!request) {
++    done("");
++    return;
++  }
++  xdg_activation_token_v1_add_listener(
++      request, &kXdgGivenTokenListener,
++      new std::function<void(const std::string&)>(std::move(done)));
++  xdg_activation_token_v1_set_surface(request, native_window_->Surface());
++  // Нажатие человека (последний ввод) — без него GNOME жетон не уважает
++  if (serial_ && !seat_inputs_map_.empty()) {
++    xdg_activation_token_v1_set_serial(request, serial_,
++                                       seat_inputs_map_.begin()->first);
++  }
++  xdg_activation_token_v1_commit(request);
+ }
+ 
+ void ELinuxWindowWayland::WlUnRegistryHandler(wl_registry* wl_registry,
+@@ -1729,6 +2449,9 @@ void ELinuxWindowWayland::WlUnRegistryHandler(wl_registry* wl_registry,
+     if (seat_inputs_iter != seat_inputs_map_.end()) {
+       auto& inputs = seat_inputs_iter->second;
+       if (inputs.pointer) {
++        if (cursor_info_.pointer == inputs.pointer) {
++          cursor_info_.pointer = nullptr;
++        }
+         wl_pointer_release(inputs.pointer);
+         inputs.pointer = nullptr;
+       }
+@@ -1756,7 +2479,15 @@ bool ELinuxWindowWayland::LoadCursorTheme(uint32_t size) {
+     return false;
+   }
+ 
+-  auto theme = wl_cursor_theme_load(nullptr, size, wl_shm_);
++  // Cloudless: тема курсора — та, что у человека (XCURSOR_THEME), а не
++  // «default»: иначе над окном плеера курсор менял облик на чужой.
++  // Нет переменной или темы — libwayland-cursor сам откатится к умолчанию.
++  const char* theme_name = std::getenv("XCURSOR_THEME");
++  auto theme = wl_cursor_theme_load(
++      theme_name && *theme_name ? theme_name : nullptr, size, wl_shm_);
++  if (!theme && theme_name) {
++    theme = wl_cursor_theme_load(nullptr, size, wl_shm_);
++  }
+   if (!theme) {
+     ELINUX_LOG(ERROR) << "Failed to load cursor theme for size: " << size;
+     return false;
+@@ -1847,8 +2578,44 @@ wl_cursor* ELinuxWindowWayland::GetWlCursor(const std::string& cursor_name,
+     }
+   }
+ 
+-  auto cursor_list = supported_wl_cursor_list_.at(size);
++  auto& cursor_list = supported_wl_cursor_list_.at(size);
++
++  // Cloudless: у Sony половина курсоров Flutter была пустой (стрелка):
++  // resizeLeftRight, resizeUpDown, диагонали, grab, move, forbidden…
++  // Захваты краёв своей полосы показывали обычную стрелку. Имена в темах
++  // разнятся (X11 и «cursor spec»), потому для каждого — несколько
++  // кандидатов по порядку; первый, что есть в теме, и берём. Найденное
++  // запоминаем под именем Flutter, чтобы не искать заново.
++  static const std::unordered_map<std::string, std::vector<std::string>>
++      candidates = {
++          {"resizeLeftRight", {"sb_h_double_arrow", "ew-resize", "col-resize"}},
++          {"resizeUpDown", {"sb_v_double_arrow", "ns-resize", "row-resize"}},
++          {"resizeUpLeftDownRight",
++           {"size_fdiag", "nwse-resize", "bd_double_arrow", "top_left_corner"}},
++          {"resizeUpRightDownLeft",
++           {"size_bdiag", "nesw-resize", "fd_double_arrow", "top_right_corner"}},
++          {"resizeColumn", {"col-resize", "sb_h_double_arrow"}},
++          {"resizeRow", {"row-resize", "sb_v_double_arrow"}},
++          {"grab", {"openhand", "grab", "hand1"}},
++          {"move", {"move", "fleur"}},
++          {"allScroll", {"all-scroll", "fleur", "move"}},
++          {"forbidden", {"crossed_circle", "not-allowed", "circle"}},
++          {"noDrop", {"crossed_circle", "not-allowed", "circle"}},
++          {"precise", {"crosshair", "cross"}},
++          {"progress", {"left_ptr_watch", "progress", "watch"}},
++          {"help", {"question_arrow", "help", "whats_this"}},
++          {"copy", {"copy", "dnd-copy"}},
++          {"alias", {"link", "dnd-link", "alias"}},
++          {"cell", {"plus", "cell"}},
++          {"contextMenu", {"context-menu", "left_ptr"}},
++          {"verticalText", {"vertical-text", "xterm"}},
++          {"zoomIn", {"zoom-in"}},
++          {"zoomOut", {"zoom-out"}},
++      };
+ 
++  if (cursor_list.find(cursor_name) != cursor_list.end()) {
++    return cursor_list[cursor_name];
++  }
+   if (flutter_to_wayland_cursor_map.find(cursor_name) !=
+       flutter_to_wayland_cursor_map.end()) {
+     auto theme = flutter_to_wayland_cursor_map.at(cursor_name);
+@@ -1856,6 +2623,17 @@ wl_cursor* ELinuxWindowWayland::GetWlCursor(const std::string& cursor_name,
+       return cursor_list[theme];
+     }
+   }
++  auto wanted = candidates.find(cursor_name);
++  if (wanted != candidates.end()) {
++    auto* theme = wl_cursor_themes_[size];
++    for (const auto& name : wanted->second) {
++      auto* found = wl_cursor_theme_get_cursor(theme, name.c_str());
++      if (found) {
++        cursor_list[cursor_name] = found;
++        return found;
++      }
++    }
++  }
+ 
+   ELINUX_LOG(ERROR) << "Unsupported cursor: " << cursor_name.c_str();
+   return cursor_list[kWlCursorThemeLeftPtr];
+@@ -1897,6 +2675,11 @@ void ELinuxWindowWayland::UpdateWindowScale() {
+   if (view_properties_.force_scale_factor) {
+     return;
+   }
++  // Cloudless: композитор назвал дробный масштаб — целый по выходу
++  // больше не слушаем
++  if (fractional_) {
++    return;
++  }
+ 
+   double scale_factor = 1.0;
+   for (auto output_id : entered_outputs_) {
+@@ -1916,10 +2699,26 @@ void ELinuxWindowWayland::UpdateWindowScale() {
+   ELINUX_LOG(TRACE) << "Window scale has changed: " << scale_factor;
+   current_scale_ = scale_factor;
+ 
+-  wl_surface_set_buffer_scale(native_window_->Surface(), current_scale_);
++  if (wp_viewport_) {
++    // С viewport масштаб буфера остаётся 1, а размер показа — в точках
++    ApplyViewport();
++  } else {
++    wl_surface_set_buffer_scale(native_window_->Surface(),
++                                static_cast<int32_t>(current_scale_));
++  }
+   request_redraw_ = true;
+ }
+ 
++// Cloudless: сколько логических точек занимает буфер на экране.
++void ELinuxWindowWayland::ApplyViewport() {
++  if (!wp_viewport_) {
++    return;
++  }
++  const int32_t m = EffectiveMarginConst();
++  wp_viewport_set_destination(wp_viewport_, view_properties_.width + 2 * m,
++                              view_properties_.height + 2 * m);
++}
++
+ uint32_t ELinuxWindowWayland::WindowDecorationsPhysicalHeight() const {
+   if (!window_decorations_) {
+     return 0;
+diff --git a/src/flutter/shell/platform/linux_embedded/window/elinux_window_wayland.h b/src/flutter/shell/platform/linux_embedded/window/elinux_window_wayland.h
+index 8ccb84b..8edfcff 100644
+--- a/src/flutter/shell/platform/linux_embedded/window/elinux_window_wayland.h
++++ b/src/flutter/shell/platform/linux_embedded/window/elinux_window_wayland.h
+@@ -8,8 +8,12 @@
+ #include <wayland-client.h>
+ #include <wayland-cursor.h>
+ 
++#include <atomic>
++#include <chrono>
++#include <cmath>
+ #include <memory>
+ #include <unordered_map>
++#include <vector>
+ #include <unordered_set>
+ 
+ #include "flutter/shell/platform/linux_embedded/surface/surface_gl.h"
+@@ -22,6 +26,9 @@
+ // wayland-scanner.
+ extern "C" {
+ #include "wayland/protocols/presentation-time-protocol.h"
++#include "wayland/protocols/xdg-activation-v1-client-protocol.h"
++#include "wayland/protocols/viewporter-client-protocol.h"
++#include "wayland/protocols/fractional-scale-v1-client-protocol.h"
+ #include "wayland/protocols/text-input-unstable-v1-client-protocol.h"
+ #include "wayland/protocols/text-input-unstable-v3-client-protocol.h"
+ #include "wayland/protocols/xdg-decoration-unstable-v1-protocol.h"
+@@ -52,6 +59,11 @@ class ELinuxWindowWayland : public ELinuxWindow, public WindowBindingHandler {
+   // |FlutterWindowBindingHandler|
+   bool DispatchEvent() override;
+ 
++  // |FlutterWindowBindingHandler|
++  bool WaitAndDispatch(int64_t timeout_nanos,
++                       const int* fds,
++                       size_t fd_count) override;
++
+   // |FlutterWindowBindingHandler|
+   bool CreateRenderSurface(int32_t width_px,
+                            int32_t height_px,
+@@ -87,10 +99,84 @@ class ELinuxWindowWayland : public ELinuxWindow, public WindowBindingHandler {
+   // |FlutterWindowBindingHandler|
+   std::string GetClipboardData() override;
+ 
++  // |FlutterWindowBindingHandler|
++  bool HasClipboardData() override;
++
+   // |FlutterWindowBindingHandler|
+   void SetClipboardData(const std::string& data) override;
+ 
++  // |FlutterWindowBindingHandler|
++  void Activate(const std::string& token) override;
++
++  void RequestActivationToken(
++      std::function<void(const std::string&)> done) override;
++
++  // |FlutterWindowBindingHandler|
++  void Quit(int exit_code) override {
++    exit_code_ = exit_code;
++    running_ = false;
++  }
++
++  // |FlutterWindowBindingHandler|
++  int ExitCode() override { return exit_code_; }
++
++  // |FlutterWindowBindingHandler|
++  void OnFrameWanted() override;
++
++  // |FlutterWindowBindingHandler|
++  void StartMove() override;
++  void StartResize(uint32_t edges) override;
++  void SetMaximized(bool on) override;
++  bool IsMaximized() override { return maximised_; }
++  void Minimize() override;
++  void SetMargins(int32_t margin_dip, int32_t grab_dip) override;
++  int32_t EffectiveMargin() override {
++    return (maximised_ || fullscreen_ || tiled_) ? 0 : margin_dip_;
++  }
++
+  private:
++  // Cloudless: честный vsync — по кадровым отметкам композитора.
++  //
++  // Перед каждым коммитом (поток рисования) просим wl_surface.frame и
++  // поднимаем флаг «кадр в полёте»; отметка пришла (главный поток) —
++  // флаг снят и движку отдан vsync, если он его ждал. Свёрнутому окну
++  // отметок не шлют — движок не рисует, процессор молчит; обмен буферов
++  // при этом не блокируется (см. elinux_egl_surface.cc), и выход из
++  // свёрнутого окна больше не виснет.
++  void RequestFrameCallback();
++  void AnswerVsync();
++  std::atomic<bool> frame_pending_{false};
++
++  // Cloudless: видимость по отметкам. Отметка не пришла за kHiddenAfter —
++  // окно не на виду (свёрнуто, закрыто другим, на другом столе); пришла —
++  // снова на виду. Пока кадров никто не просит, сами просим пустую отметку
++  // раз в kProbeEvery — иначе про свёрнутое окно узнать неоткуда.
++  void WatchVisibility();
++  std::atomic<int64_t> frame_requested_nanos_{0};
++  int64_t probe_nanos_ = 0;
++  bool hidden_ = false;
++  bool activated_ = true;
++  // Cloudless: автоповтор клавиш. Wayland шлёт только нажатие и отпускание,
++  // повтор — дело клиента по repeat_info; без него удержанная стрелка
++  // громкости и Backspace в поиске срабатывали по разу.
++  void RepeatKeys();
++  // Cloudless: когда окну самому что-то надо сделать по часам — повторить
++  // клавишу, объявить окно скрытым, попросить пустую отметку. Отрицательное
++  // — ничего не надо, цикл может спать до события.
++  int64_t NextWakeNanos() const;
++  int32_t repeat_rate_ = 25;    // нажатий в секунду
++  int32_t repeat_delay_ = 400;  // мс до первого повтора
++  uint32_t repeat_key_ = 0;     // 0 — ничего не держат
++  // Cloudless: что зажато сейчас. Клавиатура ушла из окна посреди нажатия
++  // (Shift+Print ушёл снимку экрана) — отпускание окно не получит, и Flutter
++  // до следующей клавиши считал Shift зажатым: колесо листало вбок
++  // (владелец, 25 сентября). На leave отпускаем всё сами
++  std::unordered_set<uint32_t> held_keys_;
++  int64_t repeat_due_nanos_ = 0;
++  // Был ли хоть один настоящий кадр: до него поверхность без буфера
++  // не показана, и пустая просьба отметки повисла бы навсегда — вместе
++  // с первым кадром движка, который её ждал бы
++  std::atomic<bool> ever_presented_{false};
+   struct CursorInfo {
+     std::string cursor_name;
+     uint32_t serial;
+@@ -131,6 +217,7 @@ class ELinuxWindowWayland : public ELinuxWindow, public WindowBindingHandler {
+   static const wl_keyboard_listener kWlKeyboardListener;
+   static const wl_output_listener kWlOutputListener;
+   static const wl_data_device_listener kWlDataDeviceListener;
++  static const wl_data_offer_listener kWlDataOfferListener;
+   static const wl_data_source_listener kWlDataSourceListener;
+   static const zwp_text_input_v1_listener kZwpTextInputV1Listener;
+   static const zwp_text_input_v3_listener kZwpTextInputV3Listener;
+@@ -140,6 +227,9 @@ class ELinuxWindowWayland : public ELinuxWindow, public WindowBindingHandler {
+       kWpPresentationFeedbackListener;
+   static const zxdg_toplevel_decoration_v1_listener
+       kZxdgToplevelDecorationV1Listener;
++  static const xdg_activation_token_v1_listener kXdgActivationTokenListener;
++  static const xdg_activation_token_v1_listener kXdgGivenTokenListener;
++  static const wp_fractional_scale_v1_listener kWpFractionalScaleListener;
+   static constexpr size_t kDefaultPointerSize = 24;
+ 
+   std::unique_ptr<NativeWindowWayland> native_window_;
+@@ -155,9 +245,30 @@ class ELinuxWindowWayland : public ELinuxWindow, public WindowBindingHandler {
+ 
+   bool display_valid_;
+   bool running_;
++  int exit_code_ = 0;
+   bool wait_for_configure_ = false;
+   bool request_redraw_ = false;
+   bool maximised_;
++  // Cloudless: прочие состояния от композитора и поля вокруг окна.
++  bool fullscreen_ = false;
++  bool tiled_ = false;
++  int32_t margin_dip_ = 0;
++  int32_t grab_dip_ = 0;
++  // Размер буфера в точках экрана: геометрия окна плюс поля.
++  uint32_t BufferWidthPx() const {
++    return static_cast<uint32_t>(std::lround(
++        (view_properties_.width + 2 * EffectiveMarginConst()) *
++        current_scale_));
++  }
++  uint32_t BufferHeightPx() const {
++    return static_cast<uint32_t>(std::lround(
++        (view_properties_.height + 2 * EffectiveMarginConst()) *
++        current_scale_));
++  }
++  int32_t EffectiveMarginConst() const {
++    return (maximised_ || fullscreen_ || tiled_) ? 0 : margin_dip_;
++  }
++  void ApplyGeometry();
+   uint32_t last_frame_time_;
+   bool enable_impeller_ = false;
+   int32_t transform_ = WL_OUTPUT_TRANSFORM_NORMAL;
+@@ -187,10 +298,30 @@ class ELinuxWindowWayland : public ELinuxWindow, public WindowBindingHandler {
+   zxdg_decoration_manager_v1* zxdg_decoration_manager_v1_ = nullptr;
+   zxdg_toplevel_decoration_v1* zxdg_toplevel_decoration_v1_ = nullptr;
+ 
++  // Cloudless: xdg-activation — поднять окно по просьбе снаружи.
++  xdg_activation_v1* xdg_activation_v1_ = nullptr;
++
++  // Cloudless: дробный масштаб. Композитор называет масштаб в 1/120
++  // (150 = 1,25); буфер рисуется в пикселях, а viewport говорит, во
++  // сколько логических точек его показывать. Без этого 125 % давали
++  // целый масштаб 2 и ужатие — мыло. Пока композитор не назвал масштаб,
++  // действует целый по выходу (wl_output).
++  wp_viewporter* wp_viewporter_ = nullptr;
++  wp_fractional_scale_manager_v1* wp_fractional_scale_manager_v1_ = nullptr;
++  wp_viewport* wp_viewport_ = nullptr;
++  wp_fractional_scale_v1* wp_fractional_scale_v1_ = nullptr;
++  bool fractional_ = false;
++  void ApplyViewport();
++  // Целый масштаб для того, что масштабируется только целым (курсор).
++  int32_t WholeScale() const {
++    return static_cast<int32_t>(std::ceil(current_scale_ - 0.001));
++  }
++
+   // Frame information for Vsync events.
+   wp_presentation* wp_presentation_;
+   uint32_t wp_presentation_clk_id_;
+-  uint64_t last_frame_time_nanos_;
++  // Cloudless: atomic — читается с потока движка в OnFrameWanted().
++  std::atomic<uint64_t> last_frame_time_nanos_;
+ 
+   CursorInfo cursor_info_;
+   size_t cursor_size_;
+@@ -212,6 +343,16 @@ class ELinuxWindowWayland : public ELinuxWindow, public WindowBindingHandler {
+   wl_data_device_manager* wl_data_device_manager_;
+   wl_data_device* wl_data_device_;
+   wl_data_offer* wl_data_offer_;
++
++  // Cloudless: какие виды предлагает каждое предложение — чтобы просить
++  // тот текст, который у источника есть, а не один text/plain.
++  std::unordered_map<wl_data_offer*, std::vector<std::string>> offer_types_;
++  const char* PickClipboardType(wl_data_offer* offer) const;
++
++  // Cloudless: перетаскивание в окно — предложение и место указателя.
++  wl_data_offer* wl_drag_offer_ = nullptr;
++  double drag_x_ = 0;
++  double drag_y_ = 0;
+   wl_data_source* wl_data_source_;
+   uint32_t wl_data_device_manager_version_;
+   uint32_t serial_;
+diff --git a/src/flutter/shell/platform/linux_embedded/window/native_window.h b/src/flutter/shell/platform/linux_embedded/window/native_window.h
+index 57c4036..fd704bf 100644
+--- a/src/flutter/shell/platform/linux_embedded/window/native_window.h
++++ b/src/flutter/shell/platform/linux_embedded/window/native_window.h
+@@ -58,6 +58,11 @@ class NativeWindow {
+   // backend. It is prepared to make the interface common.
+   virtual void SwapBuffers() { /* do nothing. */ };
+ 
++  // Cloudless: called on the raster thread right before eglSwapBuffers
++  // commits the surface — the place to ask the compositor for a frame
++  // callback that will pace the next frame.
++  virtual void PrepareSwap() { /* do nothing. */ };
++
+  protected:
+   EGLNativeWindowType window_;
+   EGLNativeWindowType window_offscreen_;
+diff --git a/src/flutter/shell/platform/linux_embedded/window/native_window_wayland.h b/src/flutter/shell/platform/linux_embedded/window/native_window_wayland.h
+index c7b8c27..9380a6f 100644
+--- a/src/flutter/shell/platform/linux_embedded/window/native_window_wayland.h
++++ b/src/flutter/shell/platform/linux_embedded/window/native_window_wayland.h
+@@ -7,6 +7,8 @@
+ 
+ #include <wayland-egl.h>
+ 
++#include <functional>
++
+ #include "flutter/shell/platform/linux_embedded/window/native_window.h"
+ 
+ namespace flutter {
+@@ -24,9 +26,21 @@ class NativeWindowWayland : public NativeWindow {
+   // |NativeWindow|
+   bool Resize(const size_t width_px, const size_t height_px) override;
+ 
++  // |NativeWindow|
++  void PrepareSwap() override {
++    if (prepare_swap_) prepare_swap_();
++  }
++
++  // Cloudless: what to do right before each commit (raster thread).
++  void SetPrepareSwap(std::function<void()> hook) {
++    prepare_swap_ = std::move(hook);
++  }
++
+   wl_surface* Surface() const { return surface_; }
+ 
+  private:
++  // Cloudless: крючок перед каждым коммитом — просьба кадровой отметки.
++  std::function<void()> prepare_swap_;
+   wl_surface* surface_ = nullptr;
+   wl_surface* surface_offscreen_ = nullptr;
+ };
+diff --git a/src/flutter/shell/platform/linux_embedded/window_binding_handler.h b/src/flutter/shell/platform/linux_embedded/window_binding_handler.h
+index 34499df..c00caae 100644
+--- a/src/flutter/shell/platform/linux_embedded/window_binding_handler.h
++++ b/src/flutter/shell/platform/linux_embedded/window_binding_handler.h
+@@ -5,6 +5,7 @@
+ #ifndef FLUTTER_SHELL_PLATFORM_LINUX_EMBEDDED_WINDOW_BINDING_HANDLER_H_
+ #define FLUTTER_SHELL_PLATFORM_LINUX_EMBEDDED_WINDOW_BINDING_HANDLER_H_
+ 
++#include <functional>
+ #include <string>
+ #include <variant>
+ 
+@@ -33,6 +34,16 @@ class WindowBindingHandler {
+   // you have to call this every time in the main loop.
+   virtual bool DispatchEvent() = 0;
+ 
++  // Cloudless: то же, но со сном до события — не дольше timeout_nanos
++  // (отрицательное — без срока), заодно следя за чужими дескрипторами
++  // (fds: eventfd исполнителя задач, шина D-Bus). Окно, у которого нет
++  // своего ожидания, просто разбирает, что есть.
++  virtual bool WaitAndDispatch(int64_t timeout_nanos,
++                               const int* fds,
++                               size_t fd_count) {
++    return DispatchEvent();
++  }
++
+   // Create a surface.
+   // @param[in] width_px         Physical width of the surface.
+   // @param[in] height_px        Physical height of the surface.
+@@ -77,6 +88,56 @@ class WindowBindingHandler {
+ 
+   // Sets the clipboard data.
+   virtual void SetClipboardData(const std::string& data) = 0;
++
++  // Cloudless: есть ли в буфере текст — для Clipboard.hasStrings, чтобы
++  // не читать буфер целиком ради кнопки «Вставить».
++  virtual bool HasClipboardData() { return !GetClipboardData().empty(); }
++
++  // Cloudless: asks the compositor to raise and focus the window.
++  // |token| is an xdg-activation token handed over by whoever asked (empty
++  // means "ask for one ourselves"). Backends without activation ignore it.
++  virtual void Activate(const std::string& token) {}
++
++  // Pereliv: a fresh xdg-activation token for handing to another program
++  // (file manager), so the compositor lets *its* window come forward.
++  // |done| gets an empty string where there is no activation.
++  virtual void RequestActivationToken(
++      std::function<void(const std::string&)> done) {
++    done("");
++  }
++
++  // Cloudless: stops the event loop so the host tears the engine down and
++  // returns |exit_code| from main. Never exit() here: the raster thread may
++  // still be inside a GL call, and static destructors under its feet end
++  // in SIGSEGV (Mesa hash tables, 14 сентября 2026).
++  virtual void Quit(int exit_code) {}
++
++  // Cloudless: the code handed to Quit(), 0 until then.
++  virtual int ExitCode() { return 0; }
++
++  // Cloudless: the engine asked for a vsync (a baton is waiting). Called on
++  // the engine's thread. A window that paces frames by compositor callbacks
++  // answers right away when nothing is in flight, else at the next callback.
++  virtual void OnFrameWanted() {}
++
++  // Cloudless: window operations for a title bar drawn by the app
++  // (client-side decorations). Platform thread only.
++  virtual void StartMove() {}
++  // |edges| — xdg_toplevel_resize_edge bit mask (top = 1, bottom = 2,
++  // left = 4, right = 8).
++  virtual void StartResize(uint32_t edges) {}
++  virtual void SetMaximized(bool on) {}
++  virtual bool IsMaximized() { return false; }
++  virtual void Minimize() {}
++
++  // Cloudless: transparent margins around the window for an app-drawn
++  // shadow and resize handles (client-side decorations). |margin_dip| is
++  // how far the buffer extends past the window geometry on each side;
++  // |grab_dip| — how far outside the geometry pointer input is still ours.
++  // Both collapse to zero while maximized, fullscreen or tiled.
++  virtual void SetMargins(int32_t margin_dip, int32_t grab_dip) {}
++  // The margin in effect right now (0 when maximized/fullscreen/tiled).
++  virtual int32_t EffectiveMargin() { return 0; }
+ };
+ 
+ }  // namespace flutter
+diff --git a/src/flutter/shell/platform/linux_embedded/window_binding_handler_delegate.h b/src/flutter/shell/platform/linux_embedded/window_binding_handler_delegate.h
+index ad51a5d..0e14664 100644
+--- a/src/flutter/shell/platform/linux_embedded/window_binding_handler_delegate.h
++++ b/src/flutter/shell/platform/linux_embedded/window_binding_handler_delegate.h
+@@ -105,6 +105,20 @@ class WindowBindingHandlerDelegate {
+   virtual void OnVsync(uint64_t last_frame_time_nanos,
+                        uint64_t vsync_interval_time_nanos) = 0;
+ 
++  // Cloudless: перетаскивание файлов в окно (см. plugins/drop_plugin.h).
++  virtual void OnDragEnter(double x, double y) = 0;
++  virtual void OnDragMove(double x, double y) = 0;
++  virtual void OnDragLeave() = 0;
++  virtual void OnDrop(const std::string& uri_list, double x, double y) = 0;
++
++  // Cloudless: жизненный цикл для Dart. Видимость — по кадровым отметкам
++  // композитора (свёрнутое или закрытое другим окно их не получает),
++  // внимание — по состоянию activated у xdg_toplevel. Sony заводят
++  // плагин flutter/lifecycle, но не зовут его ни разу: Flutter думал,
++  // что окно всегда на виду, — уборка памяти в свёрнутом окне не шла.
++  virtual void OnWindowVisible(bool visible) = 0;
++  virtual void OnWindowFocused(bool focused) = 0;
++
+   // Update the status of the high contrast feature
+   virtual void UpdateHighContrastEnabled(bool enabled) = 0;
+ 

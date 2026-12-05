@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 4×2 и больше: обложка слева во всю высоту, справа название, кнопки и «дальше» -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg"
+    android:orientation="horizontal">
+    <ImageView android:id="@+id/cover" android:layout_width="140dp" android:layout_height="match_parent"
+        android:scaleType="fitXY" android:src="@drawable/splash_wave" />
+    <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+        android:orientation="vertical" android:paddingStart="14dp" android:paddingEnd="12dp" android:paddingTop="12dp">
+        <TextView android:id="@+id/title" style="@style/WidgetTitle" />
+        <TextView android:id="@+id/artist" style="@style/WidgetArtist" />
+        <include layout="@layout/widget_controls" />
+        <LinearLayout android:id="@+id/q0" style="@style/WidgetQueueRow">
+            <ImageView android:id="@+id/q0_cover" style="@style/WidgetQueueCover" />
+            <TextView android:id="@+id/q0_title" style="@style/WidgetQueueTitle" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/q1" style="@style/WidgetQueueRow">
+            <ImageView android:id="@+id/q1_cover" style="@style/WidgetQueueCover" />
+            <TextView android:id="@+id/q1_title" style="@style/WidgetQueueTitle" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/q2" style="@style/WidgetQueueRow">
+            <ImageView android:id="@+id/q2_cover" style="@style/WidgetQueueCover" />
+            <TextView android:id="@+id/q2_title" style="@style/WidgetQueueTitle" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/q3" style="@style/WidgetQueueRow">
+            <ImageView android:id="@+id/q3_cover" style="@style/WidgetQueueCover" />
+            <TextView android:id="@+id/q3_title" style="@style/WidgetQueueTitle" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/q4" style="@style/WidgetQueueRow">
+            <ImageView android:id="@+id/q4_cover" style="@style/WidgetQueueCover" />
+            <TextView android:id="@+id/q4_title" style="@style/WidgetQueueTitle" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

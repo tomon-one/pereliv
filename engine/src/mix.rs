@@ -1,0 +1,569 @@
+//! Сведение: два трека в один поток.
+//! Без карты, файлов и потоков, чтобы проверять арифметику тестами; в `render` нет выделения памяти и блокировок.
+
+pub trait Source: Send {
+    /// Меньше запрошенного — трек кончился.
+    fn fill(&mut self, out: &mut [f32]) -> usize;
+
+    /// Пока точно неизвестно, сведение не начинается: трек перейдёт в следующий встык.
+    fn remaining(&self) -> Option<u64>;
+
+    fn trouble(&self) -> Option<String> {
+        None
+    }
+}
+
+pub struct Deck {
+    pub id: u64,
+    pub source: Box<dyn Source>,
+    pub gain: f32,
+    pub target: Option<f32>,
+    pub start: u64,
+    pub played: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event {
+    Started(u64),
+    Ended(u64),
+    Drained,
+    /// Треки сброшены: играющий надо начать снова с того же места.
+    Reset,
+    /// Выхода звука нет (сервер ушёл, карта пропала): играет «в пустоту», позиция стоит.
+    NoOutput,
+    /// Выход снова есть.
+    OutputBack,
+}
+
+/// Кривая равномощная: при линейной в середине стыка провал — сигналы складываются мощностями.
+pub fn fade_in(t: f32) -> f32 {
+    (t.clamp(0.0, 1.0) * std::f32::consts::FRAC_PI_2).sin()
+}
+
+pub fn fade_out(t: f32) -> f32 {
+    (t.clamp(0.0, 1.0) * std::f32::consts::FRAC_PI_2).cos()
+}
+
+pub const BLOCK: usize = 1024;
+
+struct Fade {
+    pos: u64,
+    len: u64,
+}
+
+pub struct Mixer {
+    current: Option<Deck>,
+    leaving: Option<Deck>,
+    next: Option<Deck>,
+    fade: Option<Fade>,
+    blend: u64,
+    volume: f32,
+    volume_target: f32,
+    /// Шаг громкости за кадр: от тишины до полной за ~20 мс, без щелчка.
+    volume_step: f32,
+    /// Шаг поправки трека за кадр: заметно, но не рывком — ~1 с на 6 дБ.
+    gain_step: f32,
+    /// Вход с тишины: 60 мс — холодная смена частоты даёт переходный процесс,
+    /// 10 мс его только приглушали.
+    enter: u64,
+    paused: bool,
+    scratch_current: Vec<f32>,
+    scratch_leaving: Vec<f32>,
+    /// Убранные треки: освобождать их здесь нельзя (поток звука), их забирают.
+    pub retired: Vec<Deck>,
+    pub events: Vec<Event>,
+}
+
+impl Mixer {
+    pub fn new(rate: u32) -> Mixer {
+        Mixer {
+            current: None,
+            leaving: None,
+            next: None,
+            fade: None,
+            blend: 0,
+            volume: 1.0,
+            volume_target: 1.0,
+            volume_step: 1.0 / (rate as f32 * 0.02),
+            gain_step: 1.0 / rate as f32,
+            enter: (rate as f64 * 0.060).round() as u64,
+            paused: false,
+            scratch_current: vec![0.0; BLOCK * 2],
+            scratch_leaving: vec![0.0; BLOCK * 2],
+            retired: Vec::with_capacity(8),
+            events: Vec::with_capacity(16),
+        }
+    }
+
+    /// Трек «следующим» не трогается.
+    pub fn switch(&mut self, deck: Deck, fade: u64) {
+        if let Some(old) = self.leaving.take() {
+            self.retired.push(old);
+        }
+        self.events.push(Event::Started(deck.id));
+        self.fade = None;
+        match self.current.replace(deck) {
+            Some(old) if fade > 0 && !self.is_silent() => {
+                self.leaving = Some(old);
+                self.fade = Some(Fade { pos: 0, len: fade });
+            }
+            Some(old) => self.retired.push(old),
+            // С тишины — короткий вход: трек, начавшийся не с нуля, без него щёлкал
+            None => self.enter_from_silence(),
+        }
+    }
+
+    fn enter_from_silence(&mut self) {
+        if self.enter > 0 && self.leaving.is_none() {
+            self.fade = Some(Fade { pos: 0, len: self.enter });
+        }
+    }
+
+    pub fn set_next(&mut self, deck: Option<Deck>) {
+        if let Some(old) = std::mem::replace(&mut self.next, deck) {
+            self.retired.push(old);
+        }
+    }
+
+    pub fn stop(&mut self) {
+        for deck in [self.current.take(), self.leaving.take(), self.next.take()].into_iter().flatten() {
+            self.retired.push(deck);
+        }
+        self.fade = None;
+    }
+
+    pub fn set_blend(&mut self, frames: u64) {
+        self.blend = frames;
+    }
+
+    pub fn set_volume(&mut self, volume: f32) {
+        self.volume_target = volume.clamp(0.0, 1.0);
+    }
+
+    pub fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+    }
+
+    pub fn set_gain(&mut self, id: u64, gain: f32) {
+        for deck in [self.current.as_mut(), self.leaving.as_mut()].into_iter().flatten() {
+            if deck.id == id {
+                deck.target = Some(gain);
+            }
+        }
+        if let Some(next) = self.next.as_mut().filter(|d| d.id == id) {
+            next.gain = gain;
+            next.target = None;
+        }
+    }
+
+    pub fn now(&self) -> Option<(u64, u64)> {
+        self.current.as_ref().map(|d| (d.id, d.start + d.played))
+    }
+
+    pub fn next_id(&self) -> Option<u64> {
+        self.next.as_ref().map(|d| d.id)
+    }
+
+    fn is_silent(&self) -> bool {
+        self.paused && self.volume == 0.0
+    }
+
+    pub fn render(&mut self, out: &mut [f32]) {
+        let frames = out.len() / 2;
+        let mut done = 0;
+        while done < frames {
+            if self.is_silent() {
+                out[done * 2..].fill(0.0);
+                return;
+            }
+            if self.current.is_none() {
+                let Some(deck) = self.next.take() else {
+                    out[done * 2..].fill(0.0);
+                    return;
+                };
+                self.events.push(Event::Started(deck.id));
+                self.current = Some(deck);
+            }
+            self.maybe_start_blend();
+
+            let mut n = (frames - done).min(BLOCK);
+            if let Some(until) = self.frames_until_blend() {
+                n = n.min(until.max(1) as usize);
+            }
+            if let Some(fade) = &self.fade {
+                n = n.min((fade.len - fade.pos).max(1) as usize);
+            }
+
+            let current = self.current.as_mut().expect("текущий трек есть: проверено выше");
+            let got = current.source.fill(&mut self.scratch_current[..n * 2]);
+            self.scratch_current[got * 2..n * 2].fill(0.0);
+            current.played += got as u64;
+            let (c0, c1) = ramp(current, n, self.gain_step);
+            let gain_current = |i: usize| c0 + (c1 - c0) * i as f32 / n as f32;
+            let block = &mut out[done * 2..(done + n) * 2];
+
+            let mut fade_done = false;
+            // `true` — доиграл сам, а не прерван
+            let mut drop_leaving = None;
+            if let (Some(leaving), Some(fade)) = (self.leaving.as_mut(), self.fade.as_mut()) {
+                let got_leaving = leaving.source.fill(&mut self.scratch_leaving[..n * 2]);
+                self.scratch_leaving[got_leaving * 2..n * 2].fill(0.0);
+                leaving.played += got_leaving as u64;
+                let (l0, l1) = ramp(leaving, n, self.gain_step);
+                for i in 0..n {
+                    let t = (fade.pos + i as u64) as f32 / fade.len as f32;
+                    let a = gain_current(i) * fade_in(t);
+                    let b = (l0 + (l1 - l0) * i as f32 / n as f32) * fade_out(t);
+                    let v = step_volume(&mut self.volume, self.volume_target, self.paused, self.volume_step);
+                    block[i * 2] = (self.scratch_current[i * 2] * a + self.scratch_leaving[i * 2] * b) * v;
+                    block[i * 2 + 1] =
+                        (self.scratch_current[i * 2 + 1] * a + self.scratch_leaving[i * 2 + 1] * b) * v;
+                }
+                fade.pos += n as u64;
+                fade_done = fade.pos >= fade.len;
+                // Уходящий кончился раньше кривой: входящий доходит до полной по той же кривой
+                if fade_done || got_leaving < n {
+                    drop_leaving = Some(got_leaving < n || leaving.source.remaining() == Some(0));
+                }
+            } else {
+                for i in 0..got.max(if self.fade.is_some() { n } else { 0 }) {
+                    let a = match &self.fade {
+                        Some(fade) => gain_current(i) * fade_in((fade.pos + i as u64) as f32 / fade.len as f32),
+                        None => gain_current(i),
+                    };
+                    let v = step_volume(&mut self.volume, self.volume_target, self.paused, self.volume_step);
+                    block[i * 2] = self.scratch_current[i * 2] * a * v;
+                    block[i * 2 + 1] = self.scratch_current[i * 2 + 1] * a * v;
+                }
+                if let Some(fade) = self.fade.as_mut() {
+                    fade.pos += n as u64;
+                    fade_done = fade.pos >= fade.len;
+                }
+            }
+            if let Some(natural) = drop_leaving {
+                let leaving = self.leaving.take().expect("уходящий есть: проверено выше");
+                if natural {
+                    self.events.push(Event::Ended(leaving.id));
+                }
+                self.retired.push(leaving);
+            }
+            if fade_done {
+                self.fade = None;
+            }
+
+            if got < n {
+                // Трек кончился: следующий начинается с этого же кадра — встык
+                let ended = self.current.take().expect("текущий трек есть: проверено выше");
+                self.events.push(Event::Ended(ended.id));
+                self.retired.push(ended);
+                if self.leaving.is_none() && self.fade.is_none() {
+                    done += got;
+                } else {
+                    done += n;
+                }
+                // Входящий короче сведения и следующего нет: уходящий доигрывает
+                if self.next.is_none()
+                    && let Some(leaving) = self.leaving.take()
+                {
+                    self.current = Some(leaving);
+                    self.fade = None;
+                    continue;
+                }
+                if self.next.is_none() {
+                    self.events.push(Event::Drained);
+                    out[done * 2..].fill(0.0);
+                    return;
+                }
+                continue;
+            }
+            done += n;
+        }
+    }
+
+    fn frames_until_blend(&self) -> Option<u64> {
+        if self.blend == 0 || self.fade.is_some() || self.next.is_none() {
+            return None;
+        }
+        let left = self.current.as_ref()?.source.remaining()?;
+        Some(left.saturating_sub(self.blend))
+    }
+
+    fn maybe_start_blend(&mut self) {
+        if self.frames_until_blend() != Some(0) {
+            return;
+        }
+        let left = self.current.as_ref().and_then(|d| d.source.remaining()).unwrap_or(0);
+        if left == 0 {
+            return;
+        }
+        let next = self.next.take().expect("следующий есть: проверено в frames_until_blend");
+        self.events.push(Event::Started(next.id));
+        self.leaving = self.current.replace(next);
+        // Не дольше, чем осталось уходящему: иначе он кончится раньше кривой
+        self.fade = Some(Fade { pos: 0, len: left.min(self.blend) });
+    }
+}
+
+/// Поправка трека в начале и конце куска: не дальше `step` за кадр.
+fn ramp(deck: &mut Deck, n: usize, step: f32) -> (f32, f32) {
+    let from = deck.gain;
+    if let Some(target) = deck.target {
+        let most = step * n as f32;
+        if (target - from).abs() <= most {
+            deck.gain = target;
+            deck.target = None;
+        } else {
+            deck.gain = from + (target - from).clamp(-most, most);
+        }
+    }
+    (from, deck.gain)
+}
+
+fn step_volume(volume: &mut f32, target: f32, paused: bool, step: f32) -> f32 {
+    let goal = if paused { 0.0 } else { target };
+    if *volume < goal {
+        *volume = (*volume + step).min(goal);
+    } else if *volume > goal {
+        *volume = (*volume - step).max(goal);
+    }
+    *volume
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Level {
+        value: f32,
+        left: usize,
+        known: bool,
+    }
+
+    impl Source for Level {
+        fn fill(&mut self, out: &mut [f32]) -> usize {
+            let n = (out.len() / 2).min(self.left);
+            out[..n * 2].fill(self.value);
+            self.left -= n;
+            n
+        }
+
+        fn remaining(&self) -> Option<u64> {
+            self.known.then_some(self.left as u64)
+        }
+    }
+
+    fn deck(id: u64, value: f32, frames: usize, known: bool) -> Deck {
+        Deck {
+            id,
+            source: Box::new(Level { value, left: frames, known }),
+            gain: 1.0,
+            target: None,
+            start: 0,
+            played: 0,
+        }
+    }
+
+    fn render(mixer: &mut Mixer, frames: usize, chunk: usize) -> Vec<f32> {
+        let mut all = vec![0.0; frames * 2];
+        for part in all.chunks_mut(chunk * 2) {
+            mixer.render(part);
+        }
+        all
+    }
+
+    fn left(samples: &[f32]) -> Vec<f32> {
+        samples.iter().step_by(2).copied().collect()
+    }
+
+    /// Смена трека: сведение с прежним — только с переходом и пока звук есть; на беззвучной паузе прежний уходит сразу.
+    #[test]
+    fn switch_blends_only_when_there_is_something_to_hear() {
+        let heard = |fade: u64, silent: bool| {
+            let mut mixer = Mixer::new(48_000);
+            mixer.switch(deck(1, 0.5, 100_000, true), 0);
+            render(&mut mixer, 1_000, 256);
+            if silent {
+                mixer.set_volume(0.0);
+                render(&mut mixer, 48_000, 256);
+                mixer.set_paused(true);
+            }
+            // Новый трек — тишина: всё, что слышно, — от прежнего
+            mixer.switch(deck(2, 0.0, 100_000, true), fade);
+            mixer.set_paused(false);
+            mixer.set_volume(1.0);
+            left(&render(&mut mixer, 2_000, 256)).iter().any(|&v| v != 0.0)
+        };
+        assert!(heard(1_000, false), "переход на слышном — прежний затихает");
+        assert!(!heard(0, false), "без перехода прежний уходит сразу");
+        assert!(!heard(1_000, true), "на беззвучной паузе прежнему затихать некуда");
+    }
+
+    /// Трек с тишины начинается не рывком: первый отсчёт (он не ноль) без входа слышен щелчком.
+    #[test]
+    fn start_from_silence_fades_in() {
+        let mut mixer = Mixer::new(48_000);
+        mixer.switch(deck(1, 0.5, 4_800, true), 0);
+        let out = left(&render(&mut mixer, 4_800, 256));
+        assert!(out[0].abs() < 1e-6, "первый отсчёт — тишина, а не половина");
+        assert!(out[1_440] > 0.2 && out[1_440] < 0.5, "середина входа — между");
+        assert!(out[2_879] > 0.4999, "через 60 мс — полный уровень");
+        assert!(out[2_880..].iter().all(|&v| (v - 0.5).abs() < 1e-6));
+    }
+
+    #[test]
+    fn tracks_join_without_a_gap() {
+        let mut mixer = Mixer::new(48_000);
+        mixer.enter = 0; // вход с тишины здесь не про сведение
+        mixer.switch(deck(1, 0.25, 1000, true), 0);
+        mixer.set_next(Some(deck(2, 0.5, 1000, true)));
+        // Кусок нарочно не кратен длине трека: стык внутри куска
+        let out = left(&render(&mut mixer, 2100, 333));
+        assert!(out[..1000].iter().all(|&v| v == 0.25));
+        assert!(out[1000..2000].iter().all(|&v| v == 0.5), "после стыка — сразу второй, без тишины");
+        assert!(out[2000..].iter().all(|&v| v == 0.0));
+        assert_eq!(
+            mixer.events,
+            [Event::Started(1), Event::Ended(1), Event::Started(2), Event::Ended(2), Event::Drained]
+        );
+    }
+
+    #[test]
+    fn unknown_length_still_joins_seamlessly() {
+        let mut mixer = Mixer::new(48_000);
+        mixer.enter = 0; // вход с тишины здесь не про сведение
+        mixer.set_blend(400);
+        mixer.switch(deck(1, 0.25, 1000, false), 0);
+        mixer.set_next(Some(deck(2, 0.5, 1000, true)));
+        let out = left(&render(&mut mixer, 2000, 256));
+        assert!(out[..1000].iter().all(|&v| v == 0.25));
+        assert!(out[1000..].iter().all(|&v| v == 0.5));
+    }
+
+    #[test]
+    fn short_last_track_inside_a_blend_lets_the_leaving_one_finish() {
+        let mut mixer = Mixer::new(48_000);
+        mixer.switch(deck(1, 0.5, 4_000, true), 0);
+        render(&mut mixer, 1_000, 256);
+        mixer.switch(deck(2, 0.5, 300, true), 2_000);
+        let out = render(&mut mixer, 6_000, 256);
+        assert!(out[2_000 * 2..2_400 * 2].iter().any(|&v| v != 0.0), "хвост уходящего слышен");
+        assert!(mixer.events.iter().any(|e| matches!(e, Event::Drained)));
+    }
+
+    #[test]
+    fn blend_follows_the_equal_power_curve() {
+        let mut mixer = Mixer::new(48_000);
+        mixer.enter = 0; // вход с тишины здесь не про сведение
+        mixer.set_blend(400);
+        mixer.switch(deck(1, 1.0, 1000, true), 0);
+        mixer.set_next(Some(deck(2, 1.0, 2000, true)));
+        let out = left(&render(&mut mixer, 2400, 128));
+        assert!(out[..600].iter().all(|&v| v == 1.0));
+        // Во время — сумма кривых: cos + sin, на середине √2
+        for i in 0..400 {
+            let t = i as f32 / 400.0;
+            let want = fade_out(t) + fade_in(t);
+            assert!((out[600 + i] - want).abs() < 1e-5, "кадр {i}: {} против {want}", out[600 + i]);
+        }
+        assert!((out[800] - std::f32::consts::SQRT_2).abs() < 1e-3);
+        assert!(out[1000..2400].iter().all(|&v| v == 1.0));
+        assert_eq!(mixer.events[..3], [Event::Started(1), Event::Started(2), Event::Ended(1)]);
+    }
+
+    #[test]
+    fn blend_is_shortened_to_what_is_left() {
+        let mut mixer = Mixer::new(48_000);
+        mixer.enter = 0; // вход с тишины здесь не про сведение
+        mixer.set_blend(400);
+        mixer.switch(deck(1, 1.0, 300, true), 0);
+        render(&mut mixer, 200, 200);
+        mixer.set_next(Some(deck(2, 1.0, 1000, true)));
+        let out = left(&render(&mut mixer, 300, 64));
+        assert!((out[0] - 1.0).abs() < 1e-5, "начало перехода: только уходящий");
+        assert!((out[50] - (fade_out(0.5) + fade_in(0.5))).abs() < 1e-5);
+        assert!(out[100..].iter().all(|&v| v == 1.0));
+    }
+
+    #[test]
+    fn each_track_keeps_its_own_gain_through_the_blend() {
+        let mut mixer = Mixer::new(48_000);
+        mixer.enter = 0; // вход с тишины здесь не про сведение
+        mixer.set_blend(100);
+        let mut a = deck(1, 1.0, 200, true);
+        a.gain = 0.5;
+        let mut b = deck(2, 1.0, 400, true);
+        b.gain = 0.25;
+        mixer.switch(a, 0);
+        mixer.set_next(Some(b));
+        let out = left(&render(&mut mixer, 400, 50));
+        assert!(out[..100].iter().all(|&v| v == 0.5));
+        let t = 0.3;
+        assert!((out[130] - (0.5 * fade_out(t) + 0.25 * fade_in(t))).abs() < 1e-5);
+        assert!(out[200..].iter().all(|&v| v == 0.25));
+    }
+
+    #[test]
+    fn new_gain_arrives_smoothly_while_playing() {
+        let rate = 1000;
+        let mut mixer = Mixer::new(rate);
+        mixer.switch(deck(1, 1.0, 5000, true), 0);
+        mixer.set_next(Some(deck(2, 1.0, 100, true)));
+        render(&mut mixer, 100, 50);
+        // Играющий: к 0,5 не рывком, а по ~1/1000 за кадр
+        mixer.set_gain(1, 0.5);
+        mixer.set_gain(2, 0.25);
+        let out = left(&render(&mut mixer, 1000, 50));
+        assert!(out.windows(2).all(|w| (w[0] - w[1]).abs() <= 1.0 / rate as f32 + 1e-6));
+        assert!((out[100] - 0.9).abs() < 0.01, "{}", out[100]);
+        assert!(out[600..].iter().all(|&v| v == 0.5));
+        assert_eq!(mixer.next.as_ref().map(|d| d.gain), Some(0.25));
+    }
+
+    #[test]
+    fn switch_by_button_fades_quickly_and_keeps_next() {
+        let mut mixer = Mixer::new(48_000);
+        mixer.switch(deck(1, 1.0, 10_000, true), 0);
+        mixer.set_next(Some(deck(3, 0.1, 10_000, true)));
+        render(&mut mixer, 500, 500);
+        mixer.switch(deck(2, 1.0, 10_000, true), 100);
+        let out = left(&render(&mut mixer, 300, 300));
+        assert!((out[50] - (fade_out(0.5) + fade_in(0.5))).abs() < 1e-5);
+        assert!(out[100..].iter().all(|&v| v == 1.0));
+        assert_eq!(mixer.now(), Some((2, 300)));
+        assert_eq!(mixer.next_id(), Some(3), "«следующий» остался на месте");
+        assert!(mixer.retired.iter().any(|d| d.id == 1));
+    }
+
+    #[test]
+    fn pause_and_volume_move_smoothly() {
+        let rate = 1000;
+        let mut mixer = Mixer::new(rate);
+        mixer.enter = 0; // вход с тишины здесь не про сведение
+        mixer.switch(deck(1, 1.0, 100_000, true), 0);
+        mixer.set_volume(0.5);
+        let out = left(&render(&mut mixer, 40, 40));
+        assert!(out[0] > 0.9 && out[0] < 1.0, "громкость не прыгает разом");
+        assert!(out[30..].iter().all(|&v| (v - 0.5).abs() < 1e-6));
+        mixer.set_paused(true);
+        let out = left(&render(&mut mixer, 40, 40));
+        assert!(out[0] > 0.4, "пауза гасит плавно");
+        assert!(out[20..].iter().all(|&v| v == 0.0));
+        let (_, played) = mixer.now().unwrap();
+        render(&mut mixer, 100, 100);
+        assert_eq!(mixer.now().unwrap().1, played, "на паузе трек не тратится");
+        mixer.set_paused(false);
+        let out = left(&render(&mut mixer, 40, 40));
+        assert!(out[0] < 0.1 && out[30] == 0.5, "с паузы — тоже плавно");
+    }
+
+    #[test]
+    fn stop_retires_everything() {
+        let mut mixer = Mixer::new(48_000);
+        mixer.switch(deck(1, 1.0, 100, true), 0);
+        mixer.set_next(Some(deck(2, 1.0, 100, true)));
+        mixer.stop();
+        assert_eq!(mixer.retired.len(), 2);
+        let out = render(&mut mixer, 10, 10);
+        assert!(out.iter().all(|&v| v == 0.0));
+    }
+}

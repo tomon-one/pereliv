@@ -1,0 +1,36 @@
+[package]
+name = "pereliv_engine"
+version = "0.0.1"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+# cdylib — для окна на Flutter (через dart:ffi), rlib — для проверок и пробных программ.
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "pereliv-probe"
+path = "src/bin/pereliv-probe.rs"
+
+[dependencies]
+cpal = "0.18.2"
+ebur128 = "0.1.10"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+rtrb = "0.4.0"
+rubato = "5.0.1"
+symphonia = { version = "0.6.1", features = ["mp3", "aac", "alac", "isomp4", "aiff", "caf"] }
+
+# Android: контекст для выхода звука (src/android.rs) — те же версии, что у cpal
+[target.'cfg(target_os = "android")'.dependencies]
+jni-sys = "0.3.1"
+ndk-context = "0.1.1"
+
+[profile.release]
+lto = "thin"
+strip = true
+# Паника ловится сторожами (поток звука, чтение, мост), а не роняет плеер
+panic = "unwind"
+
+[build-dependencies]
+cc = "1.8.0"

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+: в облако и при переносе с телефона на телефон — только папка
+     backup/: в ней копия коллекции и списков, и только если в «Коллекции»
+     включена «Копия Android» (его выбор 19.10). Ключи, прокси, журнал,
+     остальная память — никуда (Android A6-1). -->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="file" path="backup/" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="file" path="backup/" />
+    </device-transfer>
+</data-extraction-rules>

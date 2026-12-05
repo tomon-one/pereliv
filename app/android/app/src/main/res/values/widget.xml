@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_fg">#FFF1F1F3</color>
+    <color name="widget_mute">#9EEBEBF0</color>
+    <string name="widget_square">Обложка</string>
+    <string name="widget_bar">Полоса</string>
+    <string name="widget_big">С очередью</string>
+    <string name="widget_nothing">Ничего не играет</string>
+</resources>

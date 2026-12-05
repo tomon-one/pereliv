@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Что отдаётся наружу: только журнал плеера — «Поделиться» (journal.dart),
+     не вся память. -->
+<paths>
+    <files-path name="journal" path="journal/"/>
+</paths>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Затемнение под подписью на обложке -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <!-- К середине уже плотное: на пёстрой обложке (надписи на ней) название читается -->
+    <gradient android:angle="270" android:startColor="#00000000" android:centerColor="#99000000" android:endColor="#D9000000" />
+    <corners android:bottomLeftRadius="22dp" android:bottomRightRadius="22dp" />
+</shape>

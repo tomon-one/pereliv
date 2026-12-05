@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Значки кнопок и малый значок уведомления audio_service ищет по имени
+     (getIdentifier), из кода на них ссылок нет, и сжатие ресурсов выпускной
+     сборки их выкидывает: карточка и экран блокировки оставались без кнопок,
+     «играть» без значка роняло плеер (Cloudless, Android A6-0). -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/audio_service_*,@drawable/ic_stat_pereliv" />

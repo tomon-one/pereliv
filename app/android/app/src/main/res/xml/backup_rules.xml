@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android до 12: то же, что data_extraction_rules.xml — только папка backup/. -->
+<full-backup-content>
+    <include domain="file" path="backup/" />
+</full-backup-content>

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 3×1 и 4×1: полоса — обложка, название, кнопки; «назад» — когда шире -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg"
+    android:orientation="horizontal"
+    android:gravity="center_vertical"
+    android:paddingStart="6dp"
+    android:paddingEnd="6dp">
+    <ImageView android:id="@+id/cover" android:layout_width="wrap_content" android:layout_height="match_parent"
+        android:layout_marginTop="6dp" android:layout_marginBottom="6dp" android:adjustViewBounds="true"
+        android:scaleType="fitXY" android:src="@drawable/splash_wave" />
+    <LinearLayout android:id="@+id/texts" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+        android:layout_marginStart="10dp" android:layout_marginEnd="4dp" android:orientation="vertical">
+        <TextView android:id="@+id/title" style="@style/WidgetTitle" android:textSize="13sp" android:maxLines="2" />
+        <TextView android:id="@+id/artist" style="@style/WidgetArtist" android:textSize="11sp" />
+    </LinearLayout>
+    <ImageView android:id="@+id/prev" style="@style/WidgetKnob" android:layout_width="28dp" android:layout_height="28dp" android:padding="5dp" android:src="@drawable/audio_service_skip_previous" />
+    <ImageView android:id="@+id/play" style="@style/WidgetPlay" android:layout_width="32dp" android:layout_height="32dp" android:padding="8dp" />
+    <ImageView android:id="@+id/next" style="@style/WidgetKnob" android:layout_width="28dp" android:layout_height="28dp" android:padding="5dp" android:src="@drawable/audio_service_skip_next" />
+</LinearLayout>

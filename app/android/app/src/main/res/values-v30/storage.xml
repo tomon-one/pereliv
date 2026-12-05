@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- С Android 11 флаг не слушается, а его появление в обновлении снимает
+         выданный доступ к памяти: система считает, что область расширилась. -->
+    <bool name="legacy_storage">false</bool>
+</resources>
