@@ -278,19 +278,28 @@ void main() {
       return yes;
     }
 
-    // Переходов «список ↔ страница» за круг — не больше двух (вход и выход), а не по разу на строку
+    // Список проходится целиком за один заход, а не чередуется со страницей по строке:
+    // у всех заходов внутрь, кроме обрезанных краёв, одна и та же длина.
     final seen = <bool>[];
     for (var i = 0; i < 60; i++) {
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pump();
       seen.add(inList());
     }
-    var switches = 0;
-    for (var i = 1; i < seen.length; i++) {
-      if (seen[i] != seen[i - 1]) switches++;
+    final runs = <bool>[];
+    final lengths = <int>[];
+    for (final v in seen) {
+      if (runs.isEmpty || runs.last != v) {
+        runs.add(v);
+        lengths.add(1);
+      } else {
+        lengths[lengths.length - 1]++;
+      }
     }
     expect(seen, contains(true));
-    expect(switches, lessThanOrEqualTo(4), reason: '$seen');
+    final inside = [for (var i = 1; i < runs.length - 1; i++) if (runs[i]) lengths[i]];
+    expect(inside, isNotEmpty, reason: '$seen');
+    expect(inside.toSet(), hasLength(1), reason: 'заходы в список разной длины: $inside');
   });
 
   testWidgets('настройки: палитра, тема, мера краски, своя палитра под именем', (tester) async {
