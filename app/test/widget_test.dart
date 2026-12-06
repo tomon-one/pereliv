@@ -770,6 +770,20 @@ void main() {
     await tester.tap(find.text('Готово'));
     await tester.pumpAndSettle();
     expect(window, findsNothing);
+
+    lists.toggleIn(mix, '/m/Недоступен.flac');
+    lists.move(mix, 2, 1);
+    await tester.pumpAndSettle();
+    final tracks = find.byType(ReorderableListView);
+    final second = find.descendant(of: tracks, matching: find.text('Вторая'));
+    final drag = await tester.startGesture(tester.getCenter(second));
+    for (var i = 0; i < 6; i++) {
+      await drag.moveBy(const Offset(0, -12));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(mix.paths, ['/m/Вторая.flac', '/m/Первая.flac', '/m/Недоступен.flac']);
   });
 
   testWidgets('свой порядок: выбор в шапке помнится, строку тянут, нажатие играет', (tester) async {
@@ -1206,6 +1220,17 @@ void main() {
     final orderPosition = tester.getTopLeft(order);
     final firstRow = find.descendant(of: find.byType(HoldMenu), matching: find.text('Первая'));
     final trackLeft = tester.getTopLeft(firstRow).dx;
+    final drag = await tester.startGesture(tester.getCenter(firstRow));
+    for (var i = 0; i < 6; i++) {
+      await drag.moveBy(const Offset(0, -12));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(playlist.paths, [tracks[0].path, tracks[2].path]);
+    final savedLists = Lists(lists.memory)..load();
+    expect(savedLists.selectedPlaylist?.name, 'Вечер');
+    expect(savedLists.selectedPlaylist?.paths, playlist.paths);
     await tester.tap(find.text('Третья'));
     expect(playback.current, tracks[2]);
     await tester.tap(find.text('Вечер'));
@@ -1226,6 +1251,7 @@ void main() {
     expect(playback.current, tracks[2]);
     expect(playback.source, isNull);
     expect(playback.queue, tracks);
+    expect((Lists(lists.memory)..load()).selectedPlaylist, isNull);
   });
 
   testWidgets('источник без плейлистов и меню с длинным списком', (tester) async {

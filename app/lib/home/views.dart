@@ -350,6 +350,8 @@ class _OwnRowsState extends State<_OwnRows> {
         itemExtent: widget.extent,
         padding: EdgeInsets.only(bottom: 8 + _Floor.of(context)),
         buildDefaultDragHandles: false,
+        // Тянутая строка без своей подложки: у неё уже есть оформление
+        proxyDecorator: (child, _, _) => child,
         itemCount: tracks.length,
         onReorderStart: (i) => _lifted = i,
         onReorderItem: (from, to) {
@@ -393,7 +395,7 @@ class _Listening extends StatelessWidget {
   final Playback playback;
   final Covers covers;
   final Lists lists;
-  final void Function(int from, int to) onMove;
+  final void Function(int from, int to)? onMove;
   final ScrollController controller;
   final bool listOnly;
   final Widget sourceChoice;
@@ -432,15 +434,15 @@ class _Listening extends StatelessWidget {
         ? EmptyNote(empty)
         : tracks.isEmpty
         ? _Empty(folder: musicFolder)
-        : playback.order == LibraryOrder.own && only == null
+        : onMove != null && (source != null || (playback.order == LibraryOrder.own && only == null))
         ? _OwnRows(
-            tracks: tracks,
+            tracks: only == null ? tracks : [for (final i in only) tracks[i]],
             controller: controller,
             extent: playback.rowHeight,
             row: (i) => row(i, hold: false),
             lists: lists,
             covers: covers,
-            onMove: onMove,
+            onMove: onMove!,
           )
         : ListView.builder(
             controller: controller,
@@ -544,116 +546,128 @@ class _Row extends StatelessWidget {
               onActivate: onTap,
               onMenu: (at) => showTrackMenu(context, at, track, lists, covers: covers),
               label: track.title,
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 220),
-                decoration: BoxDecoration(
-                  color: current ? tone.press : tone.press.withValues(alpha: 0),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Material(
-                  type: MaterialType.transparency,
-                  borderRadius: BorderRadius.circular(8),
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    // Фокус держит KeyTarget: два фокуса на одной строке — лишний шаг Tab
-                    canRequestFocus: false,
-                    onTap: onTap,
-                    child: Stack(
-                      children: [
-                        Positioned(
-                          left: 0,
-                          top: height / 4,
-                          bottom: height / 4,
-                          child: AnimatedScale(
-                            duration: const Duration(milliseconds: 260),
-                            curve: Curves.easeOutBack,
-                            scale: current ? 1 : 0,
-                            child: const RunLine(width: 3, height: double.infinity, vertical: true),
+              child: Stack(
+                children: [
+                  // Подложка ниже строки на пару точек: на стыке соседние не сливаются
+                  Positioned.fill(
+                    top: 3,
+                    bottom: 3,
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 220),
+                      decoration: BoxDecoration(
+                        color: current ? tone.press : tone.press.withValues(alpha: 0),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 3),
+                    child: Material(
+                      type: MaterialType.transparency,
+                    borderRadius: BorderRadius.circular(8),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      // Фокус держит KeyTarget: два фокуса на одной строке — лишний шаг Tab
+                      canRequestFocus: false,
+                      onTap: onTap,
+                      child: Stack(
+                        children: [
+                          Positioned(
+                            left: 0,
+                            top: height / 4,
+                            bottom: height / 4,
+                            child: AnimatedScale(
+                              duration: const Duration(milliseconds: 260),
+                              curve: Curves.easeOutBack,
+                              scale: current ? 1 : 0,
+                              child: const RunLine(width: 2, height: double.infinity, vertical: true),
+                            ),
                           ),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          child: Row(
-                            children: [
-                              SizedBox(
-                                // Шрифт системы крупнее — и столбик шире (обход: «16» вместо «164»)
-                                width: scaler.scale(8) * digits + 4,
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  alignment: Alignment.centerRight,
-                                  child: Text(
-                                    '$number',
-                                    textAlign: TextAlign.right,
-                                    maxLines: 1,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: tone.faint,
-                                      fontFeatures: const [FontFeature.tabularFigures()],
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            child: Row(
+                              children: [
+                                SizedBox(
+                                  // Шрифт системы крупнее — и столбик шире (обход: «16» вместо «164»)
+                                  width: scaler.scale(8) * digits + 4,
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.centerRight,
+                                    child: Text(
+                                      '$number',
+                                      textAlign: TextAlign.right,
+                                      maxLines: 1,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: tone.faint,
+                                        fontFeatures: const [FontFeature.tabularFigures()],
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
-                              const SizedBox(width: 10),
-                              SizedBox.square(
-                                dimension: side,
-                                child: CoverImage(path: track.path, title: track.title, covers: covers, size: side),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: !twoLines
-                                    ? Text.rich(
-                                        TextSpan(
+                                const SizedBox(width: 10),
+                                SizedBox.square(
+                                  dimension: side,
+                                  child: CoverImage(path: track.path, title: track.title, covers: covers, size: side),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: !twoLines
+                                      ? Text.rich(
+                                          TextSpan(
+                                            children: [
+                                              TextSpan(text: track.title, style: title),
+                                              if (track.info.artist case final who?)
+                                                TextSpan(text: ' — $who', style: artist),
+                                            ],
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        )
+                                      : Column(
+                                          mainAxisAlignment: MainAxisAlignment.center,
+                                          crossAxisAlignment: CrossAxisAlignment.start,
                                           children: [
-                                            TextSpan(text: track.title, style: title),
-                                            if (track.info.artist case final who?)
-                                              TextSpan(text: ' — $who', style: artist),
+                                            Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: title),
+                                            Text(
+                                              track.info.artist ?? '',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: artist,
+                                            ),
                                           ],
                                         ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      )
-                                    : Column(
-                                        mainAxisAlignment: MainAxisAlignment.center,
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: title),
-                                          Text(
-                                            track.info.artist ?? '',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: artist,
-                                          ),
-                                        ],
-                                      ),
-                              ),
-                              ListenableBuilder(
-                                listenable: lists,
-                                builder: (context, _) => lists.isFavorite(track.path)
-                                    ? Padding(
-                                        padding: const EdgeInsets.only(left: 8),
-                                        child: GlyphIcon(Glyph.heartFull, size: 14, color: tone.mute),
-                                      )
-                                    : const SizedBox.shrink(),
-                              ),
-                              if (seconds != null)
-                                // Не уже 44: «1:02:05» у трека от часа — в строку, не переносом
-                                ConstrainedBox(
-                                  constraints: const BoxConstraints(minWidth: 44),
-                                  child: Text(
-                                    clock(seconds),
-                                    textAlign: TextAlign.right,
-                                    maxLines: 1,
-                                    softWrap: false,
-                                    style: artist.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
-                                  ),
                                 ),
-                            ],
+                                ListenableBuilder(
+                                  listenable: lists,
+                                  builder: (context, _) => lists.isFavorite(track.path)
+                                      ? Padding(
+                                          padding: const EdgeInsets.only(left: 8),
+                                          child: GlyphIcon(Glyph.heartFull, size: 14, color: tone.mute),
+                                        )
+                                      : const SizedBox.shrink(),
+                                ),
+                                if (seconds != null)
+                                  // Не уже 44: «1:02:05» у трека от часа — в строку, не переносом
+                                  ConstrainedBox(
+                                    constraints: const BoxConstraints(minWidth: 44),
+                                    child: Text(
+                                      clock(seconds),
+                                      textAlign: TextAlign.right,
+                                      maxLines: 1,
+                                      softWrap: false,
+                                      style: artist.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+                                    ),
+                                  ),
+                              ],
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
-                ),
+                  ),
+                ],
               ),
             ),
           ),

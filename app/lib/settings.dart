@@ -267,7 +267,7 @@ class _SettingsState extends State<_Settings> {
             context,
             icon: Glyph.animation,
             title: 'Плавный перелив',
-            subtitle: 'Сколько секунд звучат вместе конец трека и начало следующего',
+            subtitle: 'Сколько секунд конец трека звучит вместе с началом следующего',
             slider: LineSlider(
               value: playback.blend,
               max: 12,
@@ -281,7 +281,7 @@ class _SettingsState extends State<_Settings> {
             'Выравнивать громкость',
             playback.leveling,
             (v) => playback.leveling = v,
-            subtitle: 'Тихие и громкие записи звучат одинаково громко. Выключено — как записаны',
+            subtitle: 'Тихие и громкие записи звучат на одном уровне. Выключено — как записаны',
             icon: Glyph.levels,
           ),
           if (desktop)
@@ -289,7 +289,7 @@ class _SettingsState extends State<_Settings> {
               'Записывать замер громкости в сами файлы',
               playback.writeGain,
               (v) => playback.writeGain = v,
-              subtitle: 'Другие плееры узнают его из тегов. Выключено — только в памяти плеера',
+              subtitle: 'Другие плееры увидят её в тегах. Выключено — только в памяти Перелива',
               icon: Glyph.levels,
             ),
           if (desktop)
@@ -312,7 +312,7 @@ class _SettingsState extends State<_Settings> {
             context,
             icon: Glyph.skipPrevious,
             title: 'Кнопка «Назад»',
-            subtitle: 'Если трек играет дольше — «Назад» начинает его сначала, а не включает прошлый',
+            subtitle: 'Если трек играет дольше трёх секунд, «Назад» начинает его заново',
             last: true,
             slider: LineSlider(
               value: playback.backAfter,
@@ -335,7 +335,7 @@ class _SettingsState extends State<_Settings> {
               icon: Glyph.alert,
               danger: true,
               title: 'Не прочитались: ${bad.length}',
-              subtitle: 'Формат не поддерживается, испорчены, пусты или без доступа — в библиотеку не попали',
+              subtitle: 'Формат не поддерживается, файл испорчен, пуст или нет доступа — в библиотеку они не попали',
               trailing: GlyphIcon(Glyph.chevron, size: 20, color: Tone.of(context).mute),
               onTap: () => showUnreadable(context, bad),
             ),
@@ -447,8 +447,8 @@ class _SettingsState extends State<_Settings> {
                     }
                   : null,
               subtitle: desktop
-                  ? 'Через автозапуск сеанса (~/.config/autostart). Hyprland и другие без него — строкой в своём конфиге'
-                  : 'Android не даёт приложению открываться самому после включения телефона',
+                  ? 'Через автозапуск сеанса (~/.config/autostart). В Hyprland и других без него — строкой в конфиге'
+                  : 'Android не разрешает приложению запускаться после включения телефона',
               // Не стрелка вниз: она у «Обновлений».
               icon: Glyph.clock,
             ),
@@ -479,7 +479,7 @@ class _SettingsState extends State<_Settings> {
                 'Прокрутка зажатым колесом',
                 look.wheel,
                 (v) => look.update((l) => l.wheel = v),
-                subtitle: 'Нажать колесо мыши и вести: чем дальше от метки, тем быстрее',
+                subtitle: 'Нажать колесо и вести: чем дальше от метки, тем быстрее',
                 last: true,
                 icon: Glyph.mouse,
               ),
@@ -518,14 +518,14 @@ class _SettingsState extends State<_Settings> {
             'Спрашивать Apple Music',
             playback.askApple,
             playback.netOn ? (v) => playback.askApple = v : null,
-            subtitle: 'Искать там теги и обложки (вместе с Deezer); уходят только исполнитель и название',
+            subtitle: 'Искать теги и обложки и здесь; наружу уходят только исполнитель и название',
             icon: Glyph.globeSearch,
           ),
           _toggle(
             'Показывать, где купить трек',
             playback.showShops,
             (v) => playback.showShops = v,
-            subtitle: 'В меню трека и у находок — поддержать исполнителя',
+            subtitle: 'В меню трека и в результатах поиска',
             last: true,
             icon: Glyph.store,
           ),
@@ -1061,7 +1061,7 @@ List<Widget> _lookRows(BuildContext context, Look look) {
     SettingRow(
       icon: Glyph.bucket,
       title: 'Цвет в фоне',
-      subtitle: 'Насколько цвет темы проступает на фоне окна',
+      subtitle: 'Насколько сильно цвет темы виден на фоне окна',
       trailing: ValueMenu<Tint>(
         value: look.tint,
         options: {for (final t in Tint.values) t: t.label},
@@ -1091,7 +1091,7 @@ List<Widget> _lookRows(BuildContext context, Look look) {
       SettingRow(
         icon: Glyph.brush,
         title: 'Чем рисовать окно',
-        subtitle: 'Артефакты на экране — попробуйте другой. Со следующего запуска',
+        subtitle: 'Если на экране артефакты, попробуйте другой способ. Со следующего запуска',
         trailing: ValueMenu<Renderer>(
           value: look.renderer,
           options: {for (final r in Renderer.values) r: r.label},
@@ -1102,7 +1102,7 @@ List<Widget> _lookRows(BuildContext context, Look look) {
       'Размытие стекла',
       look.blur,
       (v) => look.update((l) => l.blur = v),
-      subtitle: 'Окна и панели размывают то, что под ними. На слабом телефоне прокрутка с ним дёргается',
+      subtitle: 'Окна и панели размывают фон. На слабом телефоне прокрутка с размытием дёргается',
       last: !look.blur,
       icon: Glyph.blur,
     ),
@@ -1111,7 +1111,7 @@ List<Widget> _lookRows(BuildContext context, Look look) {
         context,
         icon: Glyph.drop,
         title: 'Непрозрачность стекла',
-        subtitle: 'Насколько плотные очередь, окна и панель проигрывания',
+        subtitle: 'Насколько плотные панели и окна',
         last: true,
         slider: LineSlider(
           value: look.veil,
@@ -1839,7 +1839,7 @@ class _DataRowsState extends State<_DataRows> {
             'Названия файлов и запросы',
             widget.playback.journalNames,
             (v) => setState(() => widget.playback.journalNames = v),
-            subtitle: 'Названия файлов и запросы попадут в журнал; учитывать при отправке',
+            subtitle: 'Названия файлов и адреса попадут в журнал — учтите, если отправляете его',
             icon: Glyph.badge,
           ),
         ],

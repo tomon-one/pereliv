@@ -38,6 +38,15 @@ class Lists extends ChangeNotifier {
 
   final List<String> _favorites = [];
   final List<Playlist> _playlists = [];
+  Playlist? _selectedPlaylist;
+
+  Playlist? get selectedPlaylist => _selectedPlaylist;
+
+  set selectedPlaylist(Playlist? playlist) {
+    if (_selectedPlaylist == playlist || (playlist != null && !_playlists.contains(playlist))) return;
+    _selectedPlaylist = playlist;
+    _changed();
+  }
   final List<OwnPlace> _own = [];
 
   /// Теги треков из избранного и плейлистов: по ним находят файл, переименованный другой программой ([relink]).
@@ -93,6 +102,7 @@ class Lists extends ChangeNotifier {
   // Файл обложки стирается после записи списка: оборвётся между — останется лишний файл, а не ссылка в пустоту
   void clearPlaylists() {
     final gone = [..._playlists];
+    _selectedPlaylist = null;
     _playlists.clear();
     _changed();
     gone.forEach(_dropCover);
@@ -100,6 +110,7 @@ class Lists extends ChangeNotifier {
 
   void delete(Playlist list) {
     _playlists.remove(list);
+    if (_selectedPlaylist == list) _selectedPlaylist = null;
     _changed();
     _dropCover(list);
   }
@@ -150,6 +161,14 @@ class Lists extends ChangeNotifier {
   void move(Playlist list, int from, int to) {
     final path = list.paths.removeAt(from);
     list.paths.insert(to.clamp(0, list.paths.length), path);
+    _changed();
+  }
+
+  /// Порядок целиком — когда тянули в отсортированном виде: показанное становится порядком плейлиста.
+  void replace(Playlist list, List<String> paths) {
+    list.paths
+      ..clear()
+      ..addAll(paths);
     _changed();
   }
 
@@ -345,6 +364,7 @@ class Lists extends ChangeNotifier {
   void load() {
     _favorites.clear();
     _playlists.clear();
+    _selectedPlaylist = null;
     _own.clear();
     _origins.clear();
     _tags.clear();
@@ -377,6 +397,7 @@ class Lists extends ChangeNotifier {
         });
         if (list != null) _playlists.add(list);
       }
+      _selectedPlaylist = _playlists.where((p) => p.name == json['selectedPlaylist']).firstOrNull;
       for (final p in many('own')) {
         if (one(() => OwnPlace((p as Map)['path'] as String, p['tags'] as String)) case final place?) _own.add(place);
       }
@@ -409,6 +430,7 @@ class Lists extends ChangeNotifier {
   void _write() {
     final failed = saveJson(memory, {
       'favorites': _favorites,
+      'selectedPlaylist': ?_selectedPlaylist?.name,
       'playlists': [
         for (final p in _playlists) {'name': p.name, 'paths': p.paths, 'cover': ?p.cover},
       ],

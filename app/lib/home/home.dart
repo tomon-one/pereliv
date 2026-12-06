@@ -153,9 +153,7 @@ class _HomeScreenState extends State<HomeScreen> with RestorationMixin {
   final _searchFocus = FocusNode();
   final _homeFocus = FocusNode();
 
-  Playlist? _selectedPlaylist;
-
-  Playlist? get _playlist => widget.lists.playlists.contains(_selectedPlaylist) ? _selectedPlaylist : null;
+  Playlist? get _playlist => widget.lists.selectedPlaylist;
 
   List<int>? _visible(Playlist? playlist, {bool search = true}) {
     final words = search && _searching ? searchWords(_search.text) : const <String>[];
@@ -187,7 +185,7 @@ class _HomeScreenState extends State<HomeScreen> with RestorationMixin {
     if (!mounted || choice == null || choice.$1 == _playlist) return;
     final playlist = choice.$1;
     if (playlist != null && !widget.lists.playlists.contains(playlist)) return;
-    setState(() => _selectedPlaylist = playlist);
+    widget.lists.selectedPlaylist = playlist;
     _toTop();
     playback.continueFrom(_visible(playlist, search: false), _sourceName(playlist));
   }
@@ -330,7 +328,7 @@ class _HomeScreenState extends State<HomeScreen> with RestorationMixin {
     if (i < 0) {
       if (jump) return;
       if (playlist != null && !playlist.paths.contains(path)) {
-        setState(() => _selectedPlaylist = null);
+        widget.lists.selectedPlaylist = null;
       } else {
         _toggleSearch();
       }
@@ -528,7 +526,15 @@ class _HomeScreenState extends State<HomeScreen> with RestorationMixin {
                       playback: playback,
                       covers: widget.covers,
                       lists: lists,
-                      onMove: _move,
+                      onMove: playlist == null
+                          ? _move
+                          : _searching && searchWords(_search.text).isNotEmpty
+                          ? null
+                          : (from, to) => lists.move(
+                              playlist,
+                              playlist.paths.indexOf(playback.library[found![from]].path),
+                              playlist.paths.indexOf(playback.library[found[to]].path),
+                            ),
                       controller: _list,
                       listOnly: box.maxWidth < _listOnlyBelow,
                       only: found,

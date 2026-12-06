@@ -173,7 +173,7 @@ Future<void> main(List<String> args) async {
     ..prepareAfter = const Duration(milliseconds: 150)
     ..setLibrary(libraryOrder(library.tracks))
     // Продолжает с места закрытия, когда окно уже показано (_Plain.onShown)
-    ..restore(play: false, outside: (path) => _outside(engine, path));
+    ..restore(play: false, outside: (path) => _outside(engine, path), lists: lists);
   // Сезонная тема: дата из сети, поэтому после чтения «Выходить в сеть» и прокси
   startSeasons(look);
   // Светлый или тёмный стол — из портала: без GTK Flutter его не знает
@@ -532,7 +532,7 @@ Future<void> main(List<String> args) async {
     // Громкость и повтор, сменённые за обход, — в файл до повторного чтения, иначе они откатывались
     playback
       ..save()
-      ..restore(play: true);
+      ..restore(play: true, lists: lists);
   }
 }
 

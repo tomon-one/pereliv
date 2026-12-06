@@ -8,7 +8,7 @@ import 'catalog.dart';
 import 'engine.dart';
 import 'library.dart';
 import 'listening_stats.dart';
-import 'lists.dart' show OwnPlace;
+import 'lists.dart' show Lists, OwnPlace;
 import 'memory.dart';
 import 'journal.dart';
 
@@ -445,6 +445,7 @@ class Playback extends ChangeNotifier {
     _heard.clear();
     _plain = _shuffle ? queue : null;
     _setQueue(_shuffle ? _mixed(queue, now) : queue, immediately: true);
+    save();
     notifyListeners();
   }
 
@@ -855,7 +856,7 @@ class Playback extends ChangeNotifier {
       'format': stateFormat,
       // Трека ещё нет (идёт обход): место из памяти не стирается — его возьмёт restore после обхода
       // Теги — чтобы найти трек, переименованный другой программой, как находят избранное ([Lists.relink])
-      if (current case final t?) ...{'path': t.path, 'tags': ?(t.info.title == null ? null : OwnPlace.tagsOf(t)), 'seconds': place.value, 'playing': _playing},
+      if (current case final t?) ...{'path': t.path, 'tags': ?(t.info.title == null ? null : OwnPlace.tagsOf(t)), 'seconds': place.value, 'playing': _playing, 'source': _source},
       'slider': _slider,
       'beforeMute': _beforeMute,
       // Последние отыгранные: «Вперемешку» после перезапуска их не тасует; предел — запись раз в 10 с не растёт
@@ -901,7 +902,7 @@ class Playback extends ChangeNotifier {
   }
 
   /// [outside] — путь вне библиотеки.
-  void restore({required bool play, Track? Function(String path)? outside}) {
+  void restore({required bool play, Track? Function(String path)? outside, Lists? lists}) {
     final (json, kept) = readKept(memory, (j) => j is Map<String, Object?>);
     switch (kept) {
       case Kept.none:
@@ -964,6 +965,18 @@ class Playback extends ChangeNotifier {
     Net.shops = saved['showShops'] == true;
     _wasPlaying = saved['playing'] != false;
     final path = text('path');
+    final source = text('source');
+    final playlist = lists?.playlists.where((p) => 'Плейлист «${p.name}»' == source).firstOrNull;
+    if (playlist != null && path != null) {
+      final byPath = {for (final track in _library) track.path: track};
+      final visible = [for (final member in playlist.paths) ?byPath[member]];
+      if (byPath[path] case final current?) {
+        _source = source;
+        final carry = !playlist.paths.contains(path);
+        _carried = carry ? path : null;
+        _queue = List.unmodifiable([if (carry) current, ...visible]);
+      }
+    }
     var at = path == null ? -1 : _queue.indexWhere((t) => t.path == path);
     if (at < 0 && path != null) {
       if (outside?.call(path) case final track?) {

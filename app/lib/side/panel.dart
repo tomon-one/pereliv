@@ -236,13 +236,8 @@ class _QueueTab extends StatelessWidget {
         SliverReorderableList(
           itemCount: upcoming,
           onReorderItem: (from, to) => playback.moveInQueue(first + from, first + to),
-          // Тянутая строка — на своей подложке: створка бывает прозрачной
-          proxyDecorator: (child, _, _) => Material(
-            color: Tone.of(context).raise,
-            borderRadius: BorderRadius.circular(8),
-            elevation: 4,
-            child: child,
-          ),
+          // Тянутая строка без своей подложки: у неё уже есть оформление
+          proxyDecorator: (child, _, _) => child,
           itemBuilder: (context, i) {
             final track = queue[first + i];
             return ReorderableDelayedDragStartListener(
@@ -590,44 +585,41 @@ class _PlaylistsTabState extends State<_PlaylistsTab> {
         Expanded(
           child: list.paths.isEmpty
               ? const EmptyNote('Пусто: «Добавить треки» или «В плейлист…» в меню трека')
-              : order != LibraryOrder.own
-              ? ListView(
-                  controller: widget.tracksScroll,
-                  children: [
-                    for (final (i, track) in present.indexed)
-                      _Line(
-                        title: track.title,
-                        track: track,
-                        covers: widget.covers,
-                        current: playback.current?.path == track.path,
-                        onTap: () => playback.playList(present, source, i: i),
-                        trailing: RemoveKnob(
-                          tip: 'Убрать из плейлиста',
-                          onTap: () => lists.removeAt(list, list.paths.indexOf(track.path)),
-                        ),
-                      ),
-                  ],
-                )
               : ReorderableListView.builder(
                   scrollController: widget.tracksScroll,
                   buildDefaultDragHandles: false,
-                  itemCount: list.paths.length,
-                  onReorderItem: (from, to) => lists.move(list, from, to),
+                  // Тянутая строка без своей подложки: у неё уже есть оформление
+                  proxyDecorator: (child, _, _) => child,
+                  itemCount: present.length,
+                  onReorderItem: (from, to) {
+                    if (order != LibraryOrder.own) {
+                      // Тянули в отсортированном виде: показанный порядок становится порядком плейлиста,
+                      // а пропавшие с диска остаются в конце.
+                      final moved = [for (final t in present) t.path];
+                      final path = moved.removeAt(from);
+                      moved.insert(to.clamp(0, moved.length), path);
+                      final shown = moved.toSet();
+                      lists.replace(list, [...moved, ...list.paths.where((p) => !shown.contains(p))]);
+                      playback.setListOrder(LibraryOrder.own);
+                      return;
+                    }
+                    lists.move(list, list.paths.indexOf(present[from].path), list.paths.indexOf(present[to].path));
+                  },
                   itemBuilder: (context, i) {
-                    final path = list.paths[i];
-                    final track = byPath[path];
-                    return ReorderableDelayedDragStartListener(
-                      key: ValueKey(path),
-                      index: i,
-                      child: _Line(
-                        title: track?.title ?? fileName(path),
-                        track: track,
-                        covers: widget.covers,
-                        current: playback.current?.path == path,
-                        onTap: () => playback.playList(present, source, i: present.indexWhere((t) => t.path == path)),
-                        trailing: RemoveKnob(tip: 'Убрать из плейлиста', onTap: () => lists.removeAt(list, i)),
-                      ),
+                    final track = present[i];
+                    final path = track.path;
+                    final row = _Line(
+                      title: track.title,
+                      track: track,
+                      covers: widget.covers,
+                      current: playback.current?.path == path,
+                      onTap: () => playback.playList(present, source, i: i),
+                      trailing: RemoveKnob(tip: 'Убрать из плейлиста', onTap: () => lists.removeAt(list, list.paths.indexOf(path))),
                     );
+                    // Мышь тянет сразу, палец — с удержания: тап по строке должен включать трек.
+                    return onPhone
+                        ? ReorderableDelayedDragStartListener(key: ValueKey(path), index: i, child: row)
+                        : ReorderableDragStartListener(key: ValueKey(path), index: i, child: row);
                   },
                 ),
         ),

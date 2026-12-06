@@ -8,6 +8,7 @@ import 'package:pereliv/catalog.dart' show Net;
 import 'package:pereliv/engine.dart';
 import 'package:pereliv/kit.dart' show Notes;
 import 'package:pereliv/library.dart';
+import 'package:pereliv/lists.dart';
 import 'package:pereliv/playback.dart';
 
 /// Движок понарошку: помнит команды, события выдаёт по просьбе проверки.
@@ -737,6 +738,30 @@ void main() {
     expect(restored.current!.title, 'c');
     expect(again.log, contains('seek /m/c.flac 61.5'));
     expect(restored.slider, 0.7);
+  });
+
+  test('после перезапуска трек доигрывает перед очередью сохранённого источника', () {
+    final [a, b, c] = playback.library;
+    final lists = Lists(File('${dir.path}/lists.json'));
+    final playlist = lists.create('Вечер');
+    lists.toggleIn(playlist, c.path);
+    lists.toggleIn(playlist, b.path);
+    playback.playLibrary(0);
+    playback.seek(23);
+    playback.continueFrom([2, 1], 'Плейлист «Вечер»');
+    Playback restart() => Playback(sound: FakeSound(), memory: playback.memory)
+      ..setLibrary([a, b, c])
+      ..restore(play: false, lists: lists);
+    final restored = restart();
+    expect(restored.current, a);
+    expect(restored.position, 23);
+    expect(restored.finishingOutsideSource, isTrue);
+    expect(restored.queue, [a, c, b]);
+    lists.delete(playlist);
+    final fallback = restart();
+    expect(fallback.current, a);
+    expect(fallback.source, isNull);
+    expect(fallback.queue, [a, b, c]);
   });
 
   test('обход ещё идёт (трека нет): громкость и повтор сохраняются, место из памяти не стирается', () {

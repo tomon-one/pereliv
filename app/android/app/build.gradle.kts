@@ -2,7 +2,7 @@ import java.util.Properties
 
 plugins {
     id("com.android.application")
-    // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
+    // Плагин Flutter подключается после Android и Kotlin.
     id("dev.flutter.flutter-gradle-plugin")
 }
 
@@ -32,19 +32,14 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "ru.pereliv.pereliv"
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
         // Выход звука движка (AAudio) есть с Android 8.0.
         minSdk = 26
         targetSdk = flutter.targetSdkVersion
-        // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
-        // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
-        // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
-        // flag during build.
+        // Номер сборки — из pubspec.yaml (version: 0.1.0+4); при split APK Flutter прибавляет
+        // к нему 1000 * ABI, и это можно отключить флагом -P force-version-code-ignoring-abi=true.
         versionCode = flutter.versionCode
-        // Полное имя («b-Капля.0.1.0») — стадия и имя из lib/version.dart, цифры из pubspec
+        // Полное имя («pr-Искра.0.1.0») — стадия и имя из lib/version.dart, цифры из pubspec
         versionName = "${dartConst("appStage")}-${dartConst("appRelease")}.${flutter.versionName}"
     }
 
