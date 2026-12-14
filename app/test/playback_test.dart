@@ -8,6 +8,7 @@ import 'package:pereliv/catalog.dart' show Net;
 import 'package:pereliv/engine.dart';
 import 'package:pereliv/kit.dart' show Notes;
 import 'package:pereliv/library.dart';
+import 'package:pereliv/listening_stats.dart';
 import 'package:pereliv/lists.dart';
 import 'package:pereliv/playback.dart';
 
@@ -101,6 +102,31 @@ void main() {
       ..setLibrary([_track('a', gain: -3), _track('b'), _track('c')]);
   });
   tearDown(() => dir.deleteSync(recursive: true));
+
+  test('фоновая запись учитывает новые секунды и уступает сохранению при выходе', () async {
+    final stats = ListeningStats(dir);
+    final track = playback.library.first;
+    void at(double seconds) => stats.tick((id: 1, seconds: seconds), track);
+    int saved() {
+      final file = Directory('${dir.path}/listening').listSync().whereType<File>().single;
+      return (jsonDecode(file.readAsStringSync()) as Map).values.single['ms'] as int;
+    }
+
+    at(0);
+    at(1);
+    final first = stats.saveLater();
+    at(2);
+    await first;
+    expect(saved(), 1000);
+    await stats.saveLater();
+    expect(saved(), 2000);
+    at(3);
+    final late = stats.saveLater();
+    at(4);
+    stats.save();
+    await late;
+    expect(saved(), 4000);
+  });
 
   test('смена источника готовит перелив, сохраняя текущий трек и позицию', () {
     final [a, b, c] = playback.library;
@@ -402,6 +428,21 @@ void main() {
     again.togglePause();
     expect(again.playing, isTrue);
     expect(quiet.log, contains(startsWith('seek /m/b.flac 42')));
+  });
+
+  test('запуск: сортировка после восстановления сохраняет трек и позицию из несортированного кэша', () {
+    playback.playAt(1);
+    sound.playing = (id: sound.playing!.id, seconds: 42);
+    playback.tick();
+    playback.save();
+    final again = Playback(sound: FakeSound(), memory: playback.memory)
+      ..setLibrary([_track('b'), _track('c'), _track('a')])
+      ..restore(play: false)
+      ..setLibrary([_track('a'), _track('b'), _track('c')]);
+    expect((again.current!.title, again.index, again.place.value), ('b', 1, 42));
+    expect(again.upNext!.title, 'c');
+    expect(again.queue, same(again.library));
+    expect(() => again.queue.clear(), throwsUnsupportedError);
   });
 
   test('запуск: трек восстановлен без игры, заиграл — когда окно показано, с того же места', () {
@@ -764,6 +805,26 @@ void main() {
     expect(fallback.queue, [a, b, c]);
   });
 
+  test('без кэша библиотеки сохранённый трек остаётся в очереди после обхода вместе с остальными', () {
+    final tracks = playback.library;
+    playback.playLibrary(1);
+    playback.seek(23);
+    playback.save();
+
+    final engine = FakeSound();
+    final restored = Playback(sound: engine, memory: playback.memory)
+      ..restore(play: false, outside: (path) => tracks[1])
+      ..resume();
+    expect(restored.current, tracks[1]);
+    restored.setLibrary(tracks);
+    expect(restored.queue, tracks);
+    expect(restored.source, isNull);
+    expect(restored.position, 23);
+    expect(engine.log.where((s) => s.startsWith('seek ')), hasLength(1));
+    restored.next();
+    expect(restored.current, tracks[2]);
+  });
+
   test('обход ещё идёт (трека нет): громкость и повтор сохраняются, место из памяти не стирается', () {
     playback.playAt(2);
     sound.playing = (id: sound.playing!.id, seconds: 61.5);
@@ -873,6 +934,39 @@ void main() {
     expect(playback.slider, 0.8);
   });
 
+  test('пауза запоминает позицию движка между обновлениями полосы', () {
+    playback.playAt(1);
+    final id = sound.playing!.id;
+    sound.playing = (id: id, seconds: 10);
+    playback.tick();
+    sound.playing = (id: id, seconds: 10.37);
+    playback.togglePause();
+    expect(playback.position, 10.37);
+    expect(jsonDecode(playback.memory.readAsStringSync())['seconds'], 10.37);
+    sound.playing = (id: id, seconds: 10.98);
+    playback.tick();
+    expect(jsonDecode(playback.memory.readAsStringSync())['seconds'], 10.98);
+  });
+
+  test('перемотка на паузе переживает остановку процесса до и после открытия трека', () {
+    playback.playAt(1);
+    playback.togglePause();
+    final old = sound.playing;
+    playback.seek(35);
+    sound.playing = old;
+    playback.tick();
+    expect(playback.position, 35);
+    Playback restore() => Playback(sound: FakeSound(), memory: playback.memory)
+      ..setLibrary(playback.library)
+      ..restore(play: false);
+    final again = restore();
+    expect((again.current!.title, again.playing, again.position), ('b', false, 35));
+    again.seek(48);
+    expect(restore().position, 48);
+    again.seek(-1);
+    expect(restore().position, 0);
+  });
+
   test('перемотка, когда ничего не играет: только место', () {
     playback.restore(play: false);
     playback.playLibrary(0);
@@ -883,6 +977,21 @@ void main() {
     playback.seek(5);
     expect(playback.position, 5);
     expect(sound.log.where((l) => l.startsWith('seek')), isEmpty);
+  });
+
+  test('позднее подтверждение старого трека не возвращает его после переключения', () {
+    playback.playAt(0);
+    final oldId = sound.playing!.id;
+    playback.playAt(2);
+    final latest = sound.playing!.id;
+    sound.events.add(Started(oldId));
+    playback.tick();
+    expect(playback.current!.title, 'c');
+    expect(playback.playing, isTrue);
+    sound.events.add(Started(latest));
+    playback.tick();
+    expect(playback.current!.title, 'c');
+    expect(playback.upNext, isNull);
   });
 
   test('конец очереди и нажатие одной пачкой: играет', () {

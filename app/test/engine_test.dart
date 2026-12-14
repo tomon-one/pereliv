@@ -183,6 +183,26 @@ void main() {
     expect(thumbs.listSync().length, 1);
     expect(await reader.thumb(plain.path), isNull);
     expect(thumbs.listSync().length, 2);
+
+    // У строки и плитки по одному размеру на диске. Повторный запуск и изменение ширины.
+    final tile = await reader.sized(flac, 160);
+    final row = await reader.sized(flac, 36);
+    expect(tile, engine.prepareCover(small, side: 160));
+    expect(row, engine.prepareCover(small, side: 36));
+    final next = CoverReader(_built, thumbs);
+    expect(await next.sized(flac, 160), tile);
+    expect(await next.sized(flac, 180), engine.prepareCover(small, side: 180));
+    expect(await next.sized(flac, 36), row);
+    await next.warm([flac, plain.path]);
+    expect(thumbs.listSync().length, 4);
+    await next.warm([plain.path]);
+    expect(thumbs.listSync().length, 1);
+    await next.warm([flac], gridSide: () => 180);
+    expect(thumbs.listSync().single.path, endsWith('.tile'));
+    final prepared = await next.sized(flac, 180);
+    expect(prepared, engine.prepareCover(engine.cover(flac)!, side: 180));
+    (thumbs.listSync().single as File).writeAsBytesSync([0, 180, 0]);
+    expect(await next.sized(flac, 180), prepared);
   }, skip: skip);
 
   test(
@@ -216,6 +236,17 @@ void main() {
       // Положили позже — прежнее «нет» не мешает
       expect(await reader.thumb(track, folder: true), isNotNull);
       expect(await reader.thumb(track), isNull);
+      final second = File(track).copySync('${album.path}/второй.wav');
+      await reader.thumb(second.path, folder: true);
+      // Прогрев плейлиста сохраняет кэш всего альбома, убирает прежнюю запись без картинки.
+      Future<void> warm() => reader.warm([track], waiting: [second.path], albumDirs: {album.path});
+      await warm();
+      expect(thumbs.listSync(), hasLength(2));
+      second.writeAsBytesSync([0], mode: FileMode.append);
+      await warm();
+      expect(thumbs.listSync(), hasLength(1));
+      expect(await reader.thumb(track, folder: true), isNotNull);
+      expect(thumbs.listSync(), hasLength(1));
     },
     skip: skip,
   );

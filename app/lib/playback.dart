@@ -66,6 +66,9 @@ class Playback extends ChangeNotifier {
   Duration? prepareAfter;
   Timer? _preparing;
 
+  /// На ПК можно писать прогресс в фоне. На телефоне процесс могут выгрузить.
+  bool backgroundSaves = false;
+
   final File memory;
   final ListeningStats _listening;
 
@@ -89,7 +92,7 @@ class Playback extends ChangeNotifier {
 
   /// Отдельно: меняется 5 раз в секунду, перерисовывать должна только полоса.
   final place = ValueNotifier<double>(0);
-  double _slider = 0.8;
+  final _volume = ValueNotifier<double>(0.8);
   Repeat _repeat = Repeat.off;
 
   /// [_plain] — порядок на случай выключения «вперемешку».
@@ -138,7 +141,8 @@ class Playback extends ChangeNotifier {
     null => null,
   };
   double get position => place.value;
-  double get slider => _slider;
+  ValueListenable<double> get volume => _volume;
+  double get slider => _volume.value;
   Repeat get repeat => _repeat;
   bool get shuffle => _shuffle;
 
@@ -334,7 +338,14 @@ class Playback extends ChangeNotifier {
   void nextClock() => _update(() => _clock = Clock.values[(_clock.index + 1) % Clock.values.length]);
 
   set view(LibraryView value) {
-    if (_view != value) _update(() => _view = value);
+    if (_view == value) return;
+    _view = value;
+    if (Platform.isLinux) {
+      unawaited(_saveState());
+    } else {
+      save();
+    }
+    notifyListeners();
   }
 
   set listWidth(double value) {
@@ -411,7 +422,7 @@ class Playback extends ChangeNotifier {
 
   void _setQueue(List<Track> tracks, {bool immediately = false}) {
     final path = current?.path;
-    _queue = List.unmodifiable(tracks);
+    _queue = identical(tracks, _library) ? _library : List.unmodifiable(tracks);
     final at = path == null ? -1 : _queue.indexWhere((t) => t.path == path);
     _index = at < 0 ? null : at;
     // При смене источника сразу заменить уже подготовленный переход.
@@ -612,6 +623,8 @@ class Playback extends ChangeNotifier {
       return false;
     }
     Journal.note('Играет: ${track.path} (место ${from.toStringAsFixed(1)} с)', detail: true);
+    // Предыдущая команда могла ещё не подтвердиться. Её Started уже не должен менять трек.
+    _ids.remove(_currentId);
     _ids[id] = track.path;
     _currentId = id;
     if (current case final t?) _heard.add(t.path);
@@ -624,8 +637,7 @@ class Playback extends ChangeNotifier {
     }
     sound.paused = !_playing || _held;
     _prepareNextSoon();
-    // Процесс могут убить в фоне.
-    save();
+    _saveProgress();
     notifyListeners();
     return true;
   }
@@ -643,7 +655,12 @@ class Playback extends ChangeNotifier {
     _playing = !_playing;
     _held = false;
     sound.paused = !_playing;
-    if (!_playing) save();
+    if (!_playing) {
+      // Полоса обновляется с шагом в полсекунды, для паузы нужна точная позиция.
+      final now = sound.now();
+      if (now != null && now.id == _currentId) place.value = now.seconds;
+      save();
+    }
     notifyListeners();
   }
 
@@ -673,17 +690,18 @@ class Playback extends ChangeNotifier {
 
   void seek(double seconds) {
     final track = current;
-    if (track == null) return;
-    if (_currentId == null) {
-      place.value = math.max(0, seconds);
-      notifyListeners();
-      return;
+    if (track == null || !seconds.isFinite) return;
+    final target = math.max(0.0, seconds);
+    if (_currentId != null) {
+      final id = sound.seek(track.path, target, gainDb: _gain(track));
+      if (id == null) return _notOpened(track);
+      _ids.remove(_currentId);
+      _ids[id] = track.path;
+      _currentId = id;
     }
-    final id = sound.seek(track.path, math.max(0, seconds), gainDb: _gain(track));
-    if (id == null) return _notOpened(track);
-    _ids[id] = track.path;
-    _currentId = id;
-    place.value = seconds;
+    place.value = target;
+    // На паузе нет периодической записи. Android может остановить плеер без вызова выхода.
+    if (!_playing) _saveProgress();
     notifyListeners();
   }
 
@@ -691,9 +709,8 @@ class Playback extends ChangeNotifier {
   void _notOpened(Track track) => trouble('Не открылся файл: ${fileName(track.path)}');
 
   set slider(double value) {
-    _slider = value.clamp(0.0, 1.0);
+    _volume.value = value.clamp(0.0, 1.0);
     _applyVolume();
-    notifyListeners();
   }
 
   bool get held => _held;
@@ -709,12 +726,12 @@ class Playback extends ChangeNotifier {
     _applyVolume();
   }
 
-  void _applyVolume() => sound.volume = perceivedVolume(_slider) * (_ducked ? 0.3 : 1);
+  void _applyVolume() => sound.volume = perceivedVolume(slider) * (_ducked ? 0.3 : 1);
 
   /// Затихает за 0,6 с, место запоминается.
   Future<void> fadeAway() async {
     if (_playing) {
-      final from = perceivedVolume(_slider) * (_ducked ? 0.3 : 1);
+      final from = perceivedVolume(slider) * (_ducked ? 0.3 : 1);
       for (var k = 1; k <= 12; k++) {
         sound.volume = from * (1 - k / 12);
         await Future<void>.delayed(const Duration(milliseconds: 50));
@@ -757,7 +774,7 @@ class Playback extends ChangeNotifier {
             place.value = at != null && at.id == id ? at.seconds : 0;
             _dropLeaving();
             _prepareNext();
-            save();
+            _saveProgress();
             changed = true;
           } else if (_dropLeaving()) {
             changed = true;
@@ -792,7 +809,10 @@ class Playback extends ChangeNotifier {
     // От полсекунды: на ширине окна пиксель.
     final now = sound.now();
     _listening.tick(_playing && !_held && !outputLost && now?.id == _currentId ? now : null, current);
-    if (now != null && (now.seconds - place.value).abs() >= placeStep) place.value = now.seconds;
+    if (now != null && now.id == _currentId && (now.seconds - place.value).abs() >= placeStep) {
+      place.value = now.seconds;
+      if (!_playing) _saveProgress();
+    }
     if (changed) notifyListeners();
   }
 
@@ -849,15 +869,35 @@ class Playback extends ChangeNotifier {
   /// Прочитанное целиком: поля будущей версии, которых эта не знает, переписываются как были.
   Map<String, Object?> _saved = const {};
 
+  // Поздняя запись не должна затереть новую позицию, паузу или следующий выбор.
+  int _revision = 0;
+
+  void _saveProgress() {
+    if (!backgroundSaves) return save();
+    unawaited(_saveState());
+    unawaited(_listening.saveLater());
+  }
+
+  Future<void> _saveState() async {
+    final revision = ++_revision;
+    final failed = await saveViewJson(memory, _state(), revision, () => revision == _revision);
+    if (failed != null && revision == _revision) trouble('Состояние плеера не сохранилось: ${whyNot(failed)}');
+  }
+
   void save() {
+    _revision++;
     _listening.save();
-    final failed = saveJson(memory, {
+    final failed = saveJson(memory, _state());
+    if (failed != null) trouble('Место в треке не запомнилось: ${whyNot(failed)}');
+  }
+
+  Map<String, Object?> _state() => {
       ..._saved,
       'format': stateFormat,
       // Трека ещё нет (идёт обход): место из памяти не стирается — его возьмёт restore после обхода
       // Теги — чтобы найти трек, переименованный другой программой, как находят избранное ([Lists.relink])
       if (current case final t?) ...{'path': t.path, 'tags': ?(t.info.title == null ? null : OwnPlace.tagsOf(t)), 'seconds': place.value, 'playing': _playing, 'source': _source},
-      'slider': _slider,
+      'slider': slider,
       'beforeMute': _beforeMute,
       // Последние отыгранные: «Вперемешку» после перезапуска их не тасует; предел — запись раз в 10 с не растёт
       'heard': _heard.skip(math.max(0, _heard.length - heardKept)).toList(),
@@ -886,9 +926,7 @@ class Playback extends ChangeNotifier {
       'proxy': Net.proxy,
       'askApple': Net.apple,
       'showShops': Net.shops,
-    });
-    if (failed != null) trouble('Место в треке не запомнилось: ${whyNot(failed)}');
-  }
+    };
 
   /// Выхода звука нет ([OutputLost]): окно и MPRIS не говорят «играет», пока он не вернётся.
   bool outputLost = false;
@@ -906,13 +944,13 @@ class Playback extends ChangeNotifier {
     final (json, kept) = readKept(memory, (j) => j is Map<String, Object?>);
     switch (kept) {
       case Kept.none:
-        slider = _slider;
+        _applyVolume();
         return;
       case Kept.lost:
         // Сеть мог выключить человек: без памяти — не включать самим
         Net.on = false;
         Net.apple = false;
-        slider = _slider;
+        _applyVolume();
         trouble('Память плеера испорчена, копии нет: настройки по умолчанию, выход в сеть выключен');
         return;
       case Kept.restored:
@@ -932,7 +970,7 @@ class Playback extends ChangeNotifier {
       final String s => s,
       _ => null,
     };
-    slider = number('slider')?.toDouble() ?? _slider;
+    slider = number('slider')?.toDouble() ?? slider;
     _beforeMute = number('beforeMute')?.toDouble();
     _heard
       ..clear()
@@ -981,7 +1019,8 @@ class Playback extends ChangeNotifier {
     if (at < 0 && path != null) {
       if (outside?.call(path) case final track?) {
         _queue = List.unmodifiable([..._queue, track]);
-        _source = 'Очередь';
+        // Без кэша трек из библиотеки открывается до обхода. Очередь пополнит setLibrary.
+        if (source != null || _library.isNotEmpty) _source = 'Очередь';
         at = _queue.length - 1;
       }
     }
@@ -1040,7 +1079,7 @@ class Ticker {
   Ticker(this.playback) {
     _timer = Timer.periodic(const Duration(milliseconds: 200), (_) {
       playback.tick();
-      if (++_ticks % 50 == 0 && playback.playing) playback.save();
+      if (++_ticks % 50 == 0 && playback.playing) playback._saveProgress();
     });
   }
 

@@ -16,6 +16,7 @@ fi
 mkdir -p "$ROOT"
 COMMIT=$(git -C "$HOME/SDK/flutter" rev-parse HEAD)
 PATCH="$(cd "$(dirname "$0")" && pwd)/vsync.patch"
+HEAP="$(dirname "$PATCH")/heap.patch"
 cd "$ROOT"
 export PATH="$ROOT/depot_tools:$PATH"
 export DEPOT_TOOLS_UPDATE=0
@@ -31,6 +32,9 @@ fi
 git -C flutter cat-file -e "$COMMIT^{commit}" 2>/dev/null || git -C flutter fetch -q "$HOME/SDK/flutter" "$COMMIT"
 # Правка vsync стоит поверх прежнего коммита: снять, на новом она встанет заново ниже
 if [[ "$(git -C flutter rev-parse HEAD)" != "$COMMIT" ]]; then
+  if git -C flutter apply --reverse --check "$HEAP" 2>/dev/null; then
+    git -C flutter apply --reverse "$HEAP"
+  fi
   git -C flutter checkout -q -- engine/src/flutter/shell/platform/linux
 fi
 git -C flutter checkout -q "$COMMIT"
@@ -42,6 +46,11 @@ if ! git diff --quiet -- engine/src/flutter/shell/platform/linux; then
   echo "правка уже стоит"
 else
   git apply "$PATCH"
+fi
+# На x64 полупространство молодых объектов Dart по умолчанию до 16 МиБ.
+# Для прокрутки библиотеки достаточно 8 МиБ. Общий размер кучи не ограничиваем.
+if ! git apply --reverse --check "$HEAP" 2>/dev/null; then
+  git apply "$HEAP"
 fi
 cd engine/src
 nice ./flutter/tools/gn --runtime-mode release --no-goma --no-rbe --target-dir host_release_vsync

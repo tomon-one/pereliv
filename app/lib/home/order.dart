@@ -11,31 +11,24 @@ const orderNames = {
 /// Одна сортировка на всех: после главного поля — исполнитель, альбом, название; «Ё» рядом с «е», «Å» и «É» — у «a» и «e»; дата добавления — новые первыми; [down] — наоборот; «Свой» — как есть.
 List<Track> sortTracks(Iterable<Track> tracks, LibraryOrder by, {bool down = false}) {
   if (by == LibraryOrder.own) return tracks.toList();
-  String key(String? s) => foldText(s ?? '');
-  final fields = <String Function(Track)>[
-    if (by == LibraryOrder.title) (t) => key(t.title),
-    if (by == LibraryOrder.album) (t) => key(t.info.album),
-    (t) => key(t.info.albumArtist ?? t.info.artist),
-    (t) => key(t.info.album),
-    (t) => key(t.title),
-  ];
-  // Ключи — один раз на трек и только когда понадобились: на 30 000 треков считать их в каждом сравнении — секунда,
-  // а «Дата добавления» до полей доходит лишь при равных датах
-  final keyed = [for (final t in tracks) _Keyed(t)];
-  String keyAt(_Keyed k, int i) => (k.keys ??= List<String?>.filled(fields.length, null))[i] ??= fields[i](k.track);
+  final keyed = tracks.map(_Keyed.new).toList(growable: false);
   keyed.sort((a, b) {
-    if (by == LibraryOrder.added) {
-      final c = b.track.addedAt.compareTo(a.track.addedAt);
-      if (c != 0) return c;
-    }
-    for (var i = 0; i < fields.length; i++) {
-      final c = keyAt(a, i).compareTo(keyAt(b, i));
-      if (c != 0) return c;
-    }
+    final first = switch (by) {
+      LibraryOrder.added => b.track.addedAt.compareTo(a.track.addedAt),
+      LibraryOrder.title => a.title.compareTo(b.title),
+      LibraryOrder.album => a.album.compareTo(b.album),
+      _ => 0,
+    };
+    if (first != 0) return first;
+    final artist = a.artist.compareTo(b.artist);
+    if (artist != 0) return artist;
+    final album = a.album.compareTo(b.album);
+    if (album != 0) return album;
+    final title = a.title.compareTo(b.title);
+    if (title != 0) return title;
     return a.track.path.compareTo(b.track.path);
   });
-  final sorted = [for (final k in keyed) k.track];
-  return down ? sorted.reversed.toList() : sorted;
+  return (down ? keyed.reversed : keyed).map((k) => k.track).toList();
 }
 
 List<Track> libraryOrder(Iterable<Track> tracks) => sortTracks(tracks, LibraryOrder.artist);
@@ -93,6 +86,7 @@ class OrderChoice extends StatelessWidget {
   Widget build(BuildContext context) {
     final tone = Tone.of(context);
     final names = {...orderNames, LibraryOrder.own: ownName};
+    final compact = onPhone && order == LibraryOrder.own;
     // Тесно (крупный шрифт телефона) — название порядка с многоточием, кнопки на месте
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -116,7 +110,7 @@ class OrderChoice extends StatelessWidget {
                 },
                 child: Container(
                   height: 36,
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  padding: EdgeInsets.symmetric(horizontal: compact ? 4 : 8),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -128,8 +122,8 @@ class OrderChoice extends StatelessWidget {
                           style: TextStyle(fontSize: size, fontWeight: FontWeight.w600, color: tone.fg),
                         ),
                       ),
-                      const SizedBox(width: 4),
-                      GlyphIcon(Glyph.expand, size: 16, color: tone.mute),
+                      SizedBox(width: compact ? 2 : 4),
+                      GlyphIcon(Glyph.expand, size: compact ? 14 : 16, color: tone.mute),
                     ],
                   ),
                 ),
@@ -159,5 +153,8 @@ class _Keyed {
   _Keyed(this.track);
 
   final Track track;
-  List<String?>? keys;
+  // Каждый ключ вычисляется только при первом сравнении, без отдельного списка на трек.
+  late final artist = foldText(track.info.albumArtist ?? track.info.artist ?? '');
+  late final album = foldText(track.info.album ?? '');
+  late final title = foldText(track.title);
 }

@@ -116,7 +116,7 @@ class _Line extends StatelessWidget {
     this.covers,
     this.onTap,
     this.trailing,
-    this.current = false,
+    this.current,
     this.dim = 1,
   });
 
@@ -125,13 +125,15 @@ class _Line extends StatelessWidget {
   final Covers? covers;
   final VoidCallback? onTap;
   final Widget? trailing;
-  final bool current;
+  // В очереди текущий трек вынесен в карточку. Строкам не нужна анимация отметки.
+  final bool? current;
   final double dim;
 
   @override
   Widget build(BuildContext context) {
     final tone = Tone.of(context);
     final missing = track == null;
+    final selected = current ?? false;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8),
       child: Opacity(
@@ -139,7 +141,7 @@ class _Line extends StatelessWidget {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 220),
           decoration: BoxDecoration(
-            color: current ? tone.hover : tone.hover.withValues(alpha: 0),
+            color: selected ? tone.hover : tone.hover.withValues(alpha: 0),
             borderRadius: BorderRadius.circular(8),
           ),
           child: Material(
@@ -153,17 +155,18 @@ class _Line extends StatelessWidget {
                 child: Stack(
                   alignment: AlignmentDirectional.centerStart,
                   children: [
-                    Positioned(
-                      left: 0,
-                      top: 14,
-                      bottom: 14,
-                      child: AnimatedScale(
-                        duration: const Duration(milliseconds: 260),
-                        curve: Curves.easeOutBack,
-                        scale: current ? 1 : 0,
-                        child: const RunLine(width: 2, height: double.infinity, vertical: true),
+                    if (current != null)
+                      Positioned(
+                        left: 0,
+                        top: 14,
+                        bottom: 14,
+                        child: AnimatedScale(
+                          duration: const Duration(milliseconds: 260),
+                          curve: Curves.easeOutBack,
+                          scale: selected ? 1 : 0,
+                          child: const RunLine(width: 2, height: double.infinity, vertical: true),
+                        ),
                       ),
-                    ),
                     Padding(
                       padding: const EdgeInsets.only(left: 8, right: 4),
                       child: Row(
@@ -186,7 +189,7 @@ class _Line extends StatelessWidget {
                             child: TwoLines(
                               title,
                               missing ? 'Файла больше нет' : track!.info.artist,
-                              weight: current ? FontWeight.w600 : FontWeight.w400,
+                              weight: selected ? FontWeight.w600 : FontWeight.w400,
                               color: tone.fg.withValues(alpha: dim),
                               underColor: tone.mute.withValues(alpha: dim),
                             ),

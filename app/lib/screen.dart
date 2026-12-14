@@ -3,12 +3,13 @@ import 'dart:convert' show utf8;
 import 'dart:io' show Directory, File, FileSystemException;
 import 'dart:isolate';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:desktop_drop/desktop_drop.dart';
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollCacheExtent;
+import 'package:flutter/rendering.dart' show OffsetLayer, RenderProxyBox, ScrollCacheExtent;
 import 'package:flutter/services.dart';
 
 import 'carry.dart' show Keeper;

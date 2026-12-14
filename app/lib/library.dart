@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show ValueNotifier;
 
@@ -197,7 +198,9 @@ typedef _Scan = ({Map<String, (int, int)> found, List<String> unsupported, List<
 /// Пик чужого тега не читается: до своего замера тег только убавляет, прибавка вслепую клиппует.
 const tagGainCeilingDb = 0.0;
 
-class Track {
+// Изолят записи получает ссылки на треки и теги без копирования всей библиотеки.
+@pragma('vm:deeply-immutable')
+final class Track {
   const Track({
     required this.path,
     required this.modified,
@@ -239,24 +242,30 @@ class Track {
 
   String get title => info.title ?? splitName(fileName(path)).stem;
 
-  Map<String, Object?> toJson() => {
-    'path': path,
-    'modified': modified,
-    'size': size,
-    'title': info.title,
-    'artist': info.artist,
-    'album': info.album,
-    'albumArtist': info.albumArtist,
-    'year': info.year,
-    'genre': info.genre,
-    'seconds': info.seconds,
-    'gainDb': info.gainDb,
-    'hasCover': info.hasCover,
+  Map<String, Object?> toJson() {
+    final row = <String, Object?>{};
+    _fields((key, value) => row[key] = value);
+    return row;
+  }
+
+  void _fields(void Function(String, Object?) put) {
+    put('path', path);
+    put('modified', modified);
+    put('size', size);
+    put('title', info.title);
+    put('artist', info.artist);
+    put('album', info.album);
+    put('albumArtist', info.albumArtist);
+    put('year', info.year);
+    put('genre', info.genre);
+    put('seconds', info.seconds);
+    put('gainDb', info.gainDb);
+    put('hasCover', info.hasCover);
     // Ключ сменился с переходом на −18: прежние замеры (к −14) не годятся
-    'ownGainDb': measuredDb,
-    'added': added,
-    'gone': ?gone,
-  };
+    put('ownGainDb', measuredDb);
+    put('added', added);
+    if (gone != null) put('gone', gone);
+  }
 
   factory Track.fromJson(Map<String, Object?> json) => Track(
     path: json['path'] as String,
@@ -270,6 +279,129 @@ class Track {
     added: json['added'] as int?,
     gone: json['gone'] as int?,
   );
+}
+
+/// Пишет поля треков прямо в буфер UTF-8, без промежуточного Map на каждый трек.
+class _TrackJson {
+  _TrackJson(this.out);
+  final RandomAccessFile out;
+  final _bytes = Uint8List(64 * 1024);
+  int _at = 0;
+  late final _put = _field;
+  bool _firstTrack = true;
+  bool _firstField = true;
+
+  void write(List<Track> active, List<Track> away, Set<String> later) {
+    _ascii('[');
+    for (final track in active) {
+      _track(track, later.contains(track.path) ? 'writeLater' : null);
+    }
+    for (final track in away) {
+      _track(track, 'away');
+    }
+    _ascii(']');
+    _flush();
+  }
+
+  void _track(Track track, String? flag) {
+    _ascii(_firstTrack ? '{' : ',{');
+    _firstTrack = false;
+    _firstField = true;
+    track._fields(_put);
+    if (flag != null) _field(flag, true);
+    _ascii('}');
+  }
+
+  void _field(String key, Object? value) {
+    // Имена заданы в Track._fields и состоят только из букв ASCII.
+    if (_at + key.length + 4 > _bytes.length) _flush();
+    if (!_firstField) _bytes[_at++] = 44;
+    _firstField = false;
+    _bytes[_at++] = 34;
+    for (var i = 0; i < key.length; i++) {
+      _bytes[_at++] = key.codeUnitAt(i);
+    }
+    _bytes[_at++] = 34;
+    _bytes[_at++] = 58;
+    if (value == null) return _ascii('null');
+    if (value is bool) return _ascii(value ? 'true' : 'false');
+    if (value is String) return _text(value);
+    if (value is int && value >= 0) return _integer(value);
+    if (value is num && value.isFinite) return _ascii(value.toString());
+    throw JsonUnsupportedObjectError(value);
+  }
+
+  // Даты и размеры файлов встречаются в каждой записи. Пишем цифры без временной строки.
+  void _integer(int value) {
+    if (_at + 20 > _bytes.length) _flush();
+    var left = _at;
+    do {
+      _bytes[_at++] = 48 + value % 10;
+      value ~/= 10;
+    } while (value != 0);
+    for (var right = _at - 1; left < right; right--, left++) {
+      final digit = _bytes[left];
+      _bytes[left] = _bytes[right];
+      _bytes[right] = digit;
+    }
+  }
+
+  void _flush() {
+    out.writeFromSync(_bytes, 0, _at);
+    _at = 0;
+  }
+
+  // Только синтаксис, фиксированные имена полей и скалярные значения.
+  void _ascii(String s) {
+    if (_at + s.length > _bytes.length) _flush();
+    for (var i = 0; i < s.length; i++) {
+      _bytes[_at++] = s.codeUnitAt(i);
+    }
+  }
+
+  void _text(String s) {
+    // До трёх байтов на единицу UTF-16 и две кавычки. До конца строки _at не меняется:
+    // при редком управляющем символе или одиночном суррогате кодируем строку заново.
+    final size = 3 * s.length + 2;
+    if (size > _bytes.length) return _escaped(s);
+    if (_at + size > _bytes.length) _flush();
+    var i = _at;
+    _bytes[i++] = 34;
+    for (var index = 0; index < s.length; index++) {
+      final c = s.codeUnitAt(index);
+      if (c == 34 || c == 92 || c == 10 || c == 13 || c == 9) {
+        _bytes[i++] = 92;
+        _bytes[i++] = switch (c) { 10 => 110, 13 => 114, 9 => 116, _ => c };
+      } else if (c < 32) {
+        return _escaped(s);
+      } else if (c < 0x80) {
+        _bytes[i++] = c;
+      } else if (c < 0x800) {
+        _bytes[i++] = 0xc0 | (c >> 6);
+        _bytes[i++] = 0x80 | (c & 63);
+      } else if (c >= 0xd800 && c <= 0xdfff) {
+        if (c >= 0xdc00 || ++index == s.length) return _escaped(s);
+        final low = s.codeUnitAt(index);
+        if (low < 0xdc00 || low > 0xdfff) return _escaped(s);
+        final rune = 0x10000 + ((c - 0xd800) << 10) + low - 0xdc00;
+        _bytes[i++] = 0xf0 | (rune >> 18);
+        _bytes[i++] = 0x80 | ((rune >> 12) & 63);
+        _bytes[i++] = 0x80 | ((rune >> 6) & 63);
+        _bytes[i++] = 0x80 | (rune & 63);
+      } else {
+        _bytes[i++] = 0xe0 | (c >> 12);
+        _bytes[i++] = 0x80 | ((c >> 6) & 63);
+        _bytes[i++] = 0x80 | (c & 63);
+      }
+    }
+    _bytes[i++] = 34;
+    _at = i;
+  }
+
+  void _escaped(String s) {
+    _flush();
+    out.writeStringSync(jsonEncode(s));
+  }
 }
 
 final unreadableFiles = ValueNotifier<List<String>>(const []);
@@ -302,8 +434,18 @@ class Library {
 
   List<String> unreadable = const [];
 
+  // Сразу заменяем карту полей на трек, чтобы не держать обе копии библиотеки.
+  static Object? _readTrack(Object? key, Object? value) {
+    if (key is! int || value is! Map<String, Object?>) return value;
+    try {
+      return (Track.fromJson(value), away: value['away'] == true, later: value['writeLater'] == true);
+    } on Object {
+      return null; // Испорченная запись не мешает загрузить остальные.
+    }
+  }
+
   void load() {
-    final (json, kept) = readKept(memory, (j) => j is List);
+    final (json, kept) = readKept(memory, (j) => j is List, reviver: _readTrack);
     switch (kept) {
       case Kept.none:
         return;
@@ -320,13 +462,10 @@ class Library {
       _away = {};
       var damaged = false;
       for (final item in list) {
-        // Испорченная запись стоит только её: остальные даты и замеры целы
-        try {
-          final json = item as Map<String, Object?>;
-          final track = Track.fromJson(json);
-          (json['away'] == true ? _away : _tracks)[track.path] = track;
-          if (json['writeLater'] == true) _writeLater.add(track.path);
-        } on Object {
+        if (item case (Track track, away: bool away, later: bool later)) {
+          (away ? _away : _tracks)[track.path] = track;
+          if (later) _writeLater.add(track.path);
+        } else {
           damaged = true;
         }
       }
@@ -551,6 +690,7 @@ class Library {
         },
       );
     }
+    final before = (_tracks, _away);
     _tracks = next;
     // Папка целиком не дала ни файла (диск отключён, ссылка повисла, точка
     // монтирования пуста) — треки ждут её, с датами и замерами, сколько угодно.
@@ -570,7 +710,6 @@ class Library {
       if (!folders.any((root) => up == root || up.startsWith('$root/'))) return false;
       return next.keys.any((t) => t.startsWith('$up/'));
     }();
-    final before = (_tracks, _away);
     _away = {
       for (final MapEntry(key: path, value: track) in known.entries)
         if (!next.containsKey(path) && !moved.contains(path))
@@ -583,7 +722,9 @@ class Library {
     };
     this.folders = dirs;
     // Ничего не поменялось — 8 МБ на 30 000 треков не переписываются на каждое событие папки
-    if (stale.isNotEmpty || moved.isNotEmpty || !_same(before.$1, _tracks) || !_same(before.$2, _away)) save();
+    if (_dirty || stale.isNotEmpty || moved.isNotEmpty || !_same(before.$1, _tracks) || !_same(before.$2, _away)) {
+      await save();
+    }
     return stale.length;
   }
 
@@ -617,6 +758,7 @@ class Library {
     for (final tracks in [_tracks, _away]) {
       final t = tracks.remove(from);
       if (t == null) continue;
+      _dirty = true;
       tracks[to] = Track(
         path: to,
         modified: t.modified,
@@ -638,7 +780,7 @@ class Library {
     _tracks = plain(_tracks);
     _away = plain(_away);
     _unmeasurable.clear();
-    save();
+    unawaited(save());
   }
 
   Future<int>? _sweep;
@@ -660,17 +802,22 @@ class Library {
     final since = Stopwatch()..start();
     do {
       _sweepAgain = false;
-      for (final path in tracks.map((t) => t.path)) {
+      // Готовые замеры не требуют отдельного Future. Снимок нужен только для оставшейся работы.
+      final pending = [
+        for (final track in _tracks.values)
+          if (track.measuredDb == null || _writeLater.contains(track.path)) track.path,
+      ];
+      for (final path in pending) {
         if (await measureNow(path)) {
           done++;
           if (since.elapsed >= saveEvery) {
-            save();
+            await save();
             since.reset();
           }
         }
       }
+      if (!_sweepAgain && _dirty) await save();
     } while (_sweepAgain);
-    save();
     return done;
   }
 
@@ -706,7 +853,7 @@ class Library {
         }
         return (gain, engine.writeGain(path, gain));
       });
-      _writeLater.remove(path);
+      if (_writeLater.remove(path)) _dirty = true;
       if (gain == null) {
         _unmeasurable.add(path);
         return false;
@@ -716,6 +863,7 @@ class Library {
       if (wrote != GainWrite.written && (now.modified != track.modified || now.size != track.size)) return false;
       if (wrote == GainWrite.busy) _writeLater.add(path);
       final stat = wrote == GainWrite.written ? File(path).statSync() : null;
+      _dirty = true;
       _tracks[path] = Track(
         path: path,
         modified: stat?.modified.millisecondsSinceEpoch ?? now.modified,
@@ -731,14 +879,38 @@ class Library {
     }
   }
 
-  void save() {
-    final failed = saveJson(memory, [
-      // Отложенная запись тега переживает закрытие плеера: иначе тег не дописывается никогда
-      for (final t in _tracks.values) {...t.toJson(), if (_writeLater.contains(t.path)) 'writeLater': true},
-      for (final t in _away.values) {...t.toJson(), 'away': true},
-    ]);
-    // Не записалось — библиотека всё равно обновляется, а человек знает
-    if (failed != null) trouble('Библиотека не запомнилась: ${whyNot(failed)}');
+  bool _dirty = false;
+  bool _saveAgain = false;
+  Future<void>? _saving;
+  Future<void>? get pendingSave => _saving;
+
+  Future<void> save() {
+    _saveAgain = true;
+    return _saving ??= _writePending();
+  }
+
+  // Запросы за время записи объединяются. Сам по себе замер не запускает запись до saveEvery.
+  Future<void> _writePending() async {
+    try {
+      while (_saveAgain) {
+        _saveAgain = false;
+        _dirty = false;
+        final file = memory;
+        final active = _tracks.values.toList(growable: false);
+        final away = _away.values.toList(growable: false);
+        final later = _writeLater;
+        try {
+          await Isolate.run(() {
+            writeAtomicFrom(file, (out) => _TrackJson(out).write(active, away, later), private: false);
+          });
+        } on FileSystemException catch (failed) {
+          _dirty = true;
+          trouble('Библиотека не запомнилась: ${whyNot(failed)}');
+        }
+      }
+    } finally {
+      _saving = null;
+    }
   }
 }
 

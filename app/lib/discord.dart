@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -14,8 +15,8 @@ import 'journal.dart';
 
 const discordAppId = '1538052666507264050';
 
-/// Discord принимает пять обновлений за 20 с, лишние молча выбрасывает: держится последнее.
-const minSendGap = Duration(seconds: 4);
+const _pauseSettle = Duration(milliseconds: 300);
+const _sendLimit = 5;
 
 const retryAfter = Duration(seconds: 6);
 
@@ -30,8 +31,9 @@ List<String> discordSockets(Map<String, String> env) {
   ];
 }
 
-Uint8List encodeFrame(int op, Object? body) {
-  final payload = utf8.encode(jsonEncode(body));
+Uint8List encodeFrame(int op, Object? body) => _frame(op, utf8.encode(jsonEncode(body)));
+
+Uint8List _frame(int op, List<int> payload) {
   final head = ByteData(8)
     ..setUint32(0, op, Endian.little)
     ..setUint32(4, payload.length, Endian.little);
@@ -89,6 +91,7 @@ class DiscordSettings extends ChangeNotifier {
 
   /// Свои обложки: копия уходит в открытое хранилище — только по согласию.
   bool covers = false;
+  bool autoHost = false;
   CoverHost host = CoverHost.litterbox;
 
   String imgurKey = '';
@@ -109,6 +112,7 @@ class DiscordSettings extends ChangeNotifier {
       show = field('show', show);
       asked = field('asked', j.containsKey('show'));
       covers = field('covers', covers);
+      autoHost = field('autoHost', autoHost);
       host = CoverHost.values.asNameMap()[j['host']] ?? host;
       imgurKey = field('imgurKey', imgurKey);
       customImage = field('customImage', customImage);
@@ -127,6 +131,7 @@ class DiscordSettings extends ChangeNotifier {
       'show': show,
       'asked': asked,
       'covers': covers,
+      'autoHost': autoHost,
       'host': host.name,
       'imgurKey': imgurKey,
       'customImage': customImage,
@@ -143,6 +148,7 @@ class DiscordSettings extends ChangeNotifier {
     s.show = true;
     s.asked = false;
     s.covers = false;
+    s.autoHost = false;
     s.host = CoverHost.litterbox;
     s.imgurKey = '';
     s.customImage = '';
@@ -157,16 +163,24 @@ class DiscordSettings extends ChangeNotifier {
   }
 }
 
-/// Обложки для Discord и память ссылок (`discord-covers.json`): сперва из каталога (уходят только исполнитель и название), иначе уменьшенная копия своей в открытом хранилище.
+/// Обложки для Discord: ссылка из каталога, иначе уменьшенная копия из файла.
 /// Litterbox держит три дня — за пару часов до срока копия кладётся заново.
 class CoverShare extends ChangeNotifier {
-  CoverShare(this.memory, {required this.settings, required this.coverOf, this.upload = uploadCover, this.catalog});
+  CoverShare(
+    this.memory, {
+    required this.settings,
+    required this.coverOf,
+    this.upload = uploadCover,
+    this.verify = verifyCover,
+    this.catalog,
+  });
 
   final File memory;
   final DiscordSettings settings;
 
   final Future<Uint8List?> Function(Track track) coverOf;
   final Future<String?> Function(Uint8List jpeg, CoverHost host, {String? imgurKey}) upload;
+  final Future<bool> Function(String url, Uint8List jpeg, CoverHost host) verify;
 
   final Future<String?> Function(Track track)? catalog;
 
@@ -177,10 +191,19 @@ class CoverShare extends ChangeNotifier {
   /// Что кладётся сейчас: второй просящий ждёт ту же отправку.
   final _busy = <String, Future<void>>{};
 
+  bool _checkingHosts = false;
+  String? _lastTrack;
+  int _tracks = 0;
+  ({CoverHost host, String imgurKey, int retryAt})? _failedHosts;
+  ({String track, CoverHost host, String imgurKey, bool auto})? _failedUpload;
+
   static String _key(Track t) => '${t.path}|${t.modified}';
 
-  static String _catalogKey(Track t) =>
-      'catalog|${(t.info.artist ?? '').toLowerCase()}|${(t.info.album ?? t.title).toLowerCase()}';
+  static String _catalogKey(Track t) {
+    final album = t.info.album?.trim() ?? '';
+    final artist = (t.info.artist ?? '').trim().toLowerCase();
+    return album.isEmpty ? 'song|$artist|${t.title.toLowerCase()}' : 'catalog|$artist|${album.toLowerCase()}';
+  }
 
   void load() {
     try {
@@ -201,10 +224,14 @@ class CoverShare extends ChangeNotifier {
   }
 
   String? urlFor(Track track, {DateTime? now}) {
-    final found = _links[_catalogKey(track)]?.url;
-    if (found != null && found.isNotEmpty) return found;
+    final catalogUrl = _links[_catalogKey(track)]?.url;
+    if (catalogUrl != null && catalogUrl.isNotEmpty) return catalogUrl;
+    return _uploadedUrl(track, now: now);
+  }
+
+  String? _uploadedUrl(Track track, {DateTime? now}) {
     final link = _links[_key(track)];
-    if (link == null || link.host != settings.host.name) return null;
+    if (!track.info.hasCover || link == null || link.host != settings.host.name) return null;
     final life = settings.host.lifetime;
     if (life != null && (now ?? DateTime.now()).isAfter(link.at.add(life - const Duration(hours: 2)))) return null;
     return link.url;
@@ -213,8 +240,15 @@ class CoverShare extends ChangeNotifier {
   Future<void> ensure(Track track) {
     final key = _key(track);
     // Сеть выключена — промах не запоминается: после включения каталог спросится
-    if (!Net.on || !settings.covers || urlFor(track) != null) return Future.value();
-    if (!track.info.hasCover && !_askCatalog(track)) return Future.value();
+    if (!Net.on || !settings.show || !settings.covers) return Future.value();
+    if (!settings.autoHost) _failedHosts = null;
+    if (_lastTrack != key) {
+      _lastTrack = key;
+      _tracks++;
+      _failedUpload = null;
+    }
+    if (urlFor(track) != null) return Future.value();
+    if (!_askCatalog(track) && (!track.info.hasCover || !_canUpload(track))) return Future.value();
     return _busy[key] ??= _put(track).whenComplete(() {
       // Не «=> remove»: remove вернул бы это же ожидание, и оно ждало бы само себя
       _busy.remove(key);
@@ -224,13 +258,26 @@ class CoverShare extends ChangeNotifier {
   bool _askCatalog(Track track) {
     if (catalog == null) return false;
     final miss = _links[_catalogKey(track)];
-    return miss == null || DateTime.now().isAfter(miss.at.add(catalogRetry));
+    return miss == null || (miss.url.isEmpty && DateTime.now().isAfter(miss.at.add(catalogRetry)));
+  }
+
+  ({String track, CoverHost host, String imgurKey, bool auto}) _choice(Track track) =>
+      (track: _key(track), host: settings.host, imgurKey: settings.imgurKey.trim(), auto: settings.autoHost);
+
+  bool _canUpload(Track track) {
+    final choice = _choice(track);
+    if (_failedUpload == choice) return false;
+    if (!choice.auto) return true;
+    final failed = _failedHosts;
+    return !_checkingHosts && (failed == null || failed.host != choice.host ||
+        failed.imgurKey != choice.imgurKey || _tracks >= failed.retryAt);
   }
 
   Future<void> _put(Track track) async {
     if (_askCatalog(track)) {
       final url = await catalog!(track);
-      // Промах тоже помнится: каталог не спрашивается на каждом треке заново
+      if (_lastTrack != _key(track) || !Net.on || !settings.show || !settings.covers) return;
+      // Промах тоже помнится: каталог не спрашивается на каждом треке заново.
       _links[_catalogKey(track)] = (url: url ?? '', host: 'catalog', at: DateTime.now());
       _save();
       if (url != null) {
@@ -238,15 +285,63 @@ class CoverShare extends ChangeNotifier {
         return;
       }
     }
-    if (!track.info.hasCover) return;
+    if (!Net.on || !settings.show || !settings.covers || !track.info.hasCover || !_canUpload(track)) return;
+    if (settings.autoHost) {
+      await _putAuto(track);
+    } else {
+      await _putManual(track);
+    }
+  }
+
+  Future<void> _putManual(Track track) async {
+    final choice = _choice(track);
     final jpeg = await coverOf(track);
-    if (jpeg == null) return;
-    final host = settings.host;
-    final url = await upload(jpeg, host, imgurKey: settings.imgurKey);
-    if (url == null) return;
+    if (_lastTrack != choice.track || !Net.on || !settings.show || !settings.covers || _choice(track) != choice) return;
+    final url = jpeg == null ? null : await upload(jpeg, choice.host, imgurKey: choice.imgurKey);
+    if (url == null) {
+      if (_lastTrack == choice.track) _failedUpload = choice;
+      return;
+    }
+    _remember(track, choice.host, url);
+    notifyListeners();
+  }
+
+  Future<void> _putAuto(Track track) async {
+    final choice = _choice(track);
+    final (host, imgurKey) = (choice.host, choice.imgurKey);
+    bool active() => _lastTrack == choice.track && Net.on && settings.show && settings.covers && _choice(track) == choice;
+    _checkingHosts = true;
+    try {
+      final jpeg = await coverOf(track);
+      if (jpeg == null) {
+        if (_lastTrack == choice.track) _failedUpload = choice;
+        return;
+      }
+      for (final candidate in {host, CoverHost.catbox, ...CoverHost.values}) {
+        if (!active()) return;
+        if (candidate == CoverHost.imgur && imgurKey.isEmpty) continue;
+        final url = await upload(jpeg, candidate, imgurKey: imgurKey);
+        if (!active()) return;
+        if (url == null || !await verify(url, jpeg, candidate)) continue;
+        if (!active()) return;
+        _failedHosts = null;
+        _remember(track, candidate, url);
+        if (candidate != host) settings.update((s) => s.host = candidate);
+        return;
+      }
+      if (!active()) return;
+      _failedHosts = (host: host, imgurKey: imgurKey, retryAt: _tracks + 10);
+      Journal.note('Discord: ни одно хранилище обложек не ответило рабочей ссылкой');
+    } finally {
+      _checkingHosts = false;
+      // Трек мог смениться во время проверки. Теперь можно запросить его обложку.
+      notifyListeners();
+    }
+  }
+
+  void _remember(Track track, CoverHost host, String url) {
     _links[_key(track)] = (url: url, host: host.name, at: DateTime.now());
     _save();
-    notifyListeners();
   }
 
   void _save() {
@@ -268,6 +363,9 @@ class Discord {
     this.isFavorite,
     this.pauseHide = const Duration(seconds: 10),
     this.retry = retryAfter,
+    this.responseTimeout = const Duration(seconds: 5),
+    this.sendWindow = const Duration(milliseconds: 20500),
+    this.activityInterval = const Duration(seconds: 15),
   }) : _sockets = discordSockets(environment ?? Platform.environment) {
     playback.addListener(_changed);
     settings?.addListener(_changed);
@@ -288,8 +386,11 @@ class Discord {
 
   /// Через сколько звонить снова, когда связи нет.
   final Duration retry;
+  final Duration responseTimeout;
+  final Duration sendWindow;
+  final Duration activityInterval;
 
-  DateTime? _pausedAt;
+  Duration? _pausedAt;
   Timer? _hideLater;
 
   @visibleForTesting
@@ -312,14 +413,21 @@ class Discord {
   }
 
   final List<String> _sockets;
+  int _nextSocket = 0;
   Socket? _socket;
   bool _ready = false;
   bool _closed = false;
   final _incoming = BytesBuilder();
   Timer? _retry;
   Timer? _later;
-  /// По ходу времени, а не по часам: часы назад растягивали паузу на свой шаг. null — ещё не слали.
-  Duration? _lastSent;
+  Timer? _response;
+  Timer? _activityRefresh;
+  String? _pending;
+  bool _queued = false;
+  bool _retried = false;
+  bool _resend = false;
+  final _sentAt = Queue<Duration>();
+  ({String? path, String fields, int? start, int? end})? _sent;
   final _clock = Stopwatch()..start();
   int _nonce = 0;
   DateTime _pingsFrom = DateTime.fromMillisecondsSinceEpoch(0);
@@ -332,18 +440,36 @@ class Discord {
 
   Future<void> _connect() async {
     if (_closed || _socket != null) return;
-    for (final path in _sockets) {
+    final start = _nextSocket;
+    for (var offset = 0; offset < _sockets.length; offset++) {
+      final index = (start + offset) % _sockets.length;
+      final path = _sockets[index];
       if (FileSystemEntity.typeSync(path) == FileSystemEntityType.notFound) continue;
       try {
-        final socket = await Socket.connect(InternetAddress(path, type: InternetAddressType.unix), 0);
+        final socket = await Socket.connect(InternetAddress(path, type: InternetAddressType.unix), 0, timeout: responseTimeout);
+        if (_closed) {
+          socket.destroy();
+          return;
+        }
+        _nextSocket = index;
         _socket = socket;
-        socket.listen(_read, onDone: () => _lost(socket), onError: (Object _) => _lost(socket), cancelOnError: true);
+        unawaited(socket.done.then<void>((_) => _lost(socket), onError: (Object _) => _lost(socket)));
+        socket.listen(
+          (data) {
+            if (_socket == socket) _read(data);
+          },
+          onDone: () => _lost(socket),
+          onError: (Object _) => _lost(socket),
+          cancelOnError: true,
+        );
+        _response = Timer(responseTimeout, () => _lost(socket));
         socket.add(encodeFrame(0, {'v': 1, 'client_id': discordAppId}));
         return;
       } on SocketException {
         continue;
       }
     }
+    if (_closed) return;
     _retry?.cancel();
     _retry = Timer(retry, _connect);
   }
@@ -363,12 +489,11 @@ class Discord {
         return;
       }
       if (bytes.length < 8 + len) break;
-      final body = utf8.decode(bytes.sublist(8, 8 + len), allowMalformed: true);
+      final body = Uint8List.sublistView(bytes, 8, 8 + len);
       bytes = bytes.sublist(8 + len);
       switch (op) {
-        case 1 when !_ready:
-          _ready = true;
-          _send(now: true);
+        case 1:
+          if (!_readMessage(body)) return;
         case 2:
           _lost();
           return;
@@ -383,26 +508,78 @@ class Discord {
             _lost();
             return;
           }
-          final Object? ping;
-          try {
-            ping = jsonDecode(body);
-          } on FormatException {
-            _lost();
-            return;
-          }
-          _socket?.add(encodeFrame(4, ping));
+          _socket?.add(_frame(4, body));
       }
     }
     _incoming.clear();
     _incoming.add(bytes);
   }
 
+  bool _readMessage(Uint8List body) {
+    final Object? message;
+    try {
+      message = jsonDecode(utf8.decode(body));
+    } on FormatException {
+      _lost();
+      return false;
+    }
+    if (message is! Map) return true;
+    if (!_ready && message['cmd'] == 'DISPATCH' && message['evt'] == 'READY') {
+      _response?.cancel();
+      _ready = true;
+      _changed();
+    } else if (_pending != null && message['cmd'] == 'SET_ACTIVITY' && message['nonce'] == _pending) {
+      if (message['evt'] == 'ERROR') {
+        final data = message['data'];
+        final code = data is Map ? data['code'] : null;
+        _activityReply('Discord отклонил карточку${code is int ? ' (код $code)' : ''}');
+      } else if (message['evt'] == null) {
+        _activityReply();
+      }
+    }
+    return true;
+  }
+
+  void _activityReply([String? error]) {
+    _response?.cancel();
+    _pending = null;
+    if (error == null) {
+      _retried = false;
+      if (_sent?.path != null && playback.playing) {
+        // READY, PONG и ответ на SET_ACTIVITY ещё не означают, что карточка обновилась у зрителя.
+        _activityRefresh = Timer(activityInterval, () {
+          _activityRefresh = null;
+          if (!playback.playing) return;
+          _resend = true;
+          refresh();
+        });
+      }
+    } else {
+      Journal.note(error);
+      if (!_retried) {
+        _queued = true;
+        _retried = true;
+        _resend = true;
+      }
+    }
+    _send();
+  }
+
   /// [from] — сокет, чей onDone пришёл: после destroy() он приходит ещё раз, второй круг не заводится.
   void _lost([Socket? from]) {
     if (from != null && from != _socket) return;
+    if (!_ready) _nextSocket = (_nextSocket + 1) % _sockets.length;
     _socket?.destroy();
     _socket = null;
     _ready = false;
+    _response?.cancel();
+    _activityRefresh?.cancel();
+    _pending = null;
+    _sent = null;
+    _resend = false;
+    _later?.cancel();
+    _later = null;
+    _pings = 0;
     _incoming.clear();
     _retry?.cancel();
     if (!_closed) _retry = Timer(retry, _connect);
@@ -415,41 +592,53 @@ class Discord {
       _hideLater?.cancel();
       _hideLater = null;
     } else {
-      _pausedAt ??= DateTime.now();
+      _pausedAt ??= _clock.elapsed;
       if ((settings?.hideOnPause ?? false) && _hideLater == null) {
-        _hideLater = Timer(pauseHide, () => _send(now: true));
+        _hideLater = Timer(pauseHide, refresh);
       }
     }
-    _send();
+    refresh();
   }
 
   bool get _hidden {
     final at = _pausedAt;
-    return (settings?.hideOnPause ?? false) && at != null && DateTime.now().difference(at) >= pauseHide;
+    return (settings?.hideOnPause ?? false) && at != null && _clock.elapsed - at >= pauseHide;
   }
 
-  void refresh() => _send();
+  void refresh() {
+    _queued = true;
+    _send();
+  }
 
-  /// Отправить карточку сейчас или, если только что отправляли, — позже
-  /// (последнюю).
-  void _send({bool now = false}) {
-    if (!_ready || _closed) return;
-    final wait = _lastSent == null ? Duration.zero : minSendGap - (_clock.elapsed - _lastSent!);
-    if (!now && wait > Duration.zero) {
-      _later ??= Timer(wait, () {
-        _later = null;
-        _send(now: true);
-      });
-      return;
+  /// Отправляется текущее состояние. Ответ на предыдущую карточку его не задерживает.
+  void _send() {
+    if (!_queued || !_ready || _closed) return;
+    final now = _clock.elapsed;
+    while (_sentAt.isNotEmpty && now - _sentAt.first >= sendWindow) {
+      _sentAt.removeFirst();
+    }
+    final s = settings;
+    final enabled = Net.on && (s?.show ?? true) && (s?.asked ?? true);
+    var wait = _sentAt.length < _sendLimit ? Duration.zero : _sentAt.first + sendWindow - now;
+    final pausedAt = _pausedAt;
+    if (enabled && pausedAt != null) {
+      final pauseWait = pausedAt + _pauseSettle - now;
+      if (pauseWait > wait) wait = pauseWait;
     }
     _later?.cancel();
     _later = null;
-    _lastSent = _clock.elapsed;
+    if (wait > Duration.zero) {
+      _later = Timer(wait, () {
+        _later = null;
+        _send();
+      });
+      return;
+    }
+    _queued = false;
     final track = playback.current;
-    final s = settings;
-    if (s != null && !s.asked && track != null) consent.value = true;
+    consent.value = Net.on && s != null && !s.asked && track != null;
     // Карточки нет — и в каталог с хранилищем обложек ничего не уходит
-    final showing = Net.on && (s?.show ?? true) && (s?.asked ?? true) && !_hidden;
+    final showing = enabled && !_hidden;
     final images = track == null || !showing ? null : imagesFor(track);
     final activity = showing
         ? activityOf(
@@ -460,8 +649,36 @@ class Discord {
             nowMs: DateTime.now().millisecondsSinceEpoch,
           )
         : null;
-    _socket?.add(_activityFrame(activity, '${++_nonce}'));
+    final timestamps = activity?['timestamps'] as Map<String, int>?;
+    final card = (
+      path: activity == null ? null : track?.path,
+      fields: jsonEncode({...?activity}..remove('timestamps')),
+      start: timestamps?['start'],
+      end: timestamps?['end'],
+    );
+    final previous = _sent;
+    final same = previous != null && previous.path == card.path && previous.fields == card.fields &&
+        _closeTime(previous.start, card.start) && _closeTime(previous.end, card.end);
+    if (same && !_resend) return;
+    if (!same) _retried = false;
+    _resend = false;
+    _sent = card;
+    _sentAt.addLast(now);
+    final nonce = _pending = '${++_nonce}';
+    _activityRefresh?.cancel();
+    _response?.cancel();
+    _response = Timer(responseTimeout, () {
+      if (_retried && _sent?.path != null) {
+        Journal.note('Discord дважды не подтвердил карточку, переподключение');
+        _lost();
+      } else {
+        _activityReply('Discord не подтвердил обновление карточки');
+      }
+    });
+    _socket?.add(_activityFrame(activity, nonce));
   }
+
+  static bool _closeTime(int? old, int? next) => old == next || (old != null && next != null && (old - next).abs() < 750);
 
   Uint8List _activityFrame(Map<String, Object?>? activity, String nonce) => encodeFrame(1, {
     'cmd': 'SET_ACTIVITY',
@@ -470,19 +687,33 @@ class Discord {
   });
 
   Future<void> close() async {
+    if (_closed) return;
     _closed = true;
     playback.removeListener(_changed);
     settings?.removeListener(_changed);
     share?.removeListener(_changed);
     _retry?.cancel();
     _later?.cancel();
+    _response?.cancel();
+    _activityRefresh?.cancel();
     _hideLater?.cancel();
     final socket = _socket;
+    final ready = _ready;
     _socket = null;
+    _ready = false;
     if (socket != null) {
-      socket.add(_activityFrame(null, 'bye'));
-      await socket.flush();
-      socket.destroy();
+      try {
+        if (ready) {
+          socket.add(_activityFrame(null, 'bye'));
+          await socket.flush().timeout(responseTimeout);
+        }
+      } on IOException {
+        // Сокет уже закрыт с другой стороны.
+      } on TimeoutException {
+        Journal.note('Discord не принял очистку карточки при выходе');
+      } finally {
+        socket.destroy();
+      }
     }
   }
 }
@@ -536,14 +767,19 @@ String? pickCover(Track track, List<Found> found) {
   final artist = _plain(firstArtist(track.info.artist ?? ''));
   final album = _plain(_bare(track.info.album ?? ''));
   final title = _plain(_bare(track.title));
-  bool near(String a, String b) => a.isNotEmpty && b.isNotEmpty && (a.contains(b) || b.contains(a));
+  if (artist.isEmpty) return null;
   final fits = [
     for (final f in found)
-      if (f.cover != null && near(_plain(f.artist), artist)) f,
+      if (f.cover != null && _plain(firstArtist(f.artist)) == artist) f,
   ];
+  final exactAlbum = fits.where((f) {
+    final name = _plain(_bare(f.album ?? ''));
+    return album.isNotEmpty && (name == album || name == '${album}single' || name == '${album}ep');
+  });
   final pick =
-      fits.where((f) => near(_plain(_bare(f.album ?? '')), album)).firstOrNull ??
-      fits.where((f) => near(_plain(_bare(f.title)), title)).firstOrNull;
+      exactAlbum.where((f) => _plain(_bare(f.title)) == title).firstOrNull ??
+      exactAlbum.firstOrNull ??
+      fits.where((f) => title.isNotEmpty && _plain(_bare(f.title)) == title).firstOrNull;
   // Apple отдаёт любой размер по адресу — для карточки хватит 512
   return pick?.cover?.replaceFirst('1000x1000bb', '512x512bb');
 }

@@ -36,10 +36,10 @@ android {
         // Выход звука движка (AAudio) есть с Android 8.0.
         minSdk = 26
         targetSdk = flutter.targetSdkVersion
-        // Номер сборки — из pubspec.yaml (version: 0.1.0+4); при split APK Flutter прибавляет
+        // Номер сборки — из pubspec.yaml; при split APK Flutter прибавляет
         // к нему 1000 * ABI, и это можно отключить флагом -P force-version-code-ignoring-abi=true.
         versionCode = flutter.versionCode
-        // Полное имя («pr-Искра.0.1.0») — стадия и имя из lib/version.dart, цифры из pubspec
+        // Полное имя — стадия и имя из lib/version.dart, цифры из pubspec
         versionName = "${dartConst("appStage")}-${dartConst("appRelease")}.${flutter.versionName}"
     }
 

@@ -47,6 +47,7 @@ class Tone extends ThemeExtension<Tone> {
     required this.faint,
     required this.bad,
     required this.run,
+    this.runStops,
     this.veil = 1,
     this.blur = true,
     this.motion = true,
@@ -89,6 +90,7 @@ class Tone extends ThemeExtension<Tone> {
   final Color fg, mute, faint, bad;
 
   final List<Color> run;
+  final List<double>? runStops;
 
   final double veil;
 
@@ -99,7 +101,7 @@ class Tone extends ThemeExtension<Tone> {
 
   final void Function(Canvas canvas, Size size, int seed)? perch;
 
-  LinearGradient get gradient => LinearGradient(colors: run);
+  LinearGradient get gradient => LinearGradient(colors: run, stops: runStops);
 
   static Tone of(BuildContext context) => Theme.of(context).extension<Tone>() ?? dark;
 
@@ -125,6 +127,7 @@ class Tone extends ThemeExtension<Tone> {
     faint: faint,
     bad: bad,
     run: run ?? this.run,
+    runStops: run == null ? runStops : null,
     veil: veil ?? this.veil,
     blur: blur ?? this.blur,
     motion: motion ?? this.motion,
@@ -132,7 +135,29 @@ class Tone extends ThemeExtension<Tone> {
   );
 
   @override
-  Tone lerp(Tone? other, double t) => t < 0.5 ? this : (other ?? this);
+  Tone lerp(Tone? other, double t) {
+    if (other == null || t == 0) return this;
+    if (t == 1) return other;
+    final mode = t < 0.5 ? this : other;
+    final shine = LinearGradient.lerp(gradient, other.gradient, t)!;
+    return Tone(
+      bg: Color.lerp(bg, other.bg, t)!,
+      raise: Color.lerp(raise, other.raise, t)!,
+      line: Color.lerp(line, other.line, t)!,
+      hover: Color.lerp(hover, other.hover, t)!,
+      press: Color.lerp(press, other.press, t)!,
+      fg: Color.lerp(fg, other.fg, t)!,
+      mute: Color.lerp(mute, other.mute, t)!,
+      faint: Color.lerp(faint, other.faint, t)!,
+      bad: Color.lerp(bad, other.bad, t)!,
+      run: shine.colors,
+      runStops: shine.stops,
+      veil: mode.veil,
+      blur: mode.blur,
+      motion: mode.motion,
+      perch: mode.perch,
+    );
+  }
 }
 
 class RunLine extends StatelessWidget {
@@ -566,27 +591,28 @@ class Toggle extends StatelessWidget {
       child: Press(
         onTap: onChanged == null ? null : () => onChanged(!on),
         sink: null,
-        builder: (context, hover, _) => AnimatedContainer(
+        builder: (context, hover, _) => TweenAnimationBuilder<double>(
+          tween: Tween(end: on ? 1 : 0),
           duration: const Duration(milliseconds: 150),
-          width: 40,
-          height: 22,
-          padding: const EdgeInsets.all(3),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(7),
-            gradient: on ? tone.gradient : null,
-            color: on ? null : (hover ? tone.press : tone.line),
-          ),
-          child: AnimatedAlign(
-            duration: const Duration(milliseconds: 150),
-            curve: Curves.easeOutCubic,
-            alignment: on ? Alignment.centerRight : Alignment.centerLeft,
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 150),
-              width: 16,
-              height: 16,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(5),
-                color: on ? onRun(tone.run) : tone.mute,
+          curve: Curves.easeOutCubic,
+          builder: (context, progress, _) => Container(
+            width: 40,
+            height: 22,
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(7),
+              gradient: progress == 0 ? null : LinearGradient.lerp(null, tone.gradient, progress),
+              color: progress == 0 ? (hover ? tone.press : tone.line) : null,
+            ),
+            child: Align(
+              alignment: Alignment(2 * progress - 1, 0),
+              child: Container(
+                width: 16,
+                height: 16,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(5),
+                  color: Color.lerp(tone.mute, onRun(tone.run), progress),
+                ),
               ),
             ),
           ),
@@ -620,11 +646,13 @@ class LineSlider extends StatefulWidget {
     this.max = 1,
     this.divisions,
     this.onChangeEnd,
+    this.onChangeCancel,
     this.height = 20,
     this.label,
     this.always = false,
     this.thin = false,
     this.wave,
+    this.wavePosition,
   });
 
   final double value;
@@ -634,6 +662,7 @@ class LineSlider extends StatefulWidget {
 
   final ValueChanged<double>? onChanged;
   final ValueChanged<double>? onChangeEnd;
+  final VoidCallback? onChangeCancel;
 
   final double height;
 
@@ -646,6 +675,9 @@ class LineSlider extends StatefulWidget {
   /// null — всегда прямая (не полоса времени).
   final bool? wave;
 
+  /// Двигаем шарик вместе с волной без перекладки панели.
+  final double Function()? wavePosition;
+
   @override
   State<LineSlider> createState() => _LineSliderState();
 }
@@ -653,6 +685,8 @@ class LineSlider extends StatefulWidget {
 class _LineSliderState extends State<LineSlider> {
   bool _hover = false;
   bool _drag = false;
+  bool _cancelled = false;
+  double? _dragValue;
 
   double _at(double dx, double width) {
     var share = width <= 0 ? 0.0 : (dx / width).clamp(0.0, 1.0);
@@ -670,7 +704,7 @@ class _LineSliderState extends State<LineSlider> {
     final knob = !dead && (!thin || widget.always || _hover || _drag);
     final track = thin ? 2.0 : 4.0;
     final ball = thin ? 10.0 : (_drag ? 16.0 : 14.0);
-    return Semantics(
+    final slider = Semantics(
       slider: true,
       value: widget.label?.call(widget.value),
       child: MouseRegion(
@@ -682,11 +716,20 @@ class _LineSliderState extends State<LineSlider> {
           child: LayoutBuilder(
             builder: (context, box) {
               final w = box.maxWidth;
-              void set(double dx) => widget.onChanged?.call(_at(dx, w));
+              void set(double dx) {
+                final value = _at(dx, w);
+                if (_drag) _dragValue = value;
+                widget.onChanged?.call(value);
+              }
               return GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTapDown: dead ? null : (d) => set(d.localPosition.dx),
                 onTapUp: dead ? null : (d) => widget.onChangeEnd?.call(_at(d.localPosition.dx, w)),
+                onTapCancel: dead || widget.onChangeCancel == null
+                    ? null
+                    : () {
+                        if (!_drag) widget.onChangeCancel!();
+                      },
                 onHorizontalDragStart: dead
                     ? null
                     : (d) {
@@ -698,7 +741,12 @@ class _LineSliderState extends State<LineSlider> {
                     ? null
                     : (_) {
                         setState(() => _drag = false);
-                        widget.onChangeEnd?.call(widget.value);
+                        if (_cancelled) {
+                          _cancelled = false;
+                          widget.onChangeCancel?.call();
+                        } else {
+                          widget.onChangeEnd?.call(_dragValue ?? widget.value);
+                        }
                       },
                 child: SizedBox(
                   height: widget.height,
@@ -713,9 +761,15 @@ class _LineSliderState extends State<LineSlider> {
                       ),
                       if (widget.wave case final playing?)
                         SizedBox(
-                          width: w * share,
+                          width: widget.wavePosition == null ? w * share : w,
                           height: 12,
-                          child: _WaveFill(alive: playing && tone.motion, run: tone.run, thick: track),
+                          child: _WaveFill(
+                            alive: playing && tone.motion,
+                            run: tone.run,
+                            thick: track,
+                            position: widget.wavePosition,
+                            showKnob: knob,
+                          ),
                         )
                       else
                         Container(
@@ -726,7 +780,7 @@ class _LineSliderState extends State<LineSlider> {
                             borderRadius: BorderRadius.circular(track / 2),
                           ),
                         ),
-                      if (!dead)
+                      if (!dead && widget.wavePosition == null)
                         Positioned(
                           // Шарик внутри полосы: у края панели вылезал за скругление.
                           left: thin
@@ -751,6 +805,12 @@ class _LineSliderState extends State<LineSlider> {
           ),
         ),
       ),
+    );
+    if (dead || widget.onChangeCancel == null) return slider;
+    return Listener(
+      // Принятый жест при системной отмене иногда заканчивается через onHorizontalDragEnd.
+      onPointerCancel: (_) => _cancelled = _drag,
+      child: slider,
     );
   }
 }
@@ -834,9 +894,17 @@ abstract final class Beat {
 }
 
 class _WaveFill extends StatefulWidget {
-  const _WaveFill({required this.alive, required this.run, required this.thick});
+  const _WaveFill({
+    required this.alive,
+    required this.run,
+    required this.thick,
+    required this.position,
+    required this.showKnob,
+  });
 
   final bool alive;
+  final bool showKnob;
+  final double Function()? position;
   final List<Color> run;
   final double thick;
 
@@ -875,23 +943,41 @@ class _WaveFillState extends State<_WaveFill> with SingleTickerProviderStateMixi
 
   @override
   Widget build(BuildContext context) => RepaintBoundary(
-    child: CustomPaint(
-      size: Size.infinite,
-      painter: _WavePaint(
-        repaint: _flowing ? Listenable.merge([Pulse.bar, _calm]) : _calm,
-        calm: _calm,
-        run: widget.run,
-        thick: widget.thick,
+    child: TweenAnimationBuilder<double>(
+      tween: Tween(end: widget.showKnob ? 1 : 0),
+      duration: Tone.of(context).motion ? const Duration(milliseconds: 180) : Duration.zero,
+      curve: Curves.easeOutCubic,
+      builder: (context, scale, _) => CustomPaint(
+        size: Size.infinite,
+        painter: _WavePaint(
+          repaint: _flowing ? Listenable.merge([Pulse.bar, _calm]) : _calm,
+          calm: _calm,
+          run: widget.run,
+          thick: widget.thick,
+          position: widget.position,
+          knob: Tone.of(context).fg,
+          scale: scale,
+        ),
       ),
     ),
   );
 }
 
 class _WavePaint extends CustomPainter {
-  _WavePaint({required Listenable repaint, required this.calm, required this.run, required this.thick})
-    : super(repaint: repaint);
+  _WavePaint({
+    required Listenable repaint,
+    required this.calm,
+    required this.run,
+    required this.thick,
+    required this.position,
+    required this.knob,
+    required this.scale,
+  }) : super(repaint: repaint);
 
   final Animation<double> calm;
+  final double Function()? position;
+  final Color knob;
+  final double scale;
   final List<Color> run;
   final double thick;
 
@@ -899,6 +985,19 @@ class _WavePaint extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    final at = position;
+    if (at == null) return _paintWave(canvas, size);
+    final width = size.width * at();
+    canvas.save();
+    _paintWave(canvas, Size(width, size.height));
+    canvas.restore();
+    if (scale == 0) return;
+    final radius = min(5.0, size.width / 2);
+    final x = width.clamp(radius, size.width - radius);
+    canvas.drawCircle(Offset(x, size.height / 2), radius * scale, Paint()..color = knob);
+  }
+
+  void _paintWave(Canvas canvas, Size size) {
     final width = size.width;
     if (width <= 0) return;
     final mid = size.height / 2;
@@ -956,7 +1055,8 @@ class _WavePaint extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_WavePaint old) => old.run != run || old.thick != thick;
+  bool shouldRepaint(_WavePaint old) =>
+      old.run != run || old.thick != thick || old.position != position || old.knob != knob || old.scale != scale;
 }
 
 class Choice<T> extends StatelessWidget {
@@ -1018,11 +1118,12 @@ class Choice<T> extends StatelessWidget {
 }
 
 class ValueMenu<T> extends StatefulWidget {
-  const ValueMenu({super.key, required this.value, required this.options, required this.onChanged});
+  const ValueMenu({super.key, required this.value, required this.options, required this.onChanged, this.preview});
 
   final T value;
   final Map<T, String> options;
   final ValueChanged<T> onChanged;
+  final Widget Function(BuildContext, T)? preview;
 
   @override
   State<ValueMenu<T>> createState() => _ValueMenuState<T>();
@@ -1030,7 +1131,13 @@ class ValueMenu<T> extends StatefulWidget {
 
 class _ValueMenuState<T> extends State<ValueMenu<T>> {
   Future<void> _open() async {
-    final chosen = await pickFrom<T>(context, options: widget.options, value: widget.value, anchor: context);
+    final chosen = await pickFrom<T>(
+      context,
+      options: widget.options,
+      value: widget.value,
+      anchor: context,
+      preview: widget.preview,
+    );
     if (chosen != null) widget.onChanged(chosen);
   }
 
@@ -1056,14 +1163,17 @@ class _ValueMenuState<T> extends State<ValueMenu<T>> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Flexible(
-                  child: Text(
-                    widget.options[widget.value] ?? '',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 14, color: ink),
+                if (widget.preview case final preview?)
+                  preview(context, widget.value)
+                else
+                  Flexible(
+                    child: Text(
+                      widget.options[widget.value] ?? '',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 14, color: ink),
+                    ),
                   ),
-                ),
                 const SizedBox(width: 4),
                 GlyphIcon(Glyph.expand, size: 16, color: ink),
               ],
@@ -1434,7 +1544,8 @@ class Glass extends StatelessWidget {
         borderRadius: round,
         child: BackdropFilter(
           enabled: tone.blur,
-          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+          // При зеркальном повторе Skia копирует всё окно даже для узкой панели.
+          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20, tileMode: Platform.isLinux ? TileMode.clamp : null),
           child: Container(
             padding: padding,
             decoration: BoxDecoration(

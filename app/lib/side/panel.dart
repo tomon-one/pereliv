@@ -195,6 +195,7 @@ class _QueueTab extends StatelessWidget {
     const now = ValueKey('играет');
     return CustomScrollView(
       controller: scroll,
+      scrollCacheExtent: onPhone ? null : const ScrollCacheExtent.pixels(52),
       center: at == null ? null : now,
       slivers: [
         if (played > 0) ...[
@@ -234,6 +235,7 @@ class _QueueTab extends StatelessWidget {
           ),
         ),
         SliverReorderableList(
+          itemExtent: 52,
           itemCount: upcoming,
           onReorderItem: (from, to) => playback.moveInQueue(first + from, first + to),
           // Тянутая строка без своей подложки: у неё уже есть оформление
@@ -243,15 +245,12 @@ class _QueueTab extends StatelessWidget {
             return ReorderableDelayedDragStartListener(
               key: ValueKey(track.path),
               index: i,
-              child: Material(
-                type: MaterialType.transparency,
-                child: _Line(
-                  title: track.title,
-                  track: track,
-                  covers: covers,
-                  onTap: () => playback.playAt(first + i),
-                  trailing: RemoveKnob(tip: 'Убрать из очереди', onTap: () => playback.removeFromQueue(first + i)),
-                ),
+              child: _Line(
+                title: track.title,
+                track: track,
+                covers: covers,
+                onTap: () => playback.playAt(first + i),
+                trailing: RemoveKnob(tip: 'Убрать из очереди', onTap: () => playback.removeFromQueue(first + i)),
               ),
             );
           },

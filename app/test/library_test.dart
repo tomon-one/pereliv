@@ -338,6 +338,49 @@ void main() {
     expect(back['a2']!.added, added);
   }, skip: skip);
 
+  test('библиотека совпадает с обычным JSON на границах буфера и Unicode', () async {
+    final dir = Directory.systemTemp.createTempSync('pereliv-json-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final memory = File('${dir.path}/library.json');
+    final titles = [
+      '',
+      'Музыка 🎧 "Live"\n\\\t\r',
+      String.fromCharCodes(List.generate(32, (i) => i)),
+      '\u007f\u0080\u07ff\u0800\ud7ff\ue000\uffff\u{10000}\u{10ffff}',
+      'до\ud800после\udfff',
+      for (final n in [21844, 21845, 65537]) '雨' * n,
+    ];
+    final random = math.Random(14);
+    final rows = [
+      for (var i = 0; i < 1200; i++)
+        {
+          ...Track(
+            path: '/музыка/$i.flac',
+            modified: i == 0 ? 0x7fffffffffffffff : 1700000000000 + i,
+            size: i,
+            info: TrackInfo(
+              title: i < titles.length ? titles[i] : titles[1],
+              artist: String.fromCharCodes(List.generate(24, (_) => random.nextInt(0x110000))),
+              seconds: 123.45,
+              hasCover: i.isOdd,
+            ),
+            measuredDb: -0.75,
+            added: -i,
+            gone: i > 1190 ? i : null,
+          ).toJson(),
+          if (i == 42) 'writeLater': true,
+          if (i > 1190) 'away': true,
+        },
+    ];
+    final expected = jsonEncode(rows);
+    memory.writeAsStringSync(expected);
+    final library = Library(memory: memory, enginePath: _built)..load();
+    await library.save();
+    expect(memory.readAsStringSync(), expected);
+    expect(library.tracks, hasLength(1191));
+    expect(library.waiting, hasLength(9));
+  });
+
   test('испорченная запись стоит только её, файл отложен', () {
     final dir = Directory.systemTemp.createTempSync('pereliv-bad-one-');
     final memory = File('${dir.path}/library.json');
@@ -538,7 +581,7 @@ void main() {
     expect(await first.measureMissing(), 1);
     final engine = Engine.open(_built)!;
     expect(engine.info(flac)!.gainDb, isNull, reason: 'файл только что менялся — тег отложен');
-    first.save();
+    await first.save();
     // Файл улёгся (ждать 10 с незачем): та же запись в памяти, время файла — давнее
     File(flac).setLastModifiedSync(DateTime.now().subtract(const Duration(hours: 1)));
     final saved = (jsonDecode(memory.readAsStringSync()) as List).cast<Map<String, Object?>>();
@@ -622,7 +665,7 @@ void main() {
       ..writeAsStringSync(jsonEncode([away('свежий', now - 89 * day), away('старый', now - 91 * day)]));
     final library = Library(memory: memory, enginePath: _built)..load();
     await library.refresh([music]);
-    library.save();
+    await library.save();
     final kept = [
       for (final j in jsonDecode(memory.readAsStringSync()) as List)
         if ((j as Map)['away'] == true) j['title'],
@@ -680,6 +723,59 @@ void main() {
     expect(of(tag: 60).gainDb, tagGainCeilingDb);
     expect(of(tag: -9).gainDb, -9);
     expect(of(tag: 60, own: 8).gainDb, 8);
+  });
+
+  test('при нескольких сохранениях подряд на диске остаются последние данные', () async {
+    final dir = Directory.systemTemp.createTempSync('pereliv-save-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final memory = File('${dir.path}/library.json');
+    final track = Track(path: '/a', modified: 1, size: 2, info: const TrackInfo(title: 'Один'), measuredDb: 3);
+    memory.writeAsStringSync(jsonEncode([track, {...track.toJson(), 'path': '/диск/b', 'away': true}]));
+    final library = Library(memory: memory, enginePath: _built)..load();
+    final first = library.save();
+    library.moved('/a', '/c');
+    final next = library.save();
+    library.moved('/c', '/d');
+    library.forgetGains();
+    expect(library.pendingSave, same(first));
+    await Future.wait([first, next]);
+    expect(library.pendingSave, isNull);
+    final restored = Library(memory: memory, enginePath: _built)..load();
+    expect(restored.tracks.single.path, '/d');
+    expect(restored.tracks.single.measuredDb, isNull);
+    expect(restored.waiting, ['/диск/b']);
+    expect(File('${memory.path}.tmp').existsSync(), isFalse);
+  });
+
+  test('проход без новых замеров не переписывает библиотеку', () async {
+    final dir = Directory.systemTemp.createTempSync('pereliv-unchanged-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final memory = File('${dir.path}/library.json');
+    final track = Track(path: '/a', modified: 1, size: 2, info: const TrackInfo(), measuredDb: 0);
+    memory.writeAsStringSync(jsonEncode([track]));
+    final library = Library(memory: memory, enginePath: _built)..load();
+    memory.setLastModifiedSync(DateTime(2020));
+    final stamp = memory.lastModifiedSync();
+    expect(await library.measureMissing(), 0);
+    expect(memory.lastModifiedSync(), stamp);
+  });
+
+  test('сбой фоновой записи оставляет старую библиотеку, следующий проход повторяет запись', () async {
+    final dir = Directory.systemTemp.createTempSync('pereliv-retry-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final memory = File('${dir.path}/library.json');
+    final track = Track(path: '/a', modified: 1, size: 2, info: const TrackInfo(), measuredDb: 0);
+    final original = jsonEncode([track]);
+    memory.writeAsStringSync(original);
+    final library = Library(memory: memory, enginePath: _built)..load();
+    library.moved('/a', '/c');
+    final blocked = Directory('${memory.path}.tmp')..createSync();
+    await library.save();
+    expect(memory.readAsStringSync(), original);
+    expect(library.pendingSave, isNull);
+    blocked.deleteSync();
+    await library.measureMissing();
+    expect((jsonDecode(memory.readAsStringSync()) as List).single['path'], '/c');
   });
 
   test('переименованный файл уносит дату и замер', () {

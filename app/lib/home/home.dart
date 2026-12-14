@@ -82,7 +82,7 @@ class _HomeScreenState extends State<HomeScreen> with RestorationMixin {
   double _width = 0;
 
   Playback get playback => widget.playback;
-  late LibraryView _shownView = playback.view;
+  late LibraryView _shownView;
 
   bool _searching = false;
   final _searchText = RestorableTextEditingController();
@@ -213,6 +213,7 @@ class _HomeScreenState extends State<HomeScreen> with RestorationMixin {
   @override
   void initState() {
     super.initState();
+    _shownView = playback.view;
     playback.addListener(_viewChanged);
     widget.discordConsent?.addListener(_askDiscord);
     widget.updates?.addListener(_updatesChanged);
@@ -299,6 +300,8 @@ class _HomeScreenState extends State<HomeScreen> with RestorationMixin {
   void _viewChanged() {
     if (playback.view == _shownView) return;
     _shownView = playback.view;
+    // При первом открытии сразу строим строки у трека. После разметки уточняем границу прокрутки.
+    if (!onPhone && _shownView == LibraryView.listening && !_list.hasClients) _showPlaying(jump: true);
     WidgetsBinding.instance.addPostFrameCallback((_) => _showPlaying(jump: true));
   }
 
@@ -337,7 +340,7 @@ class _HomeScreenState extends State<HomeScreen> with RestorationMixin {
       });
       return;
     }
-    final ScrollController controller;
+    final SmoothWheel controller;
     final double offset;
     if (playback.view == LibraryView.grid) {
       final inner = _width - 2 * _gridPad;
@@ -349,7 +352,10 @@ class _HomeScreenState extends State<HomeScreen> with RestorationMixin {
       offset = (i - 2) * playback.rowHeight;
       controller = _list;
     }
-    if (!controller.hasClients) return;
+    if (!controller.hasClients) {
+      if (jump && !onPhone) controller.startAt = math.max(0, offset);
+      return;
+    }
     final to = offset.clamp(0.0, controller.position.maxScrollExtent);
     if (jump) {
       controller.jumpTo(to);
@@ -448,7 +454,9 @@ class _HomeScreenState extends State<HomeScreen> with RestorationMixin {
                   body: _DropShade(
                     show: _dropping,
                     move: playback.moveDropped,
-                    child: SafeArea(child: _layout(size)),
+                    child: SafeArea(
+                      child: LayoutBuilder(builder: (_, box) => _layout(size, box.maxWidth)),
+                    ),
                   ),
                 ),
               ),
@@ -459,7 +467,10 @@ class _HomeScreenState extends State<HomeScreen> with RestorationMixin {
     );
   }
 
-  Widget _layout(Size size) {
+  Widget _layout(Size size, double available) {
+    final wide = !onPhone && size.width >= _nowFrom;
+    final width = onPhone ? available : available - _railWidth;
+    final panel = wide ? _nowWidth : 0.0;
     final lists = widget.lists;
     final header = ListenableBuilder(
       listenable: Listenable.merge([playback, lists]),
@@ -486,7 +497,9 @@ class _HomeScreenState extends State<HomeScreen> with RestorationMixin {
       space: _floorOf(size),
       child: LayoutBuilder(
         builder: (context, box) {
-          _width = box.maxWidth;
+          _width = box.maxWidth - panel;
+          // До первой разметки уже известна ширина плиток. Сразу читаем обложки около текущего трека.
+          if (!onPhone && playback.view == LibraryView.grid && !_grid.hasClients) _showPlaying(jump: true);
           return ListenableBuilder(
             listenable: Listenable.merge([playback, lists, ?widget.look]),
             builder: (context, _) {
@@ -502,18 +515,21 @@ class _HomeScreenState extends State<HomeScreen> with RestorationMixin {
                   view: playback.view,
                   source: playlist,
                   build: (view) => switch (view) {
-                    LibraryView.grid => _LibraryStop(
-                      child: _Grid(
-                        glide: _glide,
-                        playback: playback,
-                        covers: widget.covers,
-                        lists: lists,
-                        controller: _grid,
-                        onMove: _move,
-                        only: found,
-                        source: source,
-                        empty: empty,
-                        musicFolder: widget.musicFolder,
+                    LibraryView.grid => Padding(
+                      padding: EdgeInsets.only(right: panel),
+                      child: _LibraryStop(
+                        child: _Grid(
+                          glide: _glide,
+                          playback: playback,
+                          covers: widget.covers,
+                          lists: lists,
+                          controller: _grid,
+                          onMove: _move,
+                          only: found,
+                          source: source,
+                          empty: empty,
+                          musicFolder: widget.musicFolder,
+                        ),
                       ),
                     ),
                     LibraryView.listening => _Listening(
@@ -553,7 +569,9 @@ class _HomeScreenState extends State<HomeScreen> with RestorationMixin {
     final bar = PlayerBar(playback: playback, covers: widget.covers, lists: lists, onShowPlaying: _showPlaying);
     final stage = Stack(
       children: [
-        Positioned.fill(child: content),
+        // Панель открывается поверх края списка. Сетка и список сохраняют свою ширину
+        // весь переход, поэтому обложкам не нужны промежуточные размеры.
+        Positioned(top: 0, bottom: 0, left: 0, width: width, child: content),
         if (onPhone)
           Positioned(left: 8, right: 8, bottom: 8, child: bar)
         else
@@ -597,7 +615,7 @@ class _HomeScreenState extends State<HomeScreen> with RestorationMixin {
             listenable: playback,
             builder: (context, _) => _NowSlot(
               on: playback.view == LibraryView.grid,
-              wide: MediaQuery.sizeOf(context).width >= _nowFrom,
+              wide: wide,
               child: _NowPlaying(
                 playback: playback,
                 covers: widget.covers,
@@ -919,6 +937,10 @@ class _Header extends StatelessWidget {
   Widget build(BuildContext context) {
     final tone = Tone.of(context);
     final narrow = MediaQuery.sizeOf(context).width < narrowBelow;
+    final grid = playback.view == LibraryView.grid;
+    final compactGrid = onPhone && narrow && grid;
+    final shortOrder = compactGrid && playlist == null && playback.order == LibraryOrder.own;
+    final motion = tone.motion && !MediaQuery.disableAnimationsOf(context) ? _Views.change : Duration.zero;
     final order = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -928,7 +950,8 @@ class _Header extends StatelessWidget {
               : Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
                   child: Text(
-                    'Как в плейлисте',
+                    onPhone && narrow && grid ? 'По списку' : 'Как в плейлисте',
+                    semanticsLabel: 'Как в плейлисте',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: tone.fg),
@@ -942,9 +965,8 @@ class _Header extends StatelessWidget {
       ],
     );
     final search = this.search;
-    // Строка названия и поле поиска на его месте — одной высоты (ПК — 28, как название, иначе в шапке пусто)
     // Растёт с масштабом текста: при 1,5× строка 22 пт в ящике 28 обрезалась снизу
-    final titleLine = MediaQuery.textScalerOf(context).scale(onPhone ? 36.0 : 28.0);
+    final searchHeight = MediaQuery.textScalerOf(context).scale(onPhone ? 36.0 : 28.0);
     final searchBox = search == null
         ? null
         : Padding(
@@ -973,7 +995,7 @@ class _Header extends StatelessWidget {
         border: Border(bottom: BorderSide(color: tone.line)),
       ),
       child: Padding(
-        padding: EdgeInsets.fromLTRB(onPhone ? 8 : 12, 6, narrow ? 4 : 12, 6),
+        padding: EdgeInsets.fromLTRB(compactGrid ? 4 : (onPhone ? 8 : 12), 6, narrow ? 4 : 12, 6),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
@@ -981,18 +1003,46 @@ class _Header extends StatelessWidget {
             Row(
               children: [
                 Expanded(
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: SizedBox(
-                      height: 36,
-                      child: order,
+                  child: SizedBox(
+                    height: 36,
+                    child: LayoutBuilder(
+                      builder: (context, box) => Row(
+                        children: [
+                          Flexible(child: order),
+                          AnimatedSwitcher(
+                            duration: motion,
+                            switchInCurve: Curves.easeInOutCubic,
+                            switchOutCurve: Curves.easeInOutCubic,
+                            layoutBuilder: (current, previous) => Stack(
+                              alignment: Alignment.centerLeft,
+                              children: [
+                                for (final item in previous) IgnorePointer(child: ExcludeFocus(child: item)),
+                                ?current,
+                              ],
+                            ),
+                            transitionBuilder: (child, animation) => SizeTransition(
+                              axis: Axis.horizontal,
+                              alignment: Alignment.centerLeft,
+                              sizeFactor: animation,
+                              child: FadeTransition(opacity: animation, child: child),
+                            ),
+                            child: grid
+                                ? ConstrainedBox(
+                                    key: ValueKey(playlist?.name),
+                                    constraints: BoxConstraints(maxWidth: box.maxWidth * (shortOrder ? 0.63 : 0.5)),
+                                    child: _SourceChoice(playlist: playlist, onTap: onSource),
+                                  )
+                                : null,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
                 // ПК — значки в полосе слева, здесь только порядок и название
                 if (onPhone) ...[
                   for (final view in LibraryView.values) _viewKnob(playback, view),
-                  SizedBox(width: narrow ? 4 : 12),
+                  if (!compactGrid) SizedBox(width: narrow ? 4 : 12),
                   // «Найти и скачать» — в поле поиска: шестая кнопка не помещается в ширину телефона.
                   Knob(
                     icon: search != null ? Glyph.close : Glyph.search,
@@ -1008,30 +1058,21 @@ class _Header extends StatelessWidget {
               ],
             ),
             TweenAnimationBuilder<double>(
-              tween: Tween(end: playback.view == LibraryView.grid || searchBox != null ? titleLine : 0),
-              duration: tone.motion && !MediaQuery.disableAnimationsOf(context) ? _Views.change : Duration.zero,
+              tween: Tween(end: searchBox != null ? searchHeight : 0),
+              duration: motion,
               curve: Curves.easeInOutCubic,
               builder: (context, height, child) => ClipRect(
                 child: SizedBox(
                   height: height,
                   child: OverflowBox(
                     alignment: Alignment.topLeft,
-                    minHeight: titleLine,
-                    maxHeight: titleLine,
-                    child: child,
+                    minHeight: searchHeight,
+                    maxHeight: searchHeight,
+                    child: Opacity(opacity: (height / searchHeight).clamp(0, 1), child: child),
                   ),
                 ),
               ),
-              child: Row(
-                children: [
-                  if (playback.view == LibraryView.grid)
-                    Flexible(child: _SourceChoice(playlist: playlist, onTap: onSource)),
-                  if (searchBox != null) ...[
-                    const SizedBox(width: 8),
-                    Expanded(flex: 2, child: searchBox),
-                  ],
-                ],
-              ),
+              child: searchBox,
             ),
           ],
         ),
@@ -1051,8 +1092,9 @@ class _SourceChoice extends StatelessWidget {
   Widget build(BuildContext context) {
     final tone = Tone.of(context);
     final pick = onTap;
+    final compact = onPhone && !wide;
     final label = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8),
+      padding: EdgeInsets.symmetric(horizontal: compact ? 4 : 8),
       child: Row(
         mainAxisSize: wide ? MainAxisSize.max : MainAxisSize.min,
         children: [
@@ -1065,8 +1107,8 @@ class _SourceChoice extends StatelessWidget {
             ),
           ),
           if (pick != null) ...[
-            const SizedBox(width: 4),
-            GlyphIcon(Glyph.expand, size: 16, color: tone.mute),
+            SizedBox(width: compact ? 2 : 4),
+            GlyphIcon(Glyph.expand, size: compact ? 14 : 16, color: tone.mute),
           ],
         ],
       ),
@@ -1108,6 +1150,8 @@ double _floorOf(Size window) =>
 
 /// С этой ширины окна в сетке справа — «Сейчас играет».
 const _nowFrom = 1100.0;
+const _railWidth = 56.0;
+const _nowWidth = 272.0;
 
 class _Floor extends InheritedWidget {
   const _Floor({required this.space, required super.child});
@@ -1141,7 +1185,7 @@ class _Rail extends StatelessWidget {
   Widget build(BuildContext context) {
     final tone = Tone.of(context);
     return Container(
-      width: 56,
+      width: _railWidth,
       padding: const EdgeInsets.symmetric(vertical: 10),
       decoration: BoxDecoration(
         border: Border(right: BorderSide(color: tone.line)),

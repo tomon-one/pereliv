@@ -3,7 +3,7 @@ description: "Перелив — музыкальный плеер"
 publish_to: 'none'
 
 # Версия — по docs/versions.md; те же числа сверяются с lib/version.dart.
-version: 0.1.0+4
+version: 0.1.1+5
 
 environment:
   sdk: ^3.13.5

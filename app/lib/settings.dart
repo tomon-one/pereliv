@@ -76,7 +76,8 @@ Future<void> showSettings(
             reverseTransitionDuration: Duration.zero,
             pageBuilder: (context, _, _) => page(context),
           )
-        : MaterialPageRoute<void>(builder: page),
+        // На ПК анимируем только настройки. При анимации обеих страниц Flutter заново строит всю видимую сетку.
+        : MaterialPageRoute<void>(builder: page, fullscreenDialog: !onPhone),
   );
 }
 
@@ -184,19 +185,28 @@ SettingRow _slideRow(
 
 typedef _Part = ({String name, Glyph icon, List<Widget> rows});
 
+bool _onlineOnly(String name) => name == 'Обновления' || name == 'Discord';
+
 class _SettingsState extends State<_Settings> {
   @override
   void initState() {
     super.initState();
     // После кадра: во время постройки шестерёнку не перерисовать.
-    WidgetsBinding.instance.addPostFrameCallback((_) => widget.updates?.sawIt());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && widget.playback.netOn) widget.updates?.sawIt();
+    });
   }
 
   final _wheel = SmoothWheel();
 
   bool _reading = false;
   String? _done;
-  late String? _at = widget.section;
+  late String? _at = switch (widget.section) {
+    'Проигрывание' => 'Воспроизведение',
+    'Удобство' => 'Интерфейс',
+    final name? when _onlineOnly(name) && !widget.playback.netOn => 'Сеть',
+    final section => section,
+  };
 
   bool _scanning = false;
 
@@ -222,7 +232,7 @@ class _SettingsState extends State<_Settings> {
     if (!mounted) return;
     setState(() {
       _reading = false;
-      _done = 'Перечитано: ${tracksLabel(n)}';
+      _done = 'Теги обновлены: ${tracksLabel(n)}';
     });
   }
 
@@ -235,14 +245,15 @@ class _SettingsState extends State<_Settings> {
     });
   }
 
-  void _swipe(List<_Part> all, double speed) {
-    final i = all.indexWhere((p) => p.name == (_at ?? all.first.name));
+  void _swipe(List<_Part> all, String at, double speed) {
+    final i = all.indexWhere((p) => p.name == at);
     final next = i + (speed < 0 ? 1 : -1);
     if (next >= 0 && next < all.length) _go(all[next].name);
   }
 
   List<_Part> _parts(BuildContext context) {
     final playback = widget.playback;
+    final online = playback.netOn;
     final look = widget.look;
     final desktop = !onPhone;
     final narrow = MediaQuery.sizeOf(context).width < narrowBelow;
@@ -260,14 +271,14 @@ class _SettingsState extends State<_Settings> {
           ],
         ),
       (
-        name: 'Проигрывание',
+        name: 'Воспроизведение',
         icon: Glyph.play,
         rows: [
           _slideRow(
             context,
             icon: Glyph.animation,
-            title: 'Плавный перелив',
-            subtitle: 'Сколько секунд конец трека звучит вместе с началом следующего',
+            title: 'Перелив',
+            subtitle: 'Конец трека звучит вместе с началом следующего',
             slider: LineSlider(
               value: playback.blend,
               max: 12,
@@ -278,18 +289,18 @@ class _SettingsState extends State<_Settings> {
             shown: playback.blend == 0 ? 'выкл.' : '${playback.blend.round()} с',
           ),
           _toggle(
-            'Выравнивать громкость',
+            'Нормализация громкости',
             playback.leveling,
             (v) => playback.leveling = v,
-            subtitle: 'Тихие и громкие записи звучат на одном уровне. Выключено — как записаны',
+            subtitle: 'Тихие и громкие треки звучат примерно на одном уровне',
             icon: Glyph.levels,
           ),
           if (desktop)
             _toggle(
-              'Записывать замер громкости в сами файлы',
+              'Сохранять ReplayGain в файлах',
               playback.writeGain,
               (v) => playback.writeGain = v,
-              subtitle: 'Другие плееры увидят её в тегах. Выключено — только в памяти Перелива',
+              subtitle: 'Другие плееры смогут использовать теги ReplayGain',
               icon: Glyph.levels,
             ),
           if (desktop)
@@ -297,7 +308,7 @@ class _SettingsState extends State<_Settings> {
               context,
               icon: Glyph.fastForward,
               title: 'Шаг перемотки',
-              subtitle: 'Стрелки ← и → на клавиатуре',
+              subtitle: 'Для клавиш ← и →',
               slider: LineSlider(
                 value: playback.seekStep.toDouble(),
                 min: 1,
@@ -312,7 +323,7 @@ class _SettingsState extends State<_Settings> {
             context,
             icon: Glyph.skipPrevious,
             title: 'Кнопка «Назад»',
-            subtitle: 'Если трек играет дольше трёх секунд, «Назад» начинает его заново',
+            subtitle: 'После этого времени кнопка возвращает к началу трека',
             last: true,
             slider: LineSlider(
               value: playback.backAfter,
@@ -334,8 +345,8 @@ class _SettingsState extends State<_Settings> {
             SettingRow(
               icon: Glyph.alert,
               danger: true,
-              title: 'Не прочитались: ${bad.length}',
-              subtitle: 'Формат не поддерживается, файл испорчен, пуст или нет доступа — в библиотеку они не попали',
+              title: 'Не загружено файлов: ${bad.length}',
+              subtitle: 'Открыть список файлов и причины ошибок',
               trailing: GlyphIcon(Glyph.chevron, size: 20, color: Tone.of(context).mute),
               onTap: () => showUnreadable(context, bad),
             ),
@@ -353,7 +364,7 @@ class _SettingsState extends State<_Settings> {
             context,
             icon: Glyph.lineSpacing,
             title: 'Высота строки в «Прослушивании»',
-            subtitle: 'Ниже 48 — название и исполнитель в одну строку',
+            subtitle: 'В компактных строках название и исполнитель стоят рядом',
             slider: LineSlider(
               value: playback.rowHeight,
               min: 36,
@@ -366,29 +377,28 @@ class _SettingsState extends State<_Settings> {
           ),
           SettingRow(
             icon: Glyph.grid,
-            title: 'Плиток в строке',
-            subtitle: 'В «Библиотеке»',
+            title: 'Столбцы сетки',
             trailing: ValueMenu<int>(
               value: playback.columns,
-              options: {0: 'по ширине окна', for (var n = 2; n <= 8; n++) n: '$n'},
+              options: {0: 'автоматически', for (var n = 2; n <= 8; n++) n: '$n'},
               onChanged: (n) => playback.columns = n,
             ),
           ),
           if (desktop)
             _toggle(
-              'Переносить файлы, брошенные в окно',
+              'Перемещать файлы при перетаскивании',
               playback.moveDropped,
               (v) => playback.moveDropped = v,
-              subtitle: 'Иначе — копировать в папку музыки',
+              subtitle: 'Если выключено, файлы копируются в папку музыки',
               icon: Glyph.fileMove,
             ),
           SettingRow(
             icon: Glyph.trash,
-            title: 'Куда уходит удалённое',
-            subtitle: 'Файл, удалённый из меню трека',
+            title: 'Удаление файлов',
+            subtitle: 'При удалении из меню трека',
             trailing: ValueMenu<bool>(
               value: playback.eraseNow,
-              options: const {false: 'в корзину', true: 'стереть сразу'},
+              options: const {false: 'в корзину', true: 'навсегда'},
               onChanged: (v) => playback.eraseNow = v,
             ),
           ),
@@ -397,21 +407,21 @@ class _SettingsState extends State<_Settings> {
               'Пункт «Показать в папке»',
               playback.showFolder,
               (v) => playback.showFolder = v,
-              subtitle: 'В меню трека: открыть папку с файлом',
+              subtitle: 'В меню трека',
               icon: Glyph.folderOpen,
             ),
           if (widget.reread != null)
             SettingRow(
               icon: Glyph.refresh,
               title: 'Перечитать теги всех файлов',
-              subtitle: _done ?? 'Если теги правили другой программой',
+              subtitle: _done ?? 'После изменений в другой программе',
               trailing: _reading ? const Spinner() : null,
               onTap: _reading ? null : _reread,
             ),
           if (widget.onRenamed case final onRenamed?)
             SettingRow(
               icon: Glyph.rename,
-              title: 'Назвать файлы по тегам…',
+              title: 'Переименовать файлы по тегам…',
               subtitle: '«Исполнитель - Название»',
               last: true,
               trailing: GlyphIcon(Glyph.chevron, size: 20, color: Tone.of(context).mute),
@@ -422,13 +432,13 @@ class _SettingsState extends State<_Settings> {
       ),
       if (look != null)
         (
-          name: 'Удобство',
+          name: 'Интерфейс',
           icon: Glyph.hand,
           rows: [
             if (desktop)
               SettingRow(
                 icon: Glyph.openFull,
-                title: 'Как открывать окно',
+                title: 'Размер окна при запуске',
                 trailing: ValueMenu<Opening>(
                   value: look.opening,
                   options: {for (final o in Opening.values) o: o.label.toLowerCase()},
@@ -437,7 +447,7 @@ class _SettingsState extends State<_Settings> {
               ),
             // Телефон — нельзя (п. 37).
             _toggle(
-              'Запускаться вместе с системой',
+              'Автозапуск плеера',
               desktop && startsWithSystem(),
               desktop
                   ? (v) {
@@ -447,21 +457,20 @@ class _SettingsState extends State<_Settings> {
                     }
                   : null,
               subtitle: desktop
-                  ? 'Через автозапуск сеанса (~/.config/autostart). В Hyprland и других без него — строкой в конфиге'
-                  : 'Android не разрешает приложению запускаться после включения телефона',
+                  ? 'При входе в систему. В Hyprland настройка задаётся в конфигурации сеанса'
+                  : 'Недоступно на Android',
               // Не стрелка вниз: она у «Обновлений».
               icon: Glyph.clock,
             ),
             if (desktop)
               SettingRow(
                 icon: Glyph.keyboard,
-                title: 'Клавиши',
-                subtitle: 'Что делают клавиши в окне плеера',
+                title: 'Горячие клавиши',
                 trailing: GlyphIcon(Glyph.chevron, size: 20, color: Tone.of(context).mute),
                 onTap: () => showPlayerKeys(context, playback),
               ),
             _toggle(
-              desktop ? 'Подсказки под курсором' : 'Подсказки по долгому нажатию',
+              desktop ? 'Подсказки при наведении' : 'Подсказки по долгому нажатию',
               look.tips,
               (v) => look.update((l) => l.tips = v),
               icon: Glyph.bulb,
@@ -470,16 +479,16 @@ class _SettingsState extends State<_Settings> {
               'Анимации',
               look.motion,
               (v) => look.update((l) => l.motion = v),
-              subtitle: 'Плавные переходы, отклик кнопок, волна на полосе времени, украшения тем. Выключены — всё меняется сразу',
+              subtitle: 'Переходы, эффекты кнопок и анимация полосы воспроизведения',
               last: !desktop,
               icon: Glyph.animation,
             ),
             if (desktop)
               _toggle(
-                'Прокрутка зажатым колесом',
+                'Автопрокрутка колёсиком',
                 look.wheel,
                 (v) => look.update((l) => l.wheel = v),
-                subtitle: 'Нажать колесо и вести: чем дальше от метки, тем быстрее',
+                subtitle: 'Скорость зависит от расстояния курсора до точки нажатия',
                 last: true,
                 icon: Glyph.mouse,
               ),
@@ -490,42 +499,51 @@ class _SettingsState extends State<_Settings> {
         icon: Glyph.globe,
         rows: [
           _toggle(
-            'Выходить в сеть',
-            playback.netOn,
+            'Доступ к интернету',
+            online,
             (v) => playback.netOn = v,
-            subtitle: 'Поиск, каталоги, обновления. Музыка с диска играет и без сети',
+            subtitle: desktop
+                ? 'Для онлайн-поиска, каталогов, обновлений и Discord'
+                : widget.updates != null
+                ? 'Для онлайн-поиска, каталогов и обновлений'
+                : 'Для онлайн-поиска и каталогов',
             icon: Glyph.globe,
           ),
           // Только http: сеть плеера другого не умеет.
           _TextSetting(
+            key: ValueKey(online),
             icon: Glyph.globe,
-            title: 'Прокси',
+            title: 'HTTP-прокси',
             // Системный прокси Android Dart не виден.
-            shown: playback.proxy.isNotEmpty
+            shown: !online
+                ? 'Интернет отключён'
+                : playback.proxy.isNotEmpty
                 ? playback.proxy
                 : desktop
-                ? 'Нет — как в системе'
-                : 'Нет — напрямую',
+                ? 'Системный прокси'
+                : 'Без прокси',
             hint: 'http://127.0.0.1:8080',
             start: playback.proxy,
-            onSave: (v) {
-              final why = proxyTrouble(v);
-              if (why != null) return say(why, bad: true);
-              playback.proxy = v;
-            },
+            onSave: online
+                ? (v) {
+                    final why = proxyTrouble(v);
+                    if (why != null) return say(why, bad: true);
+                    playback.proxy = v;
+                  }
+                : null,
           ),
           _toggle(
-            'Спрашивать Apple Music',
-            playback.askApple,
-            playback.netOn ? (v) => playback.askApple = v : null,
-            subtitle: 'Искать теги и обложки и здесь; наружу уходят только исполнитель и название',
+            'Поиск в Apple Music',
+            online && playback.askApple,
+            online ? (v) => playback.askApple = v : null,
+            subtitle: 'Для поиска тегов и обложек передаются исполнитель и название',
             icon: Glyph.globeSearch,
           ),
           _toggle(
             'Показывать, где купить трек',
-            playback.showShops,
-            (v) => playback.showShops = v,
-            subtitle: 'В меню трека и в результатах поиска',
+            online && playback.showShops,
+            online ? (v) => playback.showShops = v : null,
+            subtitle: 'В меню трека и редакторе тегов',
             last: true,
             icon: Glyph.store,
           ),
@@ -548,7 +566,7 @@ class _SettingsState extends State<_Settings> {
           icon: Glyph.chat,
           rows: [
             _Find(
-              words: 'показывать в discord что играет обложки куда класть imgur ключ своя картинка значок сердечко пауза убирать карточку',
+              words: 'текущий трек что играет обложки загрузка imgur client id ключ картинка значок избранное пауза скрывать карточку',
               child: _DiscordRows(settings: discord),
             ),
           ],
@@ -558,7 +576,7 @@ class _SettingsState extends State<_Settings> {
         icon: Glyph.box,
         rows: [
           _Find(
-            words: 'папка с данными хранить рядом с плеером сбросить накопленное обложки свой порядок все настройки журнал поделиться',
+            words: 'папка с данными хранить рядом с плеером очистить сбросить накопленное обложки свой порядок все настройки журнал поделиться',
             child: _DataRows(
               playback: playback,
               data: widget.data,
@@ -599,6 +617,7 @@ class _SettingsState extends State<_Settings> {
     final tone = Tone.of(context);
     final width = MediaQuery.sizeOf(context).width;
     final wide = width >= _navFrom;
+    final motion = tone.motion && !MediaQuery.disableAnimationsOf(context);
     final sampleAside = width >= 1040 && widget.look != null;
     final listen = Listenable.merge([widget.playback, ?widget.look, ?widget.discord, ?widget.updates, unreadableFiles]);
     // Фокус внутри страницы, иначе клавиши до неё не доходят.
@@ -612,8 +631,10 @@ class _SettingsState extends State<_Settings> {
               listenable: listen,
               builder: (context, _) {
                 final q = _search.text.trim().toLowerCase();
-                final all = _parts(context);
-                final at = _at ?? all.first.name;
+                final sections = _parts(context);
+                bool available(_Part p) => widget.playback.netOn || !_onlineOnly(p.name);
+                final all = sections.where(available).toList();
+                final at = all.any((p) => p.name == _at) ? _at! : all.first.name;
                 final parts = [
                   for (final p in all)
                     if (q.isEmpty ? p.name == at : p.name.toLowerCase().contains(q))
@@ -687,8 +708,14 @@ class _SettingsState extends State<_Settings> {
                         child: TextButton(onPressed: quit, child: const Text('Закрыть плеер')),
                       );
                 final switcher = AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 150),
-                  layoutBuilder: (current, previous) => Stack(fit: StackFit.expand, children: [...previous, ?current]),
+                  duration: motion ? const Duration(milliseconds: 150) : Duration.zero,
+                  layoutBuilder: (current, previous) => Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      for (final pane in previous) IgnorePointer(child: ExcludeFocus(child: pane)),
+                      ?current,
+                    ],
+                  ),
                   child: pane,
                 );
                 if (!wide) {
@@ -732,22 +759,30 @@ class _SettingsState extends State<_Settings> {
                               colors: [Color(0x00FFFFFF), Colors.white, Colors.white, Color(0x00FFFFFF)],
                               stops: [0, 0.04, 0.88, 1],
                             ).createShader(r),
-                            child: ListView(
+                            child: SingleChildScrollView(
                               scrollDirection: Axis.horizontal,
                               padding: const EdgeInsets.fromLTRB(12, 8, 32, 8),
-                              children: [
-                                for (final part in all)
-                                  Padding(
-                                    key: _chipKeys.putIfAbsent(part.name, GlobalKey.new),
-                                    padding: const EdgeInsets.only(right: 8),
-                                    child: _Chip(
-                                      name: part.name,
-                                      icon: part.icon,
-                                      chosen: part.name == at,
-                                      onTap: () => _go(part.name),
+                              child: Row(
+                                children: [
+                                  for (final part in sections)
+                                    _SectionTab(
+                                      key: ValueKey(part.name),
+                                      visible: available(part),
+                                      motion: motion,
+                                      horizontal: true,
+                                      child: Padding(
+                                        key: _chipKeys.putIfAbsent(part.name, GlobalKey.new),
+                                        padding: const EdgeInsets.only(right: 8),
+                                        child: _Chip(
+                                          name: part.name,
+                                          icon: part.icon,
+                                          chosen: part.name == at,
+                                          onTap: () => _go(part.name),
+                                        ),
+                                      ),
                                     ),
-                                  ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
                         ),
@@ -764,7 +799,7 @@ class _SettingsState extends State<_Settings> {
                           onHorizontalDragEnd: q.isEmpty
                               ? (d) {
                                   final v = d.primaryVelocity ?? 0;
-                                  if (v.abs() > 300 && !_fromEdge) _swipe(all, v);
+                                  if (v.abs() > 300 && !_fromEdge) _swipe(all, at, v);
                                 }
                               : null,
                           child: switcher,
@@ -792,14 +827,19 @@ class _SettingsState extends State<_Settings> {
                             const SizedBox(height: 8),
                             searchField,
                             const SizedBox(height: 8),
-                            for (final part in all)
-                              Padding(
-                                padding: const EdgeInsets.only(bottom: 3),
-                                child: _NavItem(
-                                  name: part.name,
-                                  icon: part.icon,
-                                  chosen: part.name == at && q.isEmpty,
-                                  onTap: () => _go(part.name),
+                            for (final part in sections)
+                              _SectionTab(
+                                key: ValueKey(part.name),
+                                visible: available(part),
+                                motion: motion,
+                                child: Padding(
+                                  padding: const EdgeInsets.only(bottom: 3),
+                                  child: _NavItem(
+                                    name: part.name,
+                                    icon: part.icon,
+                                    chosen: part.name == at && q.isEmpty,
+                                    onTap: () => _go(part.name),
+                                  ),
                                 ),
                               ),
                           ],
@@ -839,6 +879,38 @@ class _SettingsState extends State<_Settings> {
       ),
     );
   }
+}
+
+class _SectionTab extends StatelessWidget {
+  const _SectionTab({super.key, required this.visible, required this.motion, this.horizontal = false, required this.child});
+
+  final bool visible, motion, horizontal;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+    tween: Tween(end: visible ? 1 : 0),
+    duration: motion ? const Duration(milliseconds: 180) : Duration.zero,
+    curve: Curves.easeInOut,
+    child: child,
+    builder: (context, amount, child) {
+      if (amount == 0) return const SizedBox.shrink();
+      return IgnorePointer(
+        ignoring: !visible,
+        child: ExcludeFocus(
+          excluding: !visible,
+          child: ClipRect(
+            child: Align(
+              alignment: AlignmentDirectional.topStart,
+              widthFactor: horizontal ? amount : 1,
+              heightFactor: horizontal ? 1 : amount,
+              child: Opacity(opacity: amount, child: child),
+            ),
+          ),
+        ),
+      );
+    },
+  );
 }
 
 class _Find extends StatelessWidget {
@@ -1060,8 +1132,7 @@ List<Widget> _lookRows(BuildContext context, Look look) {
     _ColorRow(look: look),
     SettingRow(
       icon: Glyph.bucket,
-      title: 'Цвет в фоне',
-      subtitle: 'Насколько сильно цвет темы виден на фоне окна',
+      title: 'Цвет темы на фоне',
       trailing: ValueMenu<Tint>(
         value: look.tint,
         options: {for (final t in Tint.values) t: t.label},
@@ -1070,28 +1141,28 @@ List<Widget> _lookRows(BuildContext context, Look look) {
     ),
     if (look.tint != Tint.none) ...[
       _toggle(
-        'Переход в фоне',
+        'Градиент фона',
         look.runs,
         (v) => look.update((l) => l.runs = v),
-        subtitle: 'Фон переливается из одного цвета темы в другой',
         icon: Glyph.gradient,
       ),
       if (look.runs)
         SettingRow(
           icon: Glyph.arrowOut,
-          title: 'Направление перехода',
+          title: 'Направление градиента',
           trailing: ValueMenu<Slope>(
             value: look.slope,
             options: {for (final s in Slope.values) s: s.label},
             onChanged: (s) => look.update((l) => l.slope = s),
+            preview: (context, slope) => _slopePreview(context, look.palette, slope),
           ),
         ),
     ],
     if (!onPhone)
       SettingRow(
         icon: Glyph.brush,
-        title: 'Чем рисовать окно',
-        subtitle: 'Если на экране артефакты, попробуйте другой способ. Со следующего запуска',
+        title: 'Движок отрисовки',
+        subtitle: 'Применяется после перезапуска',
         trailing: ValueMenu<Renderer>(
           value: look.renderer,
           options: {for (final r in Renderer.values) r: r.label},
@@ -1102,28 +1173,71 @@ List<Widget> _lookRows(BuildContext context, Look look) {
       'Размытие стекла',
       look.blur,
       (v) => look.update((l) => l.blur = v),
-      subtitle: 'Окна и панели размывают фон. На слабом телефоне прокрутка с размытием дёргается',
+      subtitle: 'Размывает фон за панелями. Может замедлять прокрутку',
       last: !look.blur,
       icon: Glyph.blur,
     ),
     if (look.blur)
-      _slideRow(
-        context,
-        icon: Glyph.drop,
-        title: 'Непрозрачность стекла',
-        subtitle: 'Насколько плотные панели и окна',
-        last: true,
-        slider: LineSlider(
-          value: look.veil,
-          min: Look.minVeil,
-          max: 1,
-          divisions: 3,
-          always: MediaQuery.sizeOf(context).width < narrowBelow,
-          onChanged: (v) => look.update((l) => l.veil = v),
-        ),
-        shown: '${(look.veil * 100).round()} %',
-      ),
+      _Find(words: 'непрозрачность стекла', child: _VeilRow(look: look)),
   ];
+}
+
+class _VeilRow extends StatefulWidget {
+  const _VeilRow({required this.look});
+
+  final Look look;
+
+  @override
+  State<_VeilRow> createState() => _VeilRowState();
+}
+
+class _VeilRowState extends State<_VeilRow> {
+  double? _draft;
+
+  @override
+  Widget build(BuildContext context) {
+    final look = widget.look;
+    final value = _draft ?? look.veil;
+    return _slideRow(
+      context,
+      icon: Glyph.drop,
+      title: 'Непрозрачность стекла',
+      last: true,
+      slider: LineSlider(
+        value: value,
+        min: Look.minVeil,
+        divisions: 3,
+        always: MediaQuery.sizeOf(context).width < narrowBelow,
+        label: (v) => '${(v * 100).round()} %',
+        onChanged: (v) {
+          if (v != (_draft ?? look.veil)) setState(() => _draft = v);
+        },
+        onChangeEnd: (v) {
+          setState(() => _draft = null);
+          if (v != look.veil) look.update((l) => l.veil = v);
+        },
+        onChangeCancel: () {
+          if (_draft != null) setState(() => _draft = null);
+        },
+      ),
+      shown: '${(value * 100).round()} %',
+    );
+  }
+}
+
+Widget _slopePreview(BuildContext context, Palette fallback, Slope slope) {
+  final theme = Theme.of(context);
+  final tone = theme.extension<Tone>() ?? Tone.dark;
+  final sample = theme.extension<LookShade>()?.sample ?? LookShade.sampleFor(fallback, tone.bg);
+  return Container(
+    width: 52,
+    height: 24,
+    decoration: BoxDecoration(
+      gradient: slope.gradient(sample.colors, sample.stops!),
+      borderRadius: BorderRadius.circular(5),
+      border: Border.all(color: tone.line),
+    ),
+  );
 }
 
 class _ColorRow extends StatefulWidget {
@@ -1270,7 +1384,7 @@ class _SwatchState extends State<_Swatch> {
       ),
     );
     if (palette == null) return Tooltip(message: 'Своя палитра', child: body);
-    if (widget.onForget != null) return Tooltip(message: 'Правая кнопка или долгое нажатие — забыть', child: body);
+    if (widget.onForget != null) return Tooltip(message: 'Удаление темы — правой кнопкой или долгим нажатием', child: body);
     return body;
   }
 }
@@ -1285,10 +1399,10 @@ class _DiscordRows extends StatelessWidget {
       context,
       title: 'Показывать обложки?',
       text:
-          'Сначала обложка альбома ищется в каталогах Apple Music и Deezer — туда '
-          'уходят только исполнитель и название. Не нашлась — уменьшенная копия своей '
-          'уйдёт в открытое хранилище, и ссылку на неё увидит любой, кому видна '
-          'карточка в Discord.',
+          'Apple Music и Deezer получают исполнителя и название трека для поиска. '
+          'Если в каталогах нет обложки, уменьшенная копия из файла загружается в открытое хранилище. '
+          'В автоматическом режиме при сбое загрузка может повториться в другом сервисе. '
+          'Ссылка доступна всем, кто видит карточку в Discord.',
       yes: 'Показывать',
     );
     if (yes) settings.update((s) => s.covers = true);
@@ -1300,7 +1414,7 @@ class _DiscordRows extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _toggle(
-          'Показывать в Discord, что играет',
+          'Текущий трек в Discord',
           settings.show,
           (v) => settings.update((s) => s.show = v),
           icon: Glyph.eye,
@@ -1309,36 +1423,45 @@ class _DiscordRows extends StatelessWidget {
           'Показывать обложки',
           settings.covers,
           (v) => v ? _askCovers(context) : settings.update((s) => s.covers = false),
-          subtitle: 'Из каталога, иначе копия в открытом хранилище',
+          subtitle: 'Сначала обложка из каталога, затем из файла',
           icon: Glyph.image,
         ),
         if (settings.covers) ...[
           SettingRow(
             icon: Glyph.cloudUp,
-            title: 'Куда класть обложки',
-            trailing: ValueMenu<CoverHost>(
-              value: settings.host,
-              options: {for (final h in CoverHost.values) h: h.label},
-              onChanged: (h) => settings.update((s) => s.host = h),
+            title: 'Сервис загрузки обложек',
+            subtitle: settings.autoHost ? 'Текущий сервис — ${settings.host.label}' : null,
+            trailing: ValueMenu<String>(
+              value: settings.autoHost ? 'auto' : settings.host.name,
+              options: {'auto': 'Автоматически', for (final h in CoverHost.values) h.name: h.label},
+              onChanged: (choice) => settings.update((s) {
+                final host = CoverHost.values.asNameMap()[choice];
+                s.autoHost = host == null;
+                if (host != null) s.host = host;
+              }),
             ),
           ),
-          if (settings.host == CoverHost.imgur)
+          if (settings.autoHost || settings.host == CoverHost.imgur)
             _TextSetting(
               icon: Glyph.key,
-              title: 'Ключ приложения Imgur',
-              shown: settings.imgurKey.isEmpty ? 'Не задан — без него Imgur не примет' : maskKey(settings.imgurKey),
-              hint: 'Client-ID с imgur.com',
+              title: 'Client ID Imgur',
+              shown: settings.imgurKey.isNotEmpty
+                  ? maskKey(settings.imgurKey)
+                  : settings.autoHost
+                  ? 'Без Client ID Imgur пропускается'
+                  : 'Требуется для загрузки',
+              hint: 'Client ID с imgur.com',
               start: '',
               onSave: (v) => settings.update((s) => s.imgurKey = v),
             ),
         ],
         _TextSetting(
           icon: Glyph.imageAdd,
-          title: 'Своя картинка для треков без обложки',
+          title: 'Изображение для треков без обложки',
           shown: settings.customImage.isEmpty
-              ? 'Нет — значок плеера'
-              : settings.customImageUrl ?? 'Нужна ссылка https: ${settings.customImage}',
-          hint: 'Ссылка https на картинку',
+              ? 'Значок плеера'
+              : settings.customImageUrl ?? 'Нужен адрес HTTPS: ${settings.customImage}',
+          hint: 'Адрес изображения (HTTPS)',
           start: settings.customImage,
           onSave: (v) => settings.update((s) => s.customImage = v),
         ),
@@ -1349,14 +1472,14 @@ class _DiscordRows extends StatelessWidget {
           icon: Glyph.badge,
         ),
         _toggle(
-          'Убирать карточку на паузе',
+          'Скрывать карточку на паузе',
           settings.hideOnPause,
           (v) => settings.update((s) => s.hideOnPause = v),
-          subtitle: 'Через 10 секунд паузы. Выключено — карточка остаётся с пометкой «На паузе»',
+          subtitle: 'Карточка скрывается через 10 секунд',
           icon: Glyph.pauseCircle,
         ),
         _toggle(
-          'Сердечко у избранного вместо значка',
+          'Значок избранного вместо значка плеера',
           settings.heart,
           (v) => settings.update((s) => s.heart = v),
           last: true,
@@ -1369,6 +1492,7 @@ class _DiscordRows extends StatelessWidget {
 
 class _TextSetting extends StatefulWidget {
   const _TextSetting({
+    super.key,
     this.icon,
     required this.title,
     required this.shown,
@@ -1382,7 +1506,7 @@ class _TextSetting extends StatefulWidget {
   final String shown;
   final String hint;
   final String start;
-  final void Function(String) onSave;
+  final ValueChanged<String>? onSave;
 
   @override
   State<_TextSetting> createState() => _TextSettingState();
@@ -1394,7 +1518,7 @@ class _TextSettingState extends State<_TextSetting> {
   void _open() => setState(() => _field = TextEditingController(text: widget.start));
 
   void _close([String? value]) {
-    if (value != null) widget.onSave(value.trim());
+    if (value != null) widget.onSave?.call(value.trim());
     setState(() {
       _field?.dispose();
       _field = null;
@@ -1415,7 +1539,7 @@ class _TextSettingState extends State<_TextSetting> {
       title: widget.title,
       subtitle: widget.shown,
       trailing: field == null
-          ? TextButton(onPressed: _open, child: const Text('Задать'))
+          ? TextButton(onPressed: widget.onSave == null ? null : _open, child: const Text('Задать'))
           : TextButton(onPressed: _close, child: const Text('Отмена')),
       below: field == null
           ? null
@@ -1517,10 +1641,10 @@ class _PaletteEditorState extends State<PaletteEditor> {
     if (name == paletteOwn ||
         name == 'закат' ||
         [...readyPalettes, for (final s in seasons) s.palette].any((p) => p.name.toLowerCase() == name)) {
-      return 'Имя занято готовой палитрой';
+      return 'Это название уже есть у встроенной темы';
     }
     final known = widget.look.themes.any((t) => t.name.toLowerCase() == name);
-    if (!known && widget.look.themes.length >= themesMost) return 'Своих тем уже $themesMost: сначала забыть одну';
+    if (!known && widget.look.themes.length >= themesMost) return 'Достигнут лимит тем ($themesMost). Удалите одну тему';
     return null;
   }
 
@@ -1562,11 +1686,11 @@ class _PaletteEditorState extends State<PaletteEditor> {
               widget.onClose();
             }
           : null,
-      child: const Text('Сохранить эту тему'),
+      child: const Text('Сохранить тему'),
     );
     final name = TextField(
       controller: _name,
-      decoration: InputDecoration(labelText: 'Имя темы', errorText: _nameTrouble),
+      decoration: InputDecoration(labelText: 'Название темы', errorText: _nameTrouble),
       onChanged: (_) => setState(() {}),
     );
     final tone = Tone.of(context);
@@ -1626,7 +1750,7 @@ class _PaletteEditorState extends State<PaletteEditor> {
                   ),
                 if (_colors.length > 1)
                   IconButton(
-                    tooltip: 'Убрать этот цвет',
+                    tooltip: 'Удалить цвет',
                     onPressed: () {
                       setState(() {
                         _colors.removeAt(_at);
@@ -1640,7 +1764,7 @@ class _PaletteEditorState extends State<PaletteEditor> {
             ),
             const SizedBox(height: 4),
             Text(
-              _at == 0 ? 'Главный цвет: из него растёт тема' : 'Цвет перехода',
+              _at == 0 ? 'Основной цвет' : 'Цвет градиента',
               style: TextStyle(color: scheme.onSurfaceVariant),
             ),
             const SizedBox(height: 8),
@@ -1658,7 +1782,7 @@ class _PaletteEditorState extends State<PaletteEditor> {
             const SizedBox(height: 16),
             TextField(
               controller: _hex,
-              decoration: InputDecoration(labelText: 'Цвет записью', errorText: _badHex ? 'Нужно #RRGGBB' : null),
+              decoration: InputDecoration(labelText: 'Код цвета', errorText: _badHex ? 'Формат #RRGGBB' : null),
               onSubmitted: (v) {
                 final color = colorFromHex(v);
                 if (color == null) return setState(() => _badHex = true);
@@ -1717,8 +1841,8 @@ class _DataRowsState extends State<_DataRows> {
     final ready = ValueNotifier(chosen.containsValue(true));
     final yes = await askSheet(
       context,
-      title: 'Сбросить накопленное',
-      text: 'Музыка не трогается. Отмеченное уйдёт.',
+      title: 'Очистить данные',
+      text: 'Будут удалены выбранные данные. Музыкальные файлы сохранятся.',
       extra: StatefulBuilder(
         builder: (context, setInner) => Padding(
           padding: const EdgeInsets.only(top: 8),
@@ -1757,8 +1881,8 @@ class _DataRowsState extends State<_DataRows> {
     if (lost.isNotEmpty) {
       final sure = await askSheet(
         context,
-        title: 'Точно сбросить?',
-        text: 'Уйдёт: ${lost.join(', ')}. Это не вернуть.',
+        title: 'Удалить выбранные данные?',
+        text: 'Будут удалены без возможности восстановления: ${lost.join(', ')}.',
         yes: 'Сбросить',
         danger: true,
       );
@@ -1775,8 +1899,8 @@ class _DataRowsState extends State<_DataRows> {
       context,
       title: 'Сбросить все настройки?',
       text:
-          'Облик, сеть, Discord и прочее станут как после установки. '
-          'Музыка, плейлисты, избранное, свои темы, а также вид библиотеки, порядок и повтор останутся.',
+          'Будут восстановлены настройки по умолчанию. '
+          'Музыка, плейлисты, избранное, темы, вид библиотеки, порядок и повтор сохранятся.',
       yes: 'Сбросить',
       danger: true,
     );
@@ -1809,26 +1933,26 @@ class _DataRowsState extends State<_DataRows> {
           ),
         if (beside != null)
           _toggle(
-            'Хранить всё рядом с плеером',
+            'Хранить данные рядом с плеером',
             portable,
             (_) => setState(() => _trouble = DataHome.setPortable(beside, !portable)),
             subtitle:
                 _trouble ??
                 (pending
-                    ? 'Переезд — при следующем запуске'
-                    : 'Папка «${DataHome.folderName}» рядом с плеером: его можно унести целиком'),
+                    ? 'Папка сменится после перезапуска'
+                    : 'Папка «${DataHome.folderName}» рядом с плеером'),
             icon: Glyph.luggage,
           ),
         if (Journal.file case final journal?) ...[
           SettingRow(
             icon: Glyph.receipt,
             title: 'Журнал плеера',
-            subtitle: 'Что происходило и что не вышло · ${bytesLabel(journal.existsSync() ? journal.lengthSync() : 0)}',
+            subtitle: 'Размер · ${bytesLabel(journal.existsSync() ? journal.lengthSync() : 0)}',
             trailing: TextButton(onPressed: () => shareJournal(journal), child: const Text('Поделиться')),
           ),
           SettingRow(
             icon: Glyph.tune,
-            title: 'Что писать в журнал',
+            title: 'Подробность журнала',
             trailing: ValueMenu<bool>(
               value: widget.playback.journalFull,
               options: const {false: 'кратко', true: 'подробно'},
@@ -1839,13 +1963,13 @@ class _DataRowsState extends State<_DataRows> {
             'Названия файлов и запросы',
             widget.playback.journalNames,
             (v) => setState(() => widget.playback.journalNames = v),
-            subtitle: 'Названия файлов и адреса попадут в журнал — учтите, если отправляете его',
+            subtitle: 'Записывать имена файлов и адреса запросов',
             icon: Glyph.badge,
           ),
         ],
         SettingRow(
           icon: Glyph.broom,
-          title: 'Сбросить накопленное…',
+          title: 'Очистить данные…',
           subtitle: _done ?? widget.collected.map((c) => c.name.toLowerCase()).join(', '),
           trailing: GlyphIcon(Glyph.chevron, size: 20, color: tone.mute),
           onTap: _resetCollected,
@@ -1913,20 +2037,20 @@ class _UpdateRowsState extends State<_UpdateRows> {
     final share = updates.share;
     final String status;
     if (share != null) {
-      status = share > 0 ? 'Скачивается · ${(share * 100).round()} %' : 'Скачивается…';
+      status = share > 0 ? 'Загрузка · ${(share * 100).round()} %' : 'Загрузка…';
     } else if (updates.ready) {
-      status = 'Поставлено — осталось перезапустить';
+      status = 'Обновление установлено. Нужен перезапуск';
     } else if (updates.busy) {
-      status = 'Проверяется…';
+      status = 'Проверка обновлений…';
     } else if (news != null) {
       status = news.notes.isEmpty ? 'Вышло ${news.version}' : 'Вышло ${news.version}: ${news.notes}';
     } else if (checked == null) {
-      status = 'Ещё не проверялось';
+      status = 'Проверки ещё не было';
     } else if (!updates.reached) {
       // Сеть выключена в настройках — это не «нет связи»
-      status = 'Не проверилось — ${Net.on ? 'нет связи' : 'сеть выключена'} · ${_when(checked)}';
+      status = 'Ошибка проверки — ${Net.on ? 'нет связи' : 'сеть выключена'} · ${_when(checked)}';
     } else {
-      status = 'Новее нет · проверено ${_when(checked)}';
+      status = 'Обновлений нет · проверено ${_when(checked)}';
     }
     final busy = updates.busy || share != null;
     final Widget action = switch ((news, updates.ready)) {
@@ -1942,10 +2066,10 @@ class _UpdateRowsState extends State<_UpdateRows> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _toggle(
-          'Узнавать о новых сборках',
+          'Проверять обновления автоматически',
           updates.auto,
           (v) => updates.auto = v,
-          subtitle: 'Раз в полдня-сутки спрашивать, не вышло ли новое. Выключено — только кнопкой «Проверить»',
+          subtitle: 'Раз в 12–23 часа',
           icon: Glyph.bell,
         ),
         SettingRow(
@@ -2012,7 +2136,7 @@ class _CollectionRows extends StatelessWidget {
         SettingRow(
           icon: Glyph.sparkles,
           title: 'Собрано тем: $got/${seasons.length}',
-          subtitle: 'Тема собирается сама: в свой сезон она включается, а потом её можно надеть когда угодно',
+          subtitle: 'Тема открывается в свой сезон и остаётся доступной',
           below: ClipRRect(
             borderRadius: BorderRadius.circular(2),
             child: SizedBox(
@@ -2038,7 +2162,7 @@ class _CollectionRows extends StatelessWidget {
             last: i == owned.length - 1,
           ),
         if (ahead.isNotEmpty) ...[
-          const Caption('Ещё впереди', top: 20),
+          const Caption('Предстоящие темы', top: 20),
           for (final (i, season) in ahead.indexed)
             Opacity(
               opacity: 0.5,
@@ -2050,14 +2174,14 @@ class _CollectionRows extends StatelessWidget {
           const Caption('Перенос', top: 20),
           SettingRow(
             icon: Glyph.luggage,
-            title: 'Сохранить перенос тем',
-            subtitle: 'Темы, избранное и плейлисты — одним файлом: на другой телефон или ПК, после переустановки',
+            title: 'Экспортировать коллекцию',
+            subtitle: 'Темы, избранное и плейлисты в одном файле',
             onTap: () => _save(keeper),
           ),
           SettingRow(
             icon: Glyph.download,
-            title: 'Загрузить перенос тем',
-            subtitle: 'Из файла переноса; своё не пропадёт — дополнится',
+            title: 'Импортировать коллекцию',
+            subtitle: 'Дополняет текущую коллекцию данными из файла',
             last: !onPhone,
             onTap: () => _load(keeper),
           ),
@@ -2070,17 +2194,17 @@ class _CollectionRows extends StatelessWidget {
               icon: Glyph.sparkles,
             ),
             _toggle(
-              'Копия в «Документах»',
+              'Резервная копия в «Документах»',
               look.keepDocs,
               (v) => look.update((l) => l.keepDocs = v),
-              subtitle: 'Documents/Перелив: плеер удалят — коллекция останется; вернуть её — «Загрузить перенос тем»',
+              subtitle: 'Файл остаётся в «Документы/Перелив» после удаления плеера',
               icon: Glyph.folder,
             ),
             _toggle(
-              'Копия Android',
+              'Резервная копия Android',
               look.keepAndroid,
               (v) => look.update((l) => l.keepAndroid = v),
-              subtitle: 'Коллекция и списки — в резервную копию Google и на новый телефон при переносе. Ключи и прокси туда не попадают',
+              subtitle: 'Коллекция и списки сохраняются в копии Google. Ключи и прокси исключены',
               icon: Glyph.cloudUp,
               last: true,
             ),
@@ -2115,13 +2239,13 @@ class _SeasonRow extends StatelessWidget {
       icon: season.icon,
       lit: got,
       title: season.name,
-      subtitle: got ? (worn ? 'Надета · сезон $note' : 'Сезон $note') : 'Придёт $note',
+      subtitle: got ? (worn ? 'Активна · сезон $note' : 'Сезон $note') : 'Откроется $note',
       last: last,
       onTap: worn ? null : onWear,
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (got && !worn) ...[TextButton(onPressed: onWear, child: const Text('Надеть')), const SizedBox(width: 8)],
+          if (got && !worn) ...[TextButton(onPressed: onWear, child: const Text('Применить')), const SizedBox(width: 8)],
           dot,
           const SizedBox(width: 6),
         ],

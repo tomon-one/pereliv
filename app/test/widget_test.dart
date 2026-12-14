@@ -32,6 +32,39 @@ Track _track(String title, String artist, String album) => Track(
 Lists _lists() => Lists(File('${Directory.systemTemp.path}/pereliv-нет/lists.json'));
 
 void main() {
+  test('кэш обложек на ПК учитывает размер, повторное обращение, замену и очистку', () async {
+    final covers = Covers((path) async => Uint8List(2 << 20));
+    await covers.of('а');
+    await covers.of('б');
+    await covers.of('а');
+    await covers.of('в');
+    expect(covers.ready('а'), isNotNull);
+    expect(covers.ready('б'), isNull);
+    covers.forget('в');
+    await covers.of('г');
+    expect(covers.ready('а'), isNotNull);
+    covers.clear();
+    await covers.of('д');
+    await covers.of('е');
+    expect(covers.ready('д'), isNotNull);
+    expect(covers.ready('е'), isNotNull);
+  });
+
+  test('миниатюры делят буфер только при полном совпадении байтов', () async {
+    final covers = Covers(
+      (_) async => null,
+      sized: (path, side) async => Uint8List.fromList([side, 2, path == 'в' ? 4 : 3]),
+    );
+    final a = await covers.sized('а', 40);
+    final b = await covers.sized('б', 40);
+    expect(b, same(a));
+    expect(await covers.sized('в', 40), isNot(same(a)));
+    expect(await covers.sized('а', 48), isNot(same(a)));
+    covers.forget('а');
+    expect(covers.ready('б', side: 40)?.bytes, same(b));
+    expect(covers.ready('а', side: 40), isNull);
+  });
+
   test('число треков склоняется', () {
     expect([1, 2, 5, 11, 12, 14, 21, 22, 25, 111, 112, 152, 157].map(tracksLabel), [
       '1 трек',
@@ -302,6 +335,83 @@ void main() {
     expect(find.byTooltip('Играть'), findsOneWidget);
   });
 
+  testWidgets('смена вида сохраняет размер плиток, изменение окна и колонок пересчитывает его', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1200, 780);
+    addTearDown(tester.view.reset);
+    final dir = Directory.systemTemp.createTempSync('pereliv-grid-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final playback = Playback(sound: FakeSound(), memory: File('${dir.path}/state.json'))
+      ..setLibrary(List.generate(96, (i) => _track('Трек $i', 'Кто-то', 'А')))
+      ..playAt(50)
+      ..togglePause();
+    final sizes = <int>{};
+    final tiles = <String>{};
+    final covers = Covers(
+      (_) async => null,
+      sized: (path, side) async {
+        if (side > 100) tiles.add(path);
+        if (path == '/m/Трек 61.flac' && side > 100) sizes.add(side);
+        return null;
+      },
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(extensions: [Tone.light.copyWith(motion: true)]),
+        home: HomeScreen(playback: playback, covers: covers, lists: _lists()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tiles, contains('/m/Трек 50.flac'));
+    expect(tiles, isNot(contains('/m/Трек 0.flac')));
+    expect(sizes, {155});
+    playback.view = LibraryView.listening;
+    await tester.pump();
+    expect(find.descendant(of: find.byType(ListView), matching: find.text('Трек 50')), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 130));
+    playback.view = LibraryView.grid;
+    await tester.pumpAndSettle(const Duration(milliseconds: 40));
+    expect(sizes, {155});
+    tester.view.physicalSize = const Size(1280, 780);
+    await tester.pumpAndSettle();
+    expect(sizes, {155, 171});
+    playback.columns = 6;
+    await tester.pumpAndSettle();
+    expect(sizes, {155, 171, 140});
+    tester.view.physicalSize = const Size(2560, 1560);
+    tester.view.devicePixelRatio = 2;
+    await tester.pumpAndSettle();
+    expect(sizes, {155, 171, 140, 280});
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('сетка создаёт сердце при наведении и сохраняет его у избранного', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('pereliv-hover-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final playback = Playback(sound: FakeSound(), memory: File('${dir.path}/state.json'))
+      ..setLibrary([_track('Первая', 'Кто-то', 'А'), _track('Вторая', 'Кто-то', 'А')]);
+    final lists = Lists(File('${dir.path}/lists.json'));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: HomeScreen(playback: playback, covers: Covers((_) async => null), lists: lists),
+      ),
+    );
+    expect(find.byTooltip('В избранное'), findsNothing);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tester.getCenter(find.text('Первая')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('В избранное'));
+    await tester.pumpAndSettle();
+    await mouse.removePointer();
+    await tester.pumpAndSettle();
+    expect(lists.isFavorite('/m/Первая.flac'), isTrue);
+    expect(find.byTooltip('Убрать из избранного'), findsOneWidget);
+    await tester.tap(find.byTooltip('Убрать из избранного'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('В избранное'), findsNothing);
+    expect(playback.current, isNull);
+  });
+
   testWidgets('пустая библиотека говорит об этом', (tester) async {
     final dir = Directory.systemTemp.createTempSync('pereliv-empty-');
     addTearDown(() => dir.deleteSync(recursive: true));
@@ -448,11 +558,12 @@ void main() {
     );
 
     // Нажатие по обложке в панели — «Прослушивание»
-    await tester.tap(find.byTooltip('Обложка крупно').first); // и в панели, и в «Сейчас играет»
+    await tester.tap(find.byTooltip('Открыть «Прослушивание»'));
     // Смена вида — растворением: дождаться, пока прежний уйдёт
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(playback.view, LibraryView.listening);
+    expect(find.byTooltip('Показать текущий трек'), findsOneWidget);
     expect(find.text('3:20'), findsNWidgets(2)); // длина у двух строк
     expect(find.text('−3:20'), findsOneWidget); // часы в панели: осталось
     expect(find.byType(AspectRatio), findsWidgets);
@@ -517,6 +628,134 @@ void main() {
     expect(find.byTooltip('Пауза'), findsOneWidget);
   });
 
+  testWidgets('на ПК волна не перестраивает ползунок, а смена позиции — список', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('pereliv-seek-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final sound = FakeSound();
+    final playback = Playback(sound: sound, memory: File('${dir.path}/s.json'))
+      ..setLibrary([for (var i = 0; i < 20; i++) _track('Трек $i', 'Кто-то', 'А')])
+      ..view = LibraryView.listening
+      ..playAt(0, from: 40);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(extensions: [Tone.dark.copyWith(motion: true)]),
+        home: HomeScreen(playback: playback, covers: Covers((_) async => null), lists: _lists()),
+      ),
+    );
+    await tester.pump(const Duration(seconds: 1));
+    final slider = find.byWidgetPredicate((w) => w is LineSlider && w.wave == true);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tester.getCenter(slider));
+    await tester.pump();
+    final before = tester.widget<LineSlider>(slider);
+    final title = tester.widget<Text>(find.text('Трек 1'));
+    playback.slider = 0.35;
+    await tester.pump(const Duration(milliseconds: 220));
+    final volume = find.byWidgetPredicate((w) => w is LineSlider && w.wave == null);
+    expect(tester.widget<LineSlider>(volume).value, 0.35);
+    expect(tester.widget<Text>(find.text('Трек 1')), same(title));
+    expect(tester.widget<LineSlider>(slider), same(before));
+    sound.playing = (id: sound.playing!.id, seconds: 45);
+    playback.tick();
+    await tester.pump();
+    expect(tester.widget<LineSlider>(slider).wavePosition!(), closeTo(45 / 200, 0.01));
+    expect(tester.widget<Text>(find.text('Трек 1')), same(title));
+    await mouse.removePointer();
+    playback.togglePause();
+    await tester.pumpAndSettle();
+    expect(Pulse.bar.running, isFalse);
+    await tester.tapAt(tester.getCenter(find.byWidgetPredicate((w) => w is LineSlider && w.wave == false)));
+    await tester.pump();
+    expect(playback.position, closeTo(100, 0.1));
+  });
+
+  testWidgets('на телефоне неподвижный список остаётся интерактивным и отпускает слой на паузе', (tester) async {
+    onPhone = true;
+    addTearDown(() => onPhone = false);
+    final dir = Directory.systemTemp.createTempSync('pereliv-list-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final playback = Playback(sound: FakeSound(), memory: File('${dir.path}/s.json'))
+      ..setLibrary([for (var i = 0; i < 50; i++) _track('Трек $i', 'Кто-то', 'А')])
+      ..view = LibraryView.listening
+      ..playAt(0);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 820);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(extensions: [Tone.dark.copyWith(motion: true)]),
+        home: HomeScreen(playback: playback, covers: Covers((_) async => null), lists: _lists()),
+      ),
+    );
+    Future<void> idle() async {
+      for (var i = 0; i < 22; i++) {
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+    }
+
+    final list = find.byWidgetPredicate((w) => w.runtimeType.toString() == '_StillList');
+    await tester.pump(const Duration(milliseconds: 300));
+    final layer = tester.renderObject(list).debugLayer!;
+    final live = layer.engineLayer;
+    await idle();
+    final cached = layer.engineLayer;
+    expect(cached, isNot(same(live)));
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(layer.engineLayer, same(cached));
+    await tester.drag(find.text('Трек 3'), const Offset(0, -340));
+    await tester.pump();
+    expect(layer.engineLayer, isNot(same(cached)));
+    await idle();
+    await tester.tap(find.text('Трек 10'));
+    await idle();
+    expect(playback.current!.title, 'Трек 10');
+    playback.togglePause();
+    await tester.pumpAndSettle();
+    expect(tester.renderObject(list).debugLayer, isNull);
+    expect(layer.debugDisposed, isTrue);
+    expect(Pulse.bar.running, isFalse);
+    playback.togglePause();
+    await idle();
+    final resumed = tester.renderObject(list).debugLayer!;
+    playback.view = LibraryView.grid;
+    await idle();
+    expect(resumed.debugDisposed, isTrue);
+    playback.togglePause();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('на телефоне волна движется без пересборки ползунка, перемотка работает и на паузе', (tester) async {
+    onPhone = true;
+    addTearDown(() => onPhone = false);
+    final dir = Directory.systemTemp.createTempSync('pereliv-seek-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final playback = Playback(sound: FakeSound(), memory: File('${dir.path}/s.json'))
+      ..setLibrary([_track('Трек', 'Кто-то', 'Альбом')])
+      ..playAt(0, from: 40);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 820);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(extensions: [Tone.dark.copyWith(motion: true)]),
+        home: HomeScreen(playback: playback, covers: Covers((_) async => null), lists: _lists()),
+      ),
+    );
+    final slider = find.byType(LineSlider);
+    final before = tester.widget<LineSlider>(slider);
+    expect(Pulse.bar.running, isTrue);
+    await tester.pump(const Duration(milliseconds: 110));
+    expect(tester.widget<LineSlider>(slider), same(before));
+    playback.togglePause();
+    await tester.pumpAndSettle();
+    expect(Pulse.bar.running, isFalse);
+    await tester.tapAt(tester.getCenter(slider));
+    await tester.pump();
+    expect(playback.position, closeTo(100, 0.1));
+    expect(tester.widget<LineSlider>(slider).wavePosition!(), closeTo(0.5, 0.001));
+    expect(playback.playing, isFalse);
+  });
+
   testWidgets('телефон в портрете: полная библиотека, шапка и панель в два ряда помещаются', (tester) async {
     onPhone = true;
     addTearDown(() => onPhone = false);
@@ -532,9 +771,14 @@ void main() {
     // TECNO POVA 3: 1080×2460 при плотности 2,75
     tester.view.physicalSize = const Size(392, 894);
     addTearDown(tester.view.reset);
+    final lists = Lists(File('${dir.path}/lists.json'));
+    final playlist = lists.create('Вечер');
+    for (final track in playback.library) {
+      lists.toggleIn(playlist, track.path);
+    }
     await tester.pumpWidget(
       MaterialApp(
-        home: HomeScreen(playback: playback, covers: Covers((_) async => null), lists: _lists()),
+        home: HomeScreen(playback: playback, covers: Covers((_) async => null), lists: lists),
       ),
     );
     expect(tester.takeException(), isNull);
@@ -574,6 +818,21 @@ void main() {
     await tester.tapAt(const Offset(20, 100));
     await tester.pumpAndSettle();
     expect(find.byTooltip('Без звука'), findsNothing);
+    tester.view.physicalSize = const Size(360, 820);
+    playback.order = LibraryOrder.own;
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    final libraryLabel = find.text('Библиотека');
+    final ownOrder = find.text('Свой');
+    expect(tester.getSize(libraryLabel).width, greaterThan(82));
+    expect(tester.getSize(ownOrder).width, greaterThan(38));
+    expect(tester.getCenter(libraryLabel).dy, tester.getCenter(ownOrder).dy);
+    await tester.tap(find.text('Библиотека'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Вечер'));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(find.text('По списку')).dy, tester.getCenter(find.text('Вечер')).dy);
+    expect(find.text('Вечер').hitTestable(), findsOneWidget);
     // Низкое окно телефона (поворот) — всё равно не мини-вид
     tester.view.physicalSize = const Size(894, 392);
     await tester.pump();
@@ -979,12 +1238,12 @@ void main() {
     // Настройки — вкладками: открыть раздел
     await tester.tap(find.text('Библиотека').hitTestable());
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Переносить файлы, брошенные в окно'));
+    await tester.tap(find.text('Перемещать файлы при перетаскивании'));
     await tester.pump();
     expect(playback.moveDropped, isTrue);
     await tester.tap(find.text('Перечитать теги всех файлов'));
     await tester.pumpAndSettle();
-    expect(find.text('Перечитано: 3 трека'), findsOneWidget);
+    expect(find.text('Теги обновлены: 3 трека'), findsOneWidget);
     // Настройки — страница: назад стрелкой
     await tester.tap(find.byTooltip('Назад'));
     await tester.pumpAndSettle();
@@ -1022,17 +1281,17 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Библиотека').hitTestable());
     await tester.pumpAndSettle();
-    expect(find.text('Переносить файлы, брошенные в окно'), findsOneWidget);
+    expect(find.text('Перемещать файлы при перетаскивании'), findsOneWidget);
     await tester.restartAndRestore();
     await tester.pumpAndSettle();
-    expect(find.text('Переносить файлы, брошенные в окно'), findsOneWidget);
+    expect(find.text('Перемещать файлы при перетаскивании'), findsOneWidget);
 
     // Закрыли — после выгрузки не открывается
     await tester.tap(find.byTooltip('Назад'));
     await tester.pumpAndSettle();
     await tester.restartAndRestore();
     await tester.pumpAndSettle();
-    expect(find.text('Переносить файлы, брошенные в окно'), findsNothing);
+    expect(find.text('Перемещать файлы при перетаскивании'), findsNothing);
 
     // Поиск по библиотеке — с тем же запросом и тем же отбором
     await tester.tap(find.byTooltip('Поиск по библиотеке (Ctrl+F)'));
@@ -1062,10 +1321,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Библиотека').hitTestable());
     await tester.pumpAndSettle();
-    expect(find.text('Не прочитались: 1'), findsOneWidget);
+    expect(find.text('Не загружено файлов: 1'), findsOneWidget);
     unreadableFiles.value = const [];
     await tester.pumpAndSettle();
-    expect(find.text('Не прочитались: 1'), findsNothing);
+    expect(find.text('Не загружено файлов: 1'), findsNothing);
   });
 
   testWidgets('стрелки по плиткам библиотеки и строкам без отладочной метки, как в релизе', (tester) async {
@@ -1177,6 +1436,40 @@ void main() {
     expect(sound.log.last, startsWith('seek /m/Первая.flac 5'));
   });
 
+  for (final phone in [false, true]) {
+    testWidgets('выбор плейлиста раскрывается плавно (${phone ? 'Android' : 'ПК'})', (tester) async {
+      final oldPhone = onPhone;
+      onPhone = phone;
+      addTearDown(() => onPhone = oldPhone);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = phone ? const Size(392, 894) : const Size(1280, 800);
+      addTearDown(tester.view.reset);
+      final dir = Directory.systemTemp.createTempSync('pereliv-header-motion-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final playback = Playback(sound: FakeSound(), memory: File('${dir.path}/s.json'))..view = LibraryView.listening;
+      final lists = Lists(File('${dir.path}/lists.json'));
+      lists.selectedPlaylist = lists.create('Вечер');
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(extensions: [Tone.light.copyWith(motion: true)]),
+          home: HomeScreen(playback: playback, covers: Covers((_) async => null), lists: lists),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final reveal = find.ancestor(
+        of: find.text('Вечер'),
+        matching: find.byWidgetPredicate((w) => w is SizeTransition && w.axis == Axis.horizontal),
+      );
+      expect(reveal, findsNothing);
+      playback.view = LibraryView.grid;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 130));
+      expect(tester.widget<SizeTransition>(reveal).sizeFactor.value, inExclusiveRange(0, 1));
+      await tester.pumpAndSettle();
+      expect(tester.widget<SizeTransition>(reveal).sizeFactor.value, 1);
+    });
+  }
+
   testWidgets('выбор плейлиста над треками открывает его порядок и очередь', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1280, 800);
@@ -1201,6 +1494,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Вечер'));
     await tester.pumpAndSettle();
+    expect(tester.getCenter(find.text('Как в плейлисте')).dy, tester.getCenter(find.text('Вечер')).dy);
     expect(find.text('Вторая'), findsNothing);
     expect(playback.current, isNull);
     expect(playback.queue, [tracks[2], tracks[0]]);
@@ -1330,6 +1624,24 @@ void main() {
     await tester.pumpAndSettle();
     final above = tester.getTopLeft(find.text('Трек 158').last).dy;
     expect(above, lessThan(tester.getTopLeft(find.text('Трек 159').last).dy));
+  });
+
+  testWidgets('приветствие объясняет доступ к обложкам только с Android 13', (tester) async {
+    final oldPhone = onPhone;
+    onPhone = true;
+    addTearDown(() => onPhone = oldPhone);
+    await tester.pumpWidget(const MaterialApp(home: Scaffold()));
+    for (final sdk in [32, 33]) {
+      final dialog = showWelcome(tester.element(find.byType(Scaffold)), sdk: sdk);
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('обложки из папок альбомов', findRichText: true),
+        sdk == 33 ? findsOneWidget : findsNothing,
+      );
+      await tester.tap(find.text('Дать доступ'));
+      await tester.pumpAndSettle();
+      await dialog;
+    }
   });
 
   testWidgets('приветствие первого запуска: о плеере, кнопка закрывает', (tester) async {

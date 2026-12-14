@@ -3,8 +3,8 @@ import 'dart:io' show Platform;
 /// Версия — по `docs/versions.md`; цифры и номер сборки есть и в `pubspec.yaml` (их сверяет проверка).
 const appStage = 'pr';
 const appRelease = 'Искра';
-const appNumber = '0.1.0';
-const appBuild = 4;
+const appNumber = '0.1.1';
+const appBuild = 5;
 
 const appVersion = '$appStage-$appRelease.$appNumber';
 

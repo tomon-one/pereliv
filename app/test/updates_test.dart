@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:ed25519_edwards/ed25519_edwards.dart' as ed;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pereliv/catalog.dart' show Net;
 import 'package:pereliv/install.dart' show Installed;
 import 'package:pereliv/update.dart';
 import 'package:pereliv/updates.dart';
@@ -127,6 +128,23 @@ void main() {
     await updates.check();
     expect(updates.next, now.add(checkAgainOffline));
     expect(updates.news, isNotNull);
+  });
+
+  test('интернет выключен: проверка ждёт включения сети и сохраняет автопроверку', () async {
+    final wasOnline = Net.on;
+    addTearDown(() => Net.on = wasOnline);
+    Net.on = false;
+    answer = Fresh(_news());
+    updates.start();
+    await updates.check();
+    expect(updates.checked, isNull);
+    expect(updates.auto, isTrue);
+
+    Net.on = true;
+    updates.start();
+    await Future<void>.delayed(Duration.zero);
+    expect(updates.checked, now);
+    expect(updates.news?.version, _news().version);
   });
 
   test('откат на площадке: подписанная старее пришедшей или 404 — пришедшая новость не стирается', () async {

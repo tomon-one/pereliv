@@ -76,6 +76,7 @@ const artWait = Duration(seconds: 2);
 class Mpris extends DBusObject {
   Mpris._(this.playback, this._bus, this._art) : super(DBusObjectPath(_path)) {
     playback.addListener(_changed);
+    playback.volume.addListener(_changed);
   }
 
   final Playback playback;
@@ -122,6 +123,7 @@ class Mpris extends DBusObject {
 
   Future<void> close() async {
     playback.removeListener(_changed);
+    playback.volume.removeListener(_changed);
     _arrivedTimer?.cancel();
     await _bus.close();
   }

@@ -36,7 +36,7 @@ class _NowPlaying extends StatelessWidget {
             for (var i = at + 1; i < queue.length && i <= at + room; i++) i,
         ];
         return Container(
-          width: 272,
+          width: _nowWidth,
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
           decoration: BoxDecoration(
             border: Border(left: BorderSide(color: tone.line)),
@@ -195,13 +195,14 @@ class _Grid extends StatelessWidget {
             ? playback.columns
             : (inner / (_gridTile + _gridGap)).ceil().clamp(1, 1000);
         final tileWidth = (inner - _gridGap * (columns - 1)) / columns;
+        if (!onPhone) covers.gridSide = (tileWidth * MediaQuery.devicePixelRatioOf(context)).round();
         final tileHeight = _tileHeight(tileWidth, MediaQuery.textScalerOf(context));
         final step = Offset(tileWidth + _gridGap, tileHeight + _gridRowGap);
         Offset place(int i) => Offset((i % columns) * step.dx, (i ~/ columns) * step.dy);
         return GridView.builder(
           controller: controller,
-          // Обложки — заранее, на экран вперёд: при быстрой прокрутке не видно, как они подгружаются
-          scrollCacheExtent: const ScrollCacheExtent.pixels(800),
+          // На ПК готовим ещё ряд плиток. На телефоне оставляем запас для быстрого свайпа.
+          scrollCacheExtent: ScrollCacheExtent.pixels(onPhone ? 800 : step.dy.clamp(160, 320)),
           padding: EdgeInsets.fromLTRB(_gridPad, _gridPad, _gridPad, _gridPad + _Floor.of(context)),
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: columns,
@@ -446,7 +447,7 @@ class _Listening extends StatelessWidget {
           )
         : ListView.builder(
             controller: controller,
-            scrollCacheExtent: const ScrollCacheExtent.pixels(600),
+            scrollCacheExtent: ScrollCacheExtent.pixels(onPhone ? 600 : 112),
             itemExtent: playback.rowHeight,
             padding: EdgeInsets.only(bottom: 8 + _Floor.of(context)),
             itemCount: only?.length ?? tracks.length,
@@ -456,7 +457,21 @@ class _Listening extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(padding: const EdgeInsets.fromLTRB(8, 4, 8, 4), child: sourceChoice),
-        Expanded(child: _LibraryStop(child: list)),
+        Expanded(
+          child: _LibraryStop(
+            child: onPhone
+                ? _StillList(
+                    active: playback.playing &&
+                        !playback.held &&
+                        !playback.outputLost &&
+                        playback.view == LibraryView.listening &&
+                        Tone.of(context).motion &&
+                        tracks.isNotEmpty,
+                    child: list,
+                  )
+                : list,
+          ),
+        ),
       ],
     );
     if (listOnly || tracks.isEmpty) return panel;
@@ -491,6 +506,101 @@ class _Listening extends StatelessWidget {
         SizedBox(width: playback.listWidth, child: panel),
       ],
     );
+  }
+}
+
+/// На Android волна заставляет растеризовать даже неподвижный список.
+/// Сохраняем только его изображение. Сам список по-прежнему принимает жесты.
+class _StillList extends SingleChildRenderObjectWidget {
+  const _StillList({required this.active, required super.child});
+
+  final bool active;
+
+  @override
+  _ListBoundary createRenderObject(BuildContext context) =>
+      _ListBoundary(active ? MediaQuery.devicePixelRatioOf(context) : 0);
+
+  @override
+  void updateRenderObject(BuildContext context, _ListBoundary renderObject) {
+    final ratio = active ? MediaQuery.devicePixelRatioOf(context) : 0.0;
+    if (renderObject.ratio == ratio) return;
+    renderObject.ratio = ratio;
+    renderObject.markNeedsCompositingBitsUpdate();
+    renderObject.markNeedsPaint();
+  }
+}
+
+class _ListBoundary extends RenderProxyBox {
+  _ListBoundary(this.ratio);
+  double ratio;
+
+  // При выключении Flutter сам отпускает слой вместе с текстурой.
+  @override
+  bool get isRepaintBoundary => ratio > 0;
+
+  @override
+  OffsetLayer updateCompositedLayer({required covariant _ListLayer? oldLayer}) =>
+      (oldLayer ?? _ListLayer())
+        ..ratio = ratio
+        ..bounds = size;
+}
+
+class _ListLayer extends OffsetLayer {
+  late Size bounds;
+  late double ratio;
+  Duration? _since;
+
+  // Любая перерисовка внутри списка, включая догрузку обложки, заменяет
+  // сохранённую картинку обычным деревом слоёв в том же кадре.
+  @override
+  void addToScene(ui.SceneBuilder builder) {
+    _since = WidgetsBinding.instance.currentSystemFrameTimeStamp;
+    super.addToScene(builder);
+  }
+
+  @override
+  void updateSubtreeNeedsAddToScene() {
+    super.updateSubtreeNeedsAddToScene();
+    final start = _since;
+    if (start == null || WidgetsBinding.instance.currentSystemFrameTimeStamp - start < const Duration(milliseconds: 600)) {
+      return;
+    }
+    _since = null;
+    final source = engineLayer;
+    final pixels = bounds * ratio;
+    // До 12 МиБ на RGBA. На больших экранах оставляем обычную отрисовку.
+    if (source == null || pixels.isEmpty || pixels.width.ceil() * pixels.height.ceil() > (3 << 20) ||
+        !supportsRasterization()) {
+      return;
+    }
+
+    final transform = Matrix4.diagonal3Values(ratio, ratio, 1)..translateByDouble(-offset.dx, -offset.dy, 0, 1);
+    final scene = (ui.SceneBuilder()
+          ..pushTransform(transform.storage)
+          ..addRetained(source)
+          ..pop())
+        .build();
+    final ui.Image image;
+    try {
+      image = scene.toImageSync(pixels.width.ceil(), pixels.height.ceil());
+    } on ui.PictureRasterizationException catch (error) {
+      FlutterError.reportError(FlutterErrorDetails(exception: error));
+      return;
+    } finally {
+      scene.dispose();
+    }
+    final recorder = ui.PictureRecorder();
+    Canvas(recorder)
+      ..scale(1 / ratio)
+      ..drawImage(image, Offset.zero, Paint());
+    final picture = recorder.endRecording();
+    image.dispose();
+    final builder = ui.SceneBuilder();
+    engineLayer = builder.pushOffset(offset.dx, offset.dy);
+    builder.addPicture(Offset.zero, picture);
+    builder.pop();
+    builder.build().dispose();
+    picture.dispose();
   }
 }
 
@@ -733,10 +843,9 @@ class _TileState extends State<_Tile> {
                     children: [
                       CoverImage(path: track.path, title: track.title, covers: covers, size: 180),
                       IgnorePointer(
-                        child: AnimatedOpacity(
+                        child: AnimatedSwitcher(
                           duration: const Duration(milliseconds: 240),
-                          opacity: current ? 1 : 0,
-                          child: _PlayingMark(tone: tone, moving: current && widget.playing),
+                          child: current ? _PlayingMark(tone: tone, moving: widget.playing) : null,
                         ),
                       ),
                       AnimatedOpacity(
@@ -750,10 +859,9 @@ class _TileState extends State<_Tile> {
                           final shown = _hover || lists.isFavorite(track.path);
                           return IgnorePointer(
                             ignoring: !shown,
-                            child: AnimatedOpacity(
+                            child: AnimatedSwitcher(
                               duration: const Duration(milliseconds: 150),
-                              opacity: shown ? 1 : 0,
-                              child: Align(
+                              child: !shown ? null : Align(
                                 alignment: Alignment.topRight,
                                 child: Padding(
                                   padding: const EdgeInsets.all(4),

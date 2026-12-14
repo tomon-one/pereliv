@@ -8,7 +8,7 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pereliv/library.dart';
 import 'package:pereliv/engine.dart' show TrackInfo;
-import 'package:pereliv/kit.dart' show Glass, Tone, glassAlpha, onPhone;
+import 'package:pereliv/kit.dart' show Glass, LineSlider, SettingRow, Tone, ValueMenu, glassAlpha, onPhone;
 import 'package:pereliv/look.dart';
 import 'package:pereliv/playback.dart';
 import 'package:pereliv/settings.dart';
@@ -343,29 +343,29 @@ void main() {
     // Своя палитра — на месте и сразу на всём плеере; «Отменить» — прежняя
     await tester.tap(find.byTooltip('Своя палитра'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.widgetWithText(TextField, 'Цвет записью'), '#00FF00');
+    await tester.enterText(find.widgetWithText(TextField, 'Код цвета'), '#00FF00');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pump();
     expect(look.palette.colors.first, const Color(0xFF00FF00));
     await tester.tap(find.text('Отменить'));
     await tester.pumpAndSettle();
     expect(look.palette.name, 'бирюзовый');
-    expect(find.text('Цвет записью'), findsNothing);
+    expect(find.text('Код цвета'), findsNothing);
 
     await tester.tap(find.byTooltip('Своя палитра'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.widgetWithText(TextField, 'Цвет записью'), '#FF0000');
+    await tester.enterText(find.widgetWithText(TextField, 'Код цвета'), '#FF0000');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pump();
     await tester.tap(find.byTooltip('Добавить цвет'));
     await tester.pump();
     // Имя готовой палитры занято
-    await tester.enterText(find.widgetWithText(TextField, 'Имя темы'), 'Закат');
+    await tester.enterText(find.widgetWithText(TextField, 'Название темы'), 'Закат');
     await tester.pump();
-    expect(find.text('Имя занято готовой палитрой'), findsOneWidget);
-    await tester.enterText(find.widgetWithText(TextField, 'Имя темы'), 'огонь');
+    expect(find.text('Это название уже есть у встроенной темы'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextField, 'Название темы'), 'огонь');
     await tester.pump();
-    await tester.tap(find.text('Сохранить эту тему'));
+    await tester.tap(find.text('Сохранить тему'));
     await tester.pumpAndSettle();
     expect(look.palette.name, 'огонь');
     expect(look.palette.colors.length, 2);
@@ -378,6 +378,176 @@ void main() {
     expect(look.themes, isEmpty);
     expect(File('${dir.path}/look.json').existsSync(), isTrue);
   });
+
+  test('новая палитра заполняет фон по направлению градиента', () {
+    for (final slope in Slope.values) {
+      final look = Look()
+        ..tint = Tint.strong
+        ..slope = slope;
+      final from = themeFor(look, Brightness.dark).extension<LookShade>()!;
+      look.palette = readyPalettes[2];
+      final to = themeFor(look, Brightness.dark).extension<LookShade>()!;
+      final old = from.backdrop!.gradient!;
+      final next = to.backdrop!.gradient!;
+      final middle = from.lerp(to, 0.5).backdrop!.gradient!;
+      expect(middle.colors.first, next.colors.first, reason: slope.label);
+      expect(middle.colors.last, old.colors.last, reason: slope.label);
+      expect(middle.runtimeType, next.runtimeType, reason: slope.label);
+      if (middle is LinearGradient) {
+        expect(middle.begin, slope.from);
+        expect(middle.end, slope.to);
+      }
+    }
+  });
+
+  for (final phone in [false, true]) {
+    testWidgets('направление градиента выбирается по образцу (${phone ? 'Android' : 'ПК'})', (tester) async {
+      final wasPhone = onPhone;
+      onPhone = phone;
+      addTearDown(() => onPhone = wasPhone);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = phone ? const Size(392, 894) : const Size(1280, 800);
+      addTearDown(tester.view.reset);
+      final dir = Directory.systemTemp.createTempSync('pereliv-slope-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final playback = Playback(sound: FakeSound(), memory: File('${dir.path}/state.json'));
+      final memory = File('${dir.path}/look.json');
+      final look = Look(memory)
+        ..tint = Tint.fair
+        ..palette = readyPalettes[1];
+      await tester.pumpWidget(
+        ListenableBuilder(
+          listenable: look,
+          builder: (_, home) => MaterialApp(
+            theme: themeFor(look, Brightness.dark),
+            themeAnimationDuration: const Duration(milliseconds: 200),
+            home: home,
+          ),
+          child: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showSettings(context, playback, look: look, section: 'Облик'),
+                child: const Text('открыть'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('открыть'));
+      await tester.pumpAndSettle();
+      final menu = find.byType(ValueMenu<Slope>);
+      final sample = find.descendant(
+        of: menu,
+        matching: find.byWidgetPredicate((w) => w is Container && w.decoration is BoxDecoration &&
+            (w.decoration as BoxDecoration).gradient != null),
+      );
+      await tester.ensureVisible(menu);
+      await tester.pumpAndSettle();
+      final gradient = (tester.widget<Container>(sample).decoration as BoxDecoration).gradient! as LinearGradient;
+      expect(gradient.begin, Alignment.bottomCenter);
+      expect(gradient.colors.first, isNot(gradient.colors.last));
+      final toggleTrack = find.descendant(
+        of: find.widgetWithText(SettingRow, 'Градиент фона'),
+        matching: find.byWidgetPredicate((w) => w is Container && w.decoration is BoxDecoration &&
+            (w.decoration as BoxDecoration).gradient != null),
+      );
+      Gradient colorsOf(Finder finder) => (tester.widget<Container>(finder).decoration as BoxDecoration).gradient!;
+      final oldTrack = colorsOf(toggleTrack);
+      look.update((l) => l.palette = readyPalettes[2]);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      final earlySample = colorsOf(sample);
+      final earlyTrack = colorsOf(toggleTrack);
+      expect(earlySample, isNot(gradient));
+      expect(earlyTrack, isNot(oldTrack));
+      await tester.pump(const Duration(milliseconds: 55));
+      final middleSample = colorsOf(sample);
+      final middleTrack = colorsOf(toggleTrack);
+      expect(middleSample, isNot(earlySample));
+      expect(middleTrack, isNot(earlyTrack));
+      await tester.pumpAndSettle();
+      expect(colorsOf(sample), isNot(middleSample));
+      expect(colorsOf(toggleTrack), isNot(middleTrack));
+      await tester.tap(sample);
+      await tester.pumpAndSettle();
+      for (final slope in Slope.values) {
+        expect(find.text(slope.label), findsOneWidget);
+      }
+      final radial = find.byWidgetPredicate((w) => w is Container && w.decoration is BoxDecoration &&
+          (w.decoration as BoxDecoration).gradient is RadialGradient);
+      await tester.tap(radial);
+      await tester.pumpAndSettle();
+      expect((Look(memory)..load()).slope, Slope.round);
+      expect((tester.widget<Container>(sample).decoration as BoxDecoration).gradient, isA<RadialGradient>());
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final phone in [false, true]) {
+    testWidgets('непрозрачность применяется после жеста (${phone ? 'Android' : 'ПК'})', (tester) async {
+      final wasPhone = onPhone;
+      onPhone = phone;
+      addTearDown(() => onPhone = wasPhone);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = phone ? const Size(392, 894) : const Size(1280, 800);
+      addTearDown(tester.view.reset);
+      final dir = Directory.systemTemp.createTempSync('pereliv-veil-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final playback = Playback(sound: FakeSound(), memory: File('${dir.path}/state.json'));
+      final memory = File('${dir.path}/look.json');
+      final look = Look(memory)..update((l) => l.blur = true);
+      final original = memory.readAsStringSync();
+      var changes = 0;
+      look.addListener(() => changes++);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showSettings(context, playback, look: look, section: 'Облик'),
+                child: const Text('открыть'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('открыть'));
+      await tester.pumpAndSettle();
+      final row = find.ancestor(of: find.text('Непрозрачность стекла'), matching: find.byType(SettingRow));
+      final slider = find.descendant(of: row, matching: find.byType(LineSlider));
+      await tester.ensureVisible(slider);
+      await tester.pumpAndSettle();
+      final box = tester.getRect(slider);
+      Offset at(double fraction) => Offset(box.left + box.width * fraction, box.center.dy);
+      final drag = await tester.startGesture(at(0.98));
+      await drag.moveTo(at(0.55));
+      await tester.pump();
+      expect(find.descendant(of: row, matching: find.text('95 %')), findsOneWidget);
+      expect(look.veil, 1);
+      expect(memory.readAsStringSync(), original);
+      expect(changes, 0);
+      // Последнее движение и отпускание могут прийти до следующего кадра.
+      await drag.moveTo(at(0.02));
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(changes, 1);
+      expect((Look(memory)..load()).veil, Look.minVeil);
+
+      final canceled = await tester.startGesture(at(0.02));
+      await canceled.moveTo(at(0.55));
+      await tester.pump();
+      expect(find.descendant(of: row, matching: find.text('95 %')), findsOneWidget);
+      await canceled.cancel();
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: row, matching: find.text('85 %')), findsOneWidget);
+      expect(changes, 1);
+
+      await tester.tapAt(at(0.30));
+      await tester.pumpAndSettle();
+      expect(changes, 2);
+      expect((Look(memory)..load()).veil, closeTo(0.9, 0.0001));
+    });
+  }
 
   testWidgets('настройки: поиск оставляет подходящие строки; образец — с играющим треком', (tester) async {
     tester.view.physicalSize = const Size(1200, 1400);

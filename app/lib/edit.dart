@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -193,13 +194,14 @@ class _EditTrackState extends State<EditTrack> with SingleTickerProviderStateMix
     } on CatalogsSilent catch (e) {
       // Каталоги не ответили — это не «не нашлось»: причина уже в сообщении
       trouble('$e', asked: true);
-      found = null;
+    } finally {
+      if (mounted) {
+        setState(() {
+          _searching = false;
+          _found = found;
+        });
+      }
     }
-    if (!mounted) return;
-    setState(() {
-      _searching = false;
-      _found = found;
-    });
   }
 
   Future<void> _choose(Found found) async {
@@ -394,6 +396,8 @@ class _EditTrackState extends State<EditTrack> with SingleTickerProviderStateMix
     final fields = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        _coverControls(),
+        const SizedBox(height: 16),
         if (origin != null)
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
@@ -406,8 +410,6 @@ class _EditTrackState extends State<EditTrack> with SingleTickerProviderStateMix
         _field('Исполнитель', _artist, chosen?.artist),
         _field('Альбом', _album, chosen?.album),
         SizedBox(width: 140, child: _field('Год', _year, chosen?.year, keyboard: TextInputType.number)),
-        const SizedBox(height: 12),
-        _coverControls(),
       ],
     );
     if (wide) {
@@ -599,6 +601,8 @@ class _EditTrackState extends State<EditTrack> with SingleTickerProviderStateMix
   }
 
   Widget _catalog(BuildContext context) {
+    final tone = Tone.of(context);
+    final online = Net.on;
     final found = _found;
     final chosen = _chosen;
     final query = _title.text.trim();
@@ -609,11 +613,10 @@ class _EditTrackState extends State<EditTrack> with SingleTickerProviderStateMix
           children: [
             Flexible(
               child: OutlinedButton.icon(
-                onPressed: _searching || _busy ? null : _search,
-                icon: AnimatedSwitcher(
-                  duration: Tone.of(context).motion ? const Duration(milliseconds: 120) : Duration.zero,
-                  child: _searching ? const Spinner() : const GlyphIcon(Glyph.globeSearch, size: 18),
-                ),
+                onPressed: !online || _searching || _busy ? null : _search,
+                icon: _searching && tone.motion && !MediaQuery.disableAnimationsOf(context)
+                    ? const _SearchingGlyph()
+                    : const GlyphIcon(Glyph.globeSearch, size: 18),
                 label: Text(_searching ? 'Идёт поиск…' : 'Найти оригинал в каталогах'),
               ),
             ),
@@ -623,8 +626,8 @@ class _EditTrackState extends State<EditTrack> with SingleTickerProviderStateMix
           Padding(
             padding: const EdgeInsets.only(top: 8),
             child: Text(
-              '$_catalogs: название, альбом, год и обложка оригинала.',
-              style: TextStyle(fontSize: 12, color: Tone.of(context).mute),
+              online ? '$_catalogs: название, альбом, год и обложка оригинала.' : 'Интернет отключён в настройках',
+              style: TextStyle(fontSize: 12, color: tone.mute),
             ),
           ),
         if (found != null && found.isEmpty)
@@ -639,7 +642,7 @@ class _EditTrackState extends State<EditTrack> with SingleTickerProviderStateMix
                   chosen != null && f.title == chosen.title && f.source == chosen.source && f.album == chosen.album,
               leading: SizedBox.square(
                 dimension: 40,
-                child: f.thumb == null
+                child: !online || f.thumb == null
                     ? const GlyphIcon(Glyph.album)
                     : Image.network(f.thumb!, errorBuilder: (_, _, _) => const GlyphIcon(Glyph.album)),
               ),
@@ -649,7 +652,7 @@ class _EditTrackState extends State<EditTrack> with SingleTickerProviderStateMix
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
-              trailing: Net.shops && f.page != null
+              trailing: online && Net.shops && f.page != null
                   ? IconButton(
                       tooltip: 'Где купить',
                       icon: const GlyphIcon(Glyph.store),
@@ -665,7 +668,7 @@ class _EditTrackState extends State<EditTrack> with SingleTickerProviderStateMix
               spacing: 8,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                if (chosen.cover != null)
+                if (online && chosen.cover != null)
                   TextButton(onPressed: _busy ? null : _takeCover, child: const Text('Взять обложку')),
                 if (_differs(chosen) case final differs when differs.isNotEmpty)
                   FilledButton.tonal(
@@ -682,6 +685,20 @@ class _EditTrackState extends State<EditTrack> with SingleTickerProviderStateMix
       ],
     );
   }
+}
+
+class _SearchingGlyph extends StatelessWidget {
+  const _SearchingGlyph();
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: Pulse.bar,
+    child: const GlyphIcon(Glyph.globeSearch, size: 18),
+    builder: (_, child) {
+      final angle = 2 * pi * Pulse.bar.seconds / 0.9;
+      return Transform.translate(offset: Offset(2.5 * sin(angle), 1.5 * (1 - cos(angle))), child: child);
+    },
+  );
 }
 
 String longDate(DateTime d) => '${d.day} ${monthsGenitive[d.month - 1]} ${d.year}';

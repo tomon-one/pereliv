@@ -293,22 +293,24 @@ class CoverReader {
       _ask((path, folder, side), _CoverJob.sized);
 
   /// Заготовить миниатюры по одной, чтобы показ не ждал; затем убрать миниатюры исчезнувших и сменившихся файлов.
-  /// [waiting] — треки, что ждут отключённый диск или пропавшую подпапку: их миниатюры тоже остаются.
+  /// [waiting] — треки вне очереди, в том числе с отключённого диска: их миниатюры тоже остаются.
   /// [limit] — сколько первых: полный обход 30 000 треков — 16 минут работы на старте (35 мс на миниатюру).
   Future<void> warm(
-    List<String> paths, {
-    bool Function(String path)? folder,
+    Iterable<String> paths, {
+    Set<String> albumDirs = const {},
+    int Function()? gridSide,
     Iterable<String> waiting = const [],
     int limit = 0,
   }) async {
-    final all = [for (final p in paths) (p, folder?.call(p) ?? false)];
-    for (var i = 0; i < all.length; i++) {
+    for (final path in limit > 0 ? paths.take(limit) : paths) {
       if (_dead) return;
-      if (limit > 0 && i >= limit) break;
-      await _ask(all[i], _CoverJob.warm);
+      final fromFolder = albumDirs.contains(File(path).parent.path);
+      await _ask((path, fromFolder, gridSide?.call() ?? thumbSide), _CoverJob.warm);
     }
     // Папки музыки нет (диск отключён) — миниатюры ждут её, а не стираются
-    if (all.isNotEmpty) await _ask([...all, for (final p in waiting) (p, folder?.call(p) ?? false)], _CoverJob.prune);
+    if (paths.isNotEmpty && thumbs != null) {
+      await _ask((<String>[...paths, ...waiting], albumDirs), _CoverJob.prune);
+    }
   }
 
   static void _serve((SendPort, String, String?) args) {
@@ -331,13 +333,16 @@ class CoverReader {
             bytes = _thumbOf(engine, path, folder, thumbs);
           case _CoverJob.sized:
             final (path, folder, side) = what as (String, bool, int);
-            bytes = _thumbOf(engine, path, folder, thumbs);
-            if (bytes != null && side < thumbSide) bytes = engine.prepareCover(bytes, side: side) ?? bytes;
+            bytes = _thumbOf(engine, path, folder, thumbs, side: Platform.isLinux ? side : thumbSide);
+            if (!Platform.isLinux && bytes != null && side < thumbSide) {
+              bytes = engine.prepareCover(bytes, side: side) ?? bytes;
+            }
           case _CoverJob.warm:
-            final (path, folder) = what as (String, bool);
-            _thumbOf(engine, path, folder, thumbs);
+            final (path, folder, side) = what as (String, bool, int);
+            _thumbOf(engine, path, folder, thumbs, side: side);
           case _CoverJob.prune:
-            if (thumbs != null) _prune(Directory(thumbs), what as List<(String, bool)>);
+            final (paths, albums) = what as (List<String>, Set<String>);
+            if (thumbs != null) _prune(Directory(thumbs), paths, albums);
         }
       }
       reply.send((id, bytes == null ? null : TransferableTypedData.fromList([bytes])));
@@ -369,16 +374,20 @@ class CoverReader {
     }
   }
 
-  /// Имя миниатюры: от пути, даты и размера файла и картинки папки — смена обложки или cover.jpg сбрасывает старую.
-  /// «.2» — прежние миниатюры могли хранить огромную картинку как есть: они не читаются и убираются.
-  static String? _nameOf(String path, File? picture) {
-    final stat = FileStat.statSync(path);
-    if (stat.type == FileSystemEntityType.notFound) return null;
+  static String _pathKey(String path) {
     var hash = 0xcbf29ce484222325;
     for (final unit in path.codeUnits) {
       hash = (hash ^ unit) * 0x100000001b3;
     }
-    final name = '${hash.toUnsigned(64).toRadixString(16)}-${stat.modified.millisecondsSinceEpoch}-${stat.size}';
+    return hash.toUnsigned(64).toRadixString(16);
+  }
+
+  /// Имя миниатюры: от пути, даты и размера файла и картинки папки — смена обложки или cover.jpg сбрасывает старую.
+  /// «.2» — прежние миниатюры могли хранить огромную картинку как есть: они не читаются и убираются.
+  static String? _nameOf(String path, File? picture, {String? key}) {
+    final stat = FileStat.statSync(path);
+    if (stat.type == FileSystemEntityType.notFound) return null;
+    final name = '${key ?? _pathKey(path)}-${stat.modified.millisecondsSinceEpoch}-${stat.size}';
     final pic = picture?.statSync();
     return pic == null || pic.type == FileSystemEntityType.notFound
         ? '$name.2.jpg'
@@ -391,33 +400,59 @@ class CoverReader {
   static bool _isNoCover(List<int> bytes) =>
       bytes.length == _noCover.length && Iterable.generate(_noCover.length).every((i) => bytes[i] == _noCover[i]);
 
-  static Uint8List? _thumbOf(Engine engine, String path, bool folder, String? dir) {
+  static Uint8List? _thumbOf(Engine engine, String path, bool folder, String? dir, {int side = thumbSide}) {
     final picture = folder ? _folderPicture(path) : null;
     final name = _nameOf(path, picture);
     if (name == null) return null;
     final file = dir == null ? null : File('$dir/$name');
+    // На ПК храним последний размер строки и плитки. При растягивании окна файлы заменяются.
+    final resize = side > 0 && side < thumbSide;
+    final exact = resize && file != null ? File('${file.path}.${side <= 96 ? 'row' : 'tile'}') : null;
+    if (exact != null) {
+      final saved = _read(exact);
+      // Два байта размера и JPEG. Оборванную запись пересоздаём.
+      if (saved != null &&
+          saved.length > 4 &&
+          ByteData.sublistView(saved).getUint16(0) == side &&
+          saved[saved.length - 2] == 0xff &&
+          saved.last == 0xd9) {
+        return Uint8List.sublistView(saved, 2);
+      }
+    }
+    Uint8List? full;
     if (file != null) {
       try {
         final bytes = file.readAsBytesSync();
         // Метка «обложки нет» — файл музыки второй раз не читается. Пустой файл — запись, оборванная
         // отключением питания (миниатюры без fsync): ужать заново, а не считать «нет» навсегда
         if (_isNoCover(bytes)) return null;
-        if (bytes.isNotEmpty) return bytes;
+        if (bytes.isNotEmpty) {
+          if (!resize) return bytes;
+          full = bytes;
+        }
       } on FileSystemException {
         // Ещё не ужата
       }
     }
-    var full = engine.cover(path);
+    full ??= engine.cover(path);
     // Не прочёлся (занят, пропал) — не запоминать «обложки нет»
     if (full == null && engine.lastError().isNotEmpty) return null;
     if (full == null && picture != null) {
       full = _read(picture);
       if (full == null) return null;
     }
-    final small = full == null ? null : engine.prepareCover(full, side: thumbSide) ?? _unshrunk(full);
+    // При первом показе сразу уменьшаем оригинал до нужного размера, без промежуточного JPEG.
+    final jpeg = full == null ? null : engine.prepareCover(full, side: resize ? side : thumbSide);
+    final small = full == null ? null : jpeg ?? _unshrunk(full);
     if (file != null) {
       try {
-        writeAtomic(file, small ?? _noCover, durable: false);
+        if (exact != null && jpeg != null) {
+          final saved = Uint8List(jpeg.length + 2)..setRange(2, jpeg.length + 2, jpeg);
+          ByteData.sublistView(saved).setUint16(0, side);
+          writeAtomic(exact, saved, durable: false);
+        } else if (!resize || full == null) {
+          writeAtomic(file, small ?? _noCover, durable: false);
+        }
       } on FileSystemException {
         // Не записалась — в следующий раз ужмётся снова
       }
@@ -442,11 +477,35 @@ class CoverReader {
 
   static const _rawSide = 2048;
 
-  static void _prune(Directory dir, List<(String, bool)> paths) {
+  static void _prune(Directory dir, List<String> paths, Set<String> albums) {
     if (!dir.existsSync()) return;
-    final keep = {for (final (p, folder) in paths) ?_nameOf(p, folder ? _folderPicture(p) : null)};
-    for (final f in dir.listSync().whereType<File>()) {
-      if (!keep.contains(f.uri.pathSegments.last)) deleteQuietly(f);
+    final files = dir.listSync();
+    if (files.isEmpty) return;
+    String fileName(File file) => file.path.substring(file.path.lastIndexOf('/') + 1);
+    // Если миниатюр мало, проверяем только их треки. При полном кэше экономим память на индексе.
+    final keys = files.length < paths.length ? <String>{} : null;
+    if (keys != null) {
+      for (final file in files.whereType<File>()) {
+        final name = fileName(file);
+        final end = name.indexOf('-', 1); // Первый минус может быть знаком хеша.
+        if (end > 0) keys.add(name.substring(0, end));
+      }
+    }
+    final pictures = <String, File?>{};
+    final keep = <String>{};
+    for (final path in paths) {
+      if (keys != null && keys.isEmpty) break;
+      final key = _pathKey(path);
+      if (keys != null && !keys.remove(key)) continue;
+      final folder = File(path).parent.path;
+      final picture = albums.contains(folder) ? pictures.putIfAbsent(folder, () => _folderPicture(path)) : null;
+      final name = _nameOf(path, picture, key: key);
+      if (name != null) keep.add(name);
+    }
+    for (final file in files.whereType<File>()) {
+      final name = fileName(file);
+      final base = name.endsWith('.row') || name.endsWith('.tile') ? name.substring(0, name.lastIndexOf('.')) : name;
+      if (!keep.contains(base)) deleteQuietly(file);
     }
   }
 }
@@ -466,7 +525,8 @@ enum GainWrite {
   failed,
 }
 
-class TrackInfo {
+@pragma('vm:deeply-immutable')
+final class TrackInfo {
   const TrackInfo({
     this.title,
     this.artist,

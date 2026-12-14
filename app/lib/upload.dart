@@ -3,6 +3,8 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show listEquals;
+
 import 'catalog.dart';
 
 enum CoverHost {
@@ -18,12 +20,27 @@ enum CoverHost {
 
   Duration? get lifetime => this == litterbox ? const Duration(hours: 72) : null;
 
+  String get imageHost => switch (this) {
+    litterbox => 'litter.catbox.moe',
+    catbox => 'files.catbox.moe',
+    imgur => 'i.imgur.com',
+    zeroX0 => '0x0.st',
+  };
+
   Uri get endpoint => switch (this) {
     litterbox => Uri.https('litterbox.catbox.moe', '/resources/internals/api.php'),
     imgur => Uri.https('api.imgur.com', '/3/image'),
     catbox => Uri.https('catbox.moe', '/user/api.php'),
     zeroX0 => Uri.https('0x0.st', '/'),
   };
+}
+
+/// Проверяет, что по выданному адресу сервис отдаёт тот же JPEG.
+Future<bool> verifyCover(String url, Uint8List jpeg, CoverHost host) async {
+  final uri = Uri.tryParse(url);
+  if (uri == null || uri.scheme != 'https' || uri.host != host.imageHost || uri.port != 443 ||
+      uri.userInfo.isNotEmpty) return false;
+  return listEquals(jpeg, await fetchBytes(uri, maxBytes: jpeg.length, followRedirects: false));
 }
 
 /// Положить JPEG в хранилище [host]; ссылка или null. [endpoint] подменяется в проверках.

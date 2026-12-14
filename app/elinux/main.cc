@@ -95,9 +95,12 @@ void ChooseRenderer() {
     json.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
   } catch (const std::exception&) {
   }
+  setenv("FLUTTER_ENGINE_SWITCHES", "1", 1);
   if (json.find("\"renderer\":\"impeller\"") != std::string::npos) {
-    setenv("FLUTTER_ENGINE_SWITCHES", "1", 1);
     setenv("FLUTTER_ENGINE_SWITCH_1", "enable-impeller=true", 1);
+  } else {
+    // Flutter отводит под кэш Skia до 12 буферов размером с окно. Верхняя граница — 12 МиБ.
+    setenv("FLUTTER_ENGINE_SWITCH_1", "resource-cache-max-bytes-threshold=12582912", 1);
   }
 }
 

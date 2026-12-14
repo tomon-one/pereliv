@@ -39,7 +39,11 @@ class PlayerBar extends StatelessWidget {
                 ? null
                 : MergeSemantics(
                     child: Tooltip(
-                      message: 'Обложка крупно',
+                      message: onPhone
+                          ? 'Открыть «Сейчас играет»'
+                          : playback.view == LibraryView.listening
+                          ? 'Показать текущий трек'
+                          : 'Открыть «Прослушивание»',
                       child: Press(
                         sink: null,
                         radius: 6,
@@ -71,10 +75,11 @@ class PlayerBar extends StatelessWidget {
           // Без трека сердцу нечего отмечать — место держится, ряд не прыгает
           final heart = track == null ? const SizedBox(width: 36) : Heart(path: track.path, lists: lists);
           // Громкость — по нажатию: второй ползунок под полосой времени путал
-          final volume = Builder(
-            builder: (context) => Knob(
+          final volume = ValueListenableBuilder<double>(
+            valueListenable: playback.volume,
+            builder: (context, value, _) => Knob(
               glyph: glyphs.volume,
-              state: playback.slider,
+              state: value,
               tip: 'Громкость',
               onTap: () => _volume(context, playback),
             ),
@@ -84,6 +89,7 @@ class PlayerBar extends StatelessWidget {
             children: [
               // Линия по верхнему краю: ПК — край в край (концы срезает скругление), телефон — с отступом: шарик торчал за рамку.
               SizedBox(
+                width: double.infinity,
                 height: rows || onPhone ? 24 : 12,
                 child: _Seek(playback: playback, always: rows || onPhone),
               ),
@@ -162,10 +168,13 @@ class PlayerBar extends StatelessWidget {
                             },
                             child: SizedBox(
                               width: 96,
-                              child: LineSlider(
-                                value: playback.slider,
-                                onChanged: (v) => playback.slider = v,
-                                label: (v) => 'Громкость ${(v * 100).round()} %',
+                              child: ValueListenableBuilder<double>(
+                                valueListenable: playback.volume,
+                                builder: (context, value, _) => LineSlider(
+                                  value: value,
+                                  onChanged: (v) => playback.slider = v,
+                                  label: (v) => 'Громкость ${(v * 100).round()} %',
+                                ),
                               ),
                             ),
                           ),
@@ -436,7 +445,7 @@ class _VolumeCapsuleState extends State<_VolumeCapsule> {
   Widget build(BuildContext context) {
     final tone = Tone.of(context);
     return ListenableBuilder(
-      listenable: Listenable.merge([playback, widget.pour]),
+      listenable: Listenable.merge([playback.volume, widget.pour]),
       builder: (context, _) {
         final v = playback.slider;
         final p = widget.pour.value;
@@ -559,7 +568,6 @@ class _SeekState extends State<_Seek> {
   double? _dragging;
 
   /// Движок шлёт место шагами по полсекунды; шарик идёт по своим часам от опоры, отметки подправляют её на пятую часть расхождения, больше секунды — встаёт сразу.
-  final _smooth = ValueNotifier<double>(0);
   final _since = Stopwatch();
   double _anchor = 0;
   bool _motion = true;
@@ -568,8 +576,6 @@ class _SeekState extends State<_Seek> {
   Playback get playback => widget.playback;
 
   double _estimate() => playback.playing ? _anchor + _since.elapsedMicroseconds / 1e6 : playback.position;
-
-  void _tick() => _smooth.value = _estimate();
 
   void _reanchor() {
     _anchor = playback.position;
@@ -585,15 +591,13 @@ class _SeekState extends State<_Seek> {
     } else {
       _anchor += error * 0.2;
     }
-    _smooth.value = _estimate();
   }
 
   void _sync() {
-    final run = playback.playing && _motion;
+    final run = playback.playing && !playback.held && !playback.outputLost && _motion;
     if (run == _ticking) return;
     _ticking = run;
     _reanchor();
-    run ? Pulse.bar.addListener(_tick) : Pulse.bar.removeListener(_tick);
   }
 
   @override
@@ -615,18 +619,16 @@ class _SeekState extends State<_Seek> {
   void dispose() {
     playback.place.removeListener(_moved);
     playback.removeListener(_sync);
-    if (_ticking) Pulse.bar.removeListener(_tick);
-    _smooth.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<double>(
-      valueListenable: _smooth,
-      builder: (context, smooth, _) {
+      valueListenable: playback.place,
+      builder: (context, position, _) {
         final length = playback.current?.info.seconds ?? 0;
-        final at = (_dragging ?? smooth).clamp(0.0, length > 0 ? length : 0.0);
+        final at = (_dragging ?? position).clamp(0.0, length > 0 ? length : 0.0);
         return LineSlider(
           value: at,
           max: length > 0 ? length : 1,
@@ -634,11 +636,13 @@ class _SeekState extends State<_Seek> {
           always: widget.always,
           height: double.infinity,
           wave: playback.playing && !playback.held && !playback.outputLost,
+          wavePosition: length > 0
+              ? () => ((_dragging ?? (_ticking ? _estimate() : playback.position)) / length).clamp(0.0, 1.0)
+              : null,
           onChanged: length > 0 ? (v) => setState(() => _dragging = v) : null,
           onChangeEnd: (v) {
             setState(() => _dragging = null);
             playback.seek(v);
-            _smooth.value = v;
           },
           label: clock,
         );

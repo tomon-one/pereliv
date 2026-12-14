@@ -204,11 +204,11 @@ impl Player {
         self.out.rate.load(Ordering::SeqCst)
     }
 
-    fn deck(&mut self, path: &Path, gain_db: f64, seconds: f64) -> Result<Deck, PlayerError> {
+    fn deck(&mut self, path: &Path, gain_db: f64, seconds: f64, standby: bool) -> Result<Deck, PlayerError> {
         // Сперва метка, потом частота: сменивший частоту поток выхода увидит метку и скажет `Reset`
         self.out.dealt.store(true, Ordering::SeqCst);
         let rate = self.rate();
-        let feed = Feed::open(path, rate, seconds).map_err(PlayerError::Read)?;
+        let feed = Feed::open_buffered(path, rate, seconds, standby).map_err(PlayerError::Read)?;
         let started = Instant::now();
         while !feed.ready((READY.as_secs_f64() * rate as f64) as usize) && started.elapsed() < READY * 3 {
             std::thread::sleep(Duration::from_millis(2));
@@ -230,7 +230,7 @@ impl Player {
     }
 
     pub fn set_next(&mut self, next: Option<(&Path, f64)>) -> Result<Option<u64>, PlayerError> {
-        let deck = next.map(|(path, gain_db)| self.deck(path, gain_db, 0.0)).transpose()?;
+        let deck = next.map(|(path, gain_db)| self.deck(path, gain_db, 0.0, true)).transpose()?;
         let id = deck.as_ref().map(|d| d.id);
         self.send(Command::Next(deck));
         Ok(id)
@@ -241,7 +241,7 @@ impl Player {
     }
 
     fn switch(&mut self, path: &Path, gain_db: f64, seconds: f64, fade: Duration) -> Result<u64, PlayerError> {
-        let deck = self.deck(path, gain_db, seconds)?;
+        let deck = self.deck(path, gain_db, seconds, false)?;
         let id = deck.id;
         self.send(Command::Switch(deck, (fade.as_secs_f64() * self.rate() as f64) as u64));
         Ok(id)

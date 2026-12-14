@@ -1,28 +1,39 @@
 # Сборка из исходников
 
-Приложение состоит из двух компонентов: Flutter-приложение и аудиодвижок
-на Rust. Flutter-приложение использует предварительно собранный
-аудиодвижок, поэтому он собирается первым.
+Инструкция для `pr-Искра.0.1.1`, сборка 5. Выберите раздел для своей платформы.
+В Linux скрипты установки собирают аудиодвижок на Rust автоматически.
+Для APK его нужно собрать отдельно перед запуском Flutter.
 
 ## Что нужно
 
-- **Flutter 3.50.0** — клон в `~/SDK/flutter`; проверено на ревизии
-  `ab2912035e` (движок `bf601093ad`). Скрипты берут Flutter оттуда и собирают
-  собственный движок того же коммита.
-- **Rust 1.100** (rustup).
-- Для Android: `cargo-ndk 4.1.2`, Android SDK с платформой 37, NDK
-  `28.2.13676358`, JDK 17 и цель `aarch64-linux-android`.
-- Для Linux: python3, pkg-config, заголовки ALSA (`libasound2-dev`
-  или `alsa-lib-devel`), cmake, ninja, make, компилятор C++, rsync и bubblewrap
-  (`bwrap`).
-- Для сборки на GTK (X11): заголовки GTK 3 — `libgtk-3-dev` (Debian, Ubuntu)
-  или `gtk3-devel` (Fedora). Без GTK они не нужны.
-- Место: однократная сборка Flutter Engine занимает десятки гигабайт. Папка
+- Git, Python 3, Rust с Cargo и компилятор C для встроенных декодеров.
+  Для команд с `tool/neutral_path.sh` нужен bubblewrap (`bwrap`).
+- **Flutter 3.50.3** с Dart 3.14.3. Проверено на ревизии `493b58a7f9`
+  (движок `9512202666`). Для Linux нужен Git-клон в `~/SDK/flutter`.
+  Для команд `flutter` добавьте `~/SDK/flutter/bin` в `PATH`.
+- **Linux** — Rust 1.100, Clang и Clang++, CMake, Ninja, Make, pkg-config,
+  rsync, заголовки ALSA и GTK 3 (`libasound2-dev` и `libgtk-3-dev` в Ubuntu,
+  `alsa-lib-devel` и `gtk3-devel` в Fedora). Даже для Wayland скрипт сначала
+  вызывает `flutter build linux`, которому нужен GTK 3. В итоговый комплект
+  Wayland попадают только данные и библиотеки приложения со своим запускателем.
+- **Wayland** — дополнительно заголовки EGL, OpenGL ES 2, xkbcommon,
+  libsystemd, Wayland и пакет wayland-protocols с протоколами
+  `fractional-scale-v1`, `xdg-activation-v1` и `viewporter`.
+- **Android** — сборка 5 проверена с Rust 1.99, целью `aarch64-linux-android`,
+  cargo-ndk 4.1.2, Android SDK 37, NDK 28.2.13676358 и OpenJDK 25.0.2.
+  Проект использует Gradle 9.9.4 и Android Gradle Plugin 9.5.3.
+  Целевая версия байткода Java и Kotlin — 17.
+
+Для Wayland также потребуются исходники движка и встраивателя.
+
+- Однократная сборка Flutter Engine занимает десятки гигабайт. Папка
   задаётся через `PERELIV_ENGINE_ROOT`, по умолчанию `~/.cache/pereliv-engine`;
   её можно сделать ссылкой на другой диск.
 - Flutter Embedder (Sony `flutter-embedded-linux`) скачается сам в
   `~/SDK/elinux/flutter-embedded-linux`, если его нет; путь можно задать
-  через `ELINUX_EMBEDDER`.
+  через `ELINUX_EMBEDDER`. Скрипт применяет `tool/elinux/embedder.patch`
+  только при клонировании. Для существующей копии проверьте ревизию
+  из `tool/elinux/embedder.commit` и наличие актуального патча.
 
 ## Клонирование
 
@@ -31,12 +42,15 @@ git clone https://github.com/tomon-one/pereliv.git
 cd pereliv
 ```
 
-`flutter pub get` скрипты не вызывают: его делает `flutter build` сам.
+Выполняйте команды каждого раздела из корня репозитория.
+Команда `flutter build` сама загружает зависимости приложения.
 
 ## Аудиодвижок
 
+Для отдельной сборки аудиодвижка выберите одну команду.
+
 ```bash
-tool/build_engine.sh          # Linux и Android
+tool/build_engine.sh          # Linux и Android, если настроены обе платформы
 tool/build_engine.sh linux    # только Linux
 tool/build_engine.sh android  # только Android, arm64
 ```
@@ -58,10 +72,17 @@ tool/flutter-engine/build.sh   # однократная сборка Flutter Eng
 tool/install_linux.sh          # собрать и установить в ~/.local/opt/pereliv
 ```
 
-`tool/flutter-engine/build.sh` собирает движок Flutter с правкой сигнала кадра:
-окно рисуется в такт монитору и не рисуется, когда скрыто. Результат — в
-`$PERELIV_ENGINE_ROOT`. Пересобирать нужно при смене коммита Flutter и при
-изменении собственного патча.
+`tool/flutter-engine/build.sh` собирает движок Flutter с двумя правками.
+Патч `vsync.patch` меняет синхронизацию кадров в части движка для GTK.
+В Wayland за синхронизацию отвечает встраиватель Sony с `ENABLE_VSYNC=ON`.
+Патч `heap.patch` ограничивает каждое полупространство молодого поколения
+Dart до 8 МиБ. Для Skia запускатель Wayland по умолчанию задаёт верхнюю
+границу кэша ресурсов 12 МиБ.
+
+Библиотека `libflutter_engine.so` лежит в `flutter/engine/src/out/host_release_vsync/`
+относительно каталога, который выводит `tool/flutter-engine/build.sh --root`.
+Для готовой совместимой библиотеки можно указать полный путь в `ELINUX_ENGINE`.
+После смены ревизии Flutter или патчей пересоберите движок.
 
 `tool/build_elinux.sh` собирает запускатель: Flutter Embedder Sony,
 собственный клиент и патч Flutter Embedder из `tool/elinux`. Установка
@@ -73,25 +94,33 @@ tool/install_linux.sh          # собрать и установить в ~/.lo
 tool/install_linux.sh --gtk
 ```
 
-Тот же канал окна, другая рамка. Без GTK на X11 окно не открывается.
+Этот вариант использует стандартный движок из Flutter SDK. Шаг
+`tool/flutter-engine/build.sh` для него не требуется. Оба варианта установки
+используют один каталог, поэтому последняя установка заменяет предыдущую.
 
 ### Android
 
 ```bash
-cd app && ../tool/neutral_path.sh flutter build apk --release \
+tool/build_engine.sh android
+cd app
+../tool/neutral_path.sh flutter build apk --release \
   --target-platform android-arm64 \
   --split-debug-info=build/debug-symbols
 ```
 
-Собирается только arm64: движок собран под эту архитектуру, лишние ABI
-исключены в `app/android/app/build.gradle.kts`. `neutral_path.sh` собирает
+APK рассчитан на arm64 и Android 8.0 или новее. В
+`app/android/app/build.gradle.kts` заданы `minSdk = 26`, `compileSdk = 37`
+и исключения для остальных ABI. Значение `targetSdk` берётся из Flutter SDK
+(36 в Flutter 3.50.3). `neutral_path.sh` собирает
 в `bwrap`, где репозиторий виден как `/tmp/pereliv`: иначе путь домашней папки
 попадает в `libapp.so`.
 
 APK выпуска подписывается ключом из `~/.config/pereliv-sign/apk.properties`
 (поля `storeFile`, `storePassword`, `keyAlias`, `keyPassword`). Без файла
 выпускная сборка завершается ошибкой «Нет ключа подписи»; отладочная
-(`flutter build apk --debug`) собирается без ключа.
+(`flutter build apk --debug --target-platform android-arm64`) использует
+отладочный ключ. Если файл настроен, все варианты APK подписываются
+указанным в нём ключом.
 
 ### AppImage
 
@@ -112,18 +141,19 @@ APK выпуска подписывается ключом из `~/.config/perel
 ## Проверки
 
 ```bash
-(cd app && flutter test)     # около 330 проверок окна
-(cd engine && cargo test)    # 93 проверки движка, нужен ffmpeg с libopus и libvorbis
+tool/build_engine.sh linux
+(cd app && flutter pub get && flutter analyze)
+(cd app && flutter test)
+(cd engine && cargo test)    # нужен ffmpeg с libopus и libvorbis
 ```
 
-Часть проверок движка
-(`app/test/engine_test.dart`) работает только с собранной
-`libpereliv_engine.so` — без неё они пропускаются.
+Проверки FFI в `app/test/engine_test.dart` требуют собранной
+`libpereliv_engine.so`. Если библиотеки нет, часть тестов пропускается.
 
 ## Совместимость с дистрибутивами
 
-Запуск и воспроизведение из выпускного архива проверены на Ubuntu 22.04.5
-с glibc 2.35 и виртуальным Wayland. Запускатель и аудиодвижок требуют символы
+Для сборки 5 на Ubuntu 22.04 с виртуальным Wayland (Weston) проверены
+запуск из архива, чтение библиотеки и команды Play и Pause через MPRIS. Запускатель и аудиодвижок требуют символы
 GLIBC не выше 2.34, запускатель — GLIBCXX не выше 3.4.29. Собственный Flutter
 Engine требует GLIBC 2.18. Совместимость с окружением зависит также от системных
 библиотек и Wayland-композитора.

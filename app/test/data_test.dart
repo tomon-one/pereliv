@@ -2,9 +2,13 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pereliv/catalog.dart' show Net;
 import 'package:pereliv/data.dart';
+import 'package:pereliv/discord.dart';
+import 'package:pereliv/kit.dart' show onPhone, SettingRow, Toggle, Tone;
 import 'package:pereliv/playback.dart';
 import 'package:pereliv/settings.dart';
+import 'package:pereliv/updates.dart';
 
 import 'playback_test.dart' show FakeSound;
 
@@ -22,6 +26,103 @@ void main() {
     Process.runSync('chmod', ['-R', 'u+w', root.path]);
     root.deleteSync(recursive: true);
   });
+
+  for (final (label, phone, motion) in [
+    ('ПК', false, true),
+    ('Android', true, true),
+    ('без анимации', false, false),
+  ]) {
+    testWidgets('сетевые вкладки: видимость и сохранение настроек ($label)', (tester) async {
+      final (online, apple, shops, address) = (Net.on, Net.apple, Net.shops, Net.proxy);
+      addTearDown(() {
+        Net.on = online;
+        Net.apple = apple;
+        Net.shops = shops;
+        Net.proxy = address;
+      });
+      final playback = Playback(sound: FakeSound(), memory: File('${root.path}/state.json'))
+        ..netOn = true
+        ..askApple = true
+        ..showShops = true
+        ..proxy = 'http://127.0.0.1:8080';
+      final updates = Updates(File('${root.path}/update.json'));
+      final discord = DiscordSettings(File('${root.path}/discord.json'));
+      addTearDown(updates.dispose);
+      addTearDown(discord.dispose);
+      final wasPhone = onPhone;
+      addTearDown(() => onPhone = wasPhone);
+      onPhone = phone;
+      tester.view.physicalSize = phone ? const Size(393, 800) : const Size(1024, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(extensions: [Tone.light.copyWith(motion: motion)]),
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () =>
+                  showSettings(context, playback, updates: updates, discord: phone ? null : discord, section: 'Сеть'),
+              child: const Text('открыть'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('открыть'));
+      await tester.pumpAndSettle();
+      Finder row(String title) => find.ancestor(of: find.text(title), matching: find.byType(SettingRow));
+      Toggle toggle(String title) => tester.widget(find.descendant(of: row(title), matching: find.byType(Toggle)));
+      final proxy = find.widgetWithText(TextButton, 'Задать');
+      final tabName = phone ? 'Обновления' : 'Discord';
+      final tab = find.byKey(ValueKey(tabName));
+      double extent() => phone ? tester.getSize(tab).width : tester.getSize(tab).height;
+      final shownExtent = extent();
+      expect(shownExtent, greaterThan(0));
+      if (phone) {
+        expect(find.text('Discord'), findsNothing);
+        expect(find.text('Для онлайн-поиска, каталогов и обновлений'), findsOneWidget);
+      }
+
+      await tester.tap(find.text('Доступ к интернету'));
+      await tester.pump();
+      if (motion) {
+        await tester.pump(const Duration(milliseconds: 90));
+        expect(extent(), allOf(greaterThan(0), lessThan(shownExtent)));
+        expect(find.text(tabName).hitTestable(), findsNothing);
+      } else {
+        expect(extent(), 0);
+      }
+      await tester.pumpAndSettle();
+      expect(extent(), 0);
+      expect(find.text('Обновления'), findsNothing);
+      expect(find.text('Discord'), findsNothing);
+      for (final title in ['Поиск в Apple Music', 'Показывать, где купить трек']) {
+        expect(toggle(title).value, isFalse);
+        expect(toggle(title).onChanged, isNull);
+      }
+      expect(tester.widget<TextButton>(proxy).onPressed, isNull);
+      final restored = Playback(sound: FakeSound(), memory: playback.memory)..restore(play: false);
+      expect((restored.netOn, restored.askApple, restored.showShops, restored.proxy), (false, true, true, 'http://127.0.0.1:8080'));
+
+      await tester.tap(find.text('Доступ к интернету'));
+      await tester.pump();
+      if (motion) {
+        await tester.pump(const Duration(milliseconds: 90));
+        expect(extent(), allOf(greaterThan(0), lessThan(shownExtent)));
+      }
+      await tester.pumpAndSettle();
+      expect(extent(), shownExtent);
+      expect(find.text('Обновления'), findsOneWidget);
+      expect(find.text('Discord'), phone ? findsNothing : findsOneWidget);
+      for (final title in ['Поиск в Apple Music', 'Показывать, где купить трек']) {
+        expect(toggle(title).value, isTrue);
+        expect(toggle(title).onChanged, isNotNull);
+      }
+      expect(find.text('http://127.0.0.1:8080'), findsOneWidget);
+      expect(tester.widget<TextButton>(proxy).onPressed, isNotNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 
   test('том рядом с плеером только для чтения — память в системной, и это сказано', () {
     DataHome.setPortable(beside, true);
@@ -163,7 +264,7 @@ void main() {
     expect(find.text('Лицензии и исходники'), findsOneWidget);
     expect(find.text('Закрыть плеер'), findsOneWidget);
 
-    await tester.tap(find.text('Сбросить накопленное…'));
+    await tester.tap(find.text('Очистить данные…'));
     await tester.pumpAndSettle();
     // По умолчанию — только обложки: невозвратное не отмечено
     await tester.tap(find.text('Сбросить'));
@@ -171,17 +272,17 @@ void main() {
     expect(done, ['обложки']);
     done.clear();
     // Невозвратное — переспрос с перечислением; «Отмена» — ничего не ушло
-    await tester.tap(find.text('Сбросить накопленное…'));
+    await tester.tap(find.text('Очистить данные…'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Избранное'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Сбросить'));
     await tester.pumpAndSettle();
-    expect(find.text('Уйдёт: избранное. Это не вернуть.'), findsOneWidget);
+    expect(find.text('Будут удалены без возможности восстановления: избранное.'), findsOneWidget);
     await tester.tap(find.text('Отмена'));
     await tester.pumpAndSettle();
     expect(done, isEmpty);
-    await tester.tap(find.text('Сбросить накопленное…'));
+    await tester.tap(find.text('Очистить данные…'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Избранное'));
     await tester.pumpAndSettle();
@@ -205,10 +306,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(done, ['обложки', 'всё']);
 
-    await tester.tap(find.text('Хранить всё рядом с плеером'));
+    await tester.tap(find.text('Хранить данные рядом с плеером'));
     await tester.pumpAndSettle();
     expect(DataHome.isPortable(beside), isTrue);
-    expect(find.text('Переезд — при следующем запуске'), findsOneWidget);
+    expect(find.text('Папка сменится после перезапуска'), findsOneWidget);
   });
 
   test('чужая папка «данные» без метки плеера не трогает память', () {

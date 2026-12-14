@@ -6,11 +6,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pereliv/catalog.dart';
 import 'package:pereliv/edit.dart';
 import 'package:pereliv/engine.dart';
-import 'package:pereliv/kit.dart' show Notes;
+import 'package:pereliv/kit.dart' show Notes, Tone;
 import 'package:pereliv/library.dart';
 import 'package:pereliv/lists.dart';
 import 'package:pereliv/playback.dart';
 import 'package:pereliv/screen.dart';
+import 'package:pereliv/shapes.dart' show Glyph, GlyphIcon;
 
 import 'playback_test.dart' show FakeSound;
 
@@ -142,6 +143,7 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MaterialApp(
+        theme: ThemeData(extensions: [Tone.light.copyWith(motion: true)]),
         home: Scaffold(
           body: EditTrack(
             track: track,
@@ -162,9 +164,16 @@ void main() {
     await tester.tap(find.text('Найти оригинал в каталогах'));
     await tester.pump();
     expect(find.text('Идёт поиск…'), findsOneWidget);
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    final scanning = find.byWidgetPredicate(
+      (w) => w is Transform && w.child is GlyphIcon && (w.child as GlyphIcon).glyph == Glyph.globeSearch,
+    );
+    final before = tester.widget<Transform>(scanning).transform.getTranslation();
+    await tester.pump(const Duration(milliseconds: 220));
+    expect(tester.widget<Transform>(scanning).transform.getTranslation(), isNot(before));
     firstSearch.complete();
     await tester.pumpAndSettle();
+    expect(scanning, findsNothing);
     expect(find.text('В каталогах только ремиксы и переделки'), findsNothing);
     await tester.tap(find.text('Bad Boy — Cascada'));
     await tester.pumpAndSettle();
@@ -227,6 +236,10 @@ void main() {
     await tester.tap(find.text('Теги'));
     await tester.pumpAndSettle();
     expect(find.text('Выбрать обложку…'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('Выбрать обложку…')).dy,
+      lessThan(tester.getTopLeft(find.widgetWithText(TextField, 'Название')).dy),
+    );
     expect(tester.takeException(), isNull);
   });
 }

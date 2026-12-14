@@ -8,6 +8,9 @@ pub trait Source: Send {
     /// Пока точно неизвестно, сведение не начинается: трек перейдёт в следующий встык.
     fn remaining(&self) -> Option<u64>;
 
+    /// Заполнить весь запас следующего трека в потоке чтения.
+    fn prefetch(&self) {}
+
     fn trouble(&self) -> Option<String> {
         None
     }
@@ -172,6 +175,7 @@ impl Mixer {
         let frames = out.len() / 2;
         let mut done = 0;
         while done < frames {
+            let until_blend = self.prepare_blend();
             if self.is_silent() {
                 out[done * 2..].fill(0.0);
                 return;
@@ -184,10 +188,9 @@ impl Mixer {
                 self.events.push(Event::Started(deck.id));
                 self.current = Some(deck);
             }
-            self.maybe_start_blend();
 
             let mut n = (frames - done).min(BLOCK);
-            if let Some(until) = self.frames_until_blend() {
+            if let Some(until) = until_blend {
                 n = n.min(until.max(1) as usize);
             }
             if let Some(fade) = &self.fade {
@@ -280,27 +283,27 @@ impl Mixer {
         }
     }
 
-    fn frames_until_blend(&self) -> Option<u64> {
-        if self.blend == 0 || self.fade.is_some() || self.next.is_none() {
+    /// Сколько кадров до сведения. На самой границе сразу начинаем переход.
+    fn prepare_blend(&mut self) -> Option<u64> {
+        let next = self.next.as_ref()?;
+        // Чтение дошло до конца или следующий стартует сразу после тишины.
+        let left = match &self.current {
+            Some(deck) => deck.source.remaining()?,
+            None => 0,
+        };
+        next.source.prefetch();
+        if self.blend == 0 || self.fade.is_some() || self.is_silent() || left == 0 {
             return None;
         }
-        let left = self.current.as_ref()?.source.remaining()?;
-        Some(left.saturating_sub(self.blend))
-    }
-
-    fn maybe_start_blend(&mut self) {
-        if self.frames_until_blend() != Some(0) {
-            return;
+        if left > self.blend {
+            return Some(left - self.blend);
         }
-        let left = self.current.as_ref().and_then(|d| d.source.remaining()).unwrap_or(0);
-        if left == 0 {
-            return;
-        }
-        let next = self.next.take().expect("следующий есть: проверено в frames_until_blend");
+        let next = self.next.take()?;
         self.events.push(Event::Started(next.id));
         self.leaving = self.current.replace(next);
         // Не дольше, чем осталось уходящему: иначе он кончится раньше кривой
-        self.fade = Some(Fade { pos: 0, len: left.min(self.blend) });
+        self.fade = Some(Fade { pos: 0, len: left });
+        None
     }
 }
 

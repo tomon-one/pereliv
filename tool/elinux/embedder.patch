@@ -45,10 +45,14 @@ index ad69502..0207c35 100644
    "src/flutter/shell/platform/linux_embedded/plugins/settings_plugin.cc"
    "src/flutter/shell/platform/linux_embedded/plugins/text_input_plugin.cc"
 diff --git a/src/client_wrapper/flutter_engine.cc b/src/client_wrapper/flutter_engine.cc
-index 4cf2667..4307a3a 100644
+index 4cf2667..08614a6 100644
 --- a/src/client_wrapper/flutter_engine.cc
 +++ b/src/client_wrapper/flutter_engine.cc
-@@ -68,6 +68,14 @@ std::chrono::nanoseconds FlutterEngine::ProcessMessages() {
+@@ -7,2 +7,3 @@
+ #include <algorithm>
++#include <iterator>
+ #include <iostream>
+@@ -68,6 +69,14 @@ std::chrono::nanoseconds FlutterEngine::ProcessMessages() {
    return std::chrono::nanoseconds(FlutterDesktopEngineProcessMessages(engine_));
  }
  

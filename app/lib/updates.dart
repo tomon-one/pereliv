@@ -5,6 +5,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
+import 'catalog.dart' show Net;
 import 'install.dart';
 import 'memory.dart';
 import 'update.dart';
@@ -52,9 +53,7 @@ class Updates extends ChangeNotifier {
 
   set auto(bool on) {
     _auto = on;
-    _timer?.cancel();
-    _timer = null;
-    if (on) start();
+    start();
     _save();
   }
 
@@ -103,7 +102,9 @@ class Updates extends ChangeNotifier {
   }
 
   void start() {
-    if (!_auto) return;
+    _timer?.cancel();
+    _timer = null;
+    if (!_auto || !Net.on) return;
     final at = next;
     if (at == null || !_now().isBefore(at)) {
       unawaited(check());
@@ -113,7 +114,7 @@ class Updates extends ChangeNotifier {
   }
 
   Future<void> check() async {
-    if (busy) return;
+    if (busy || !Net.on) return;
     busy = true;
     notifyListeners();
     final asked = await _ask();
@@ -146,12 +147,12 @@ class Updates extends ChangeNotifier {
   void _plan(Duration after) {
     next = _now().add(after);
     _timer?.cancel();
-    _timer = _auto ? Timer(after, () => unawaited(check())) : null;
+    _timer = _auto && Net.on ? Timer(after, () => unawaited(check())) : null;
   }
 
   Urgency? get how {
     final n = news;
-    if (n == null) return null;
+    if (n == null || !Net.on) return null;
     final since = _since;
     return grownUp(
       n.urgency,

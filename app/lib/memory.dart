@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
 
@@ -18,6 +19,11 @@ bool _openSaid = false;
 /// [durable] выключено — для того, что пересоздаётся (миниатюры): диск не изнашивается.
 /// [private] — только владельцу (в файле ключ). Не вышло — [FileSystemException].
 void writeAtomic(File file, List<int> bytes, {bool private = false, bool durable = true}) {
+  writeAtomicFrom(file, (out) => out.writeFromSync(bytes), private: private, durable: durable);
+}
+
+/// Для больших файлов: записать данные порциями, затем подменить файл целиком.
+void writeAtomicFrom(File file, void Function(RandomAccessFile) write, {required bool private, bool durable = true}) {
   file.parent.createSync(recursive: true);
   final temp = File('${file.path}.tmp')..createSync();
   if (private && Platform.isLinux) {
@@ -28,25 +34,26 @@ void writeAtomic(File file, List<int> bytes, {bool private = false, bool durable
       Journal.note('${file.uri.pathSegments.last}: том не хранит права, ключ в файле виден всем пользователям машины');
     }
   }
-  final out = temp.openSync(mode: FileMode.write);
   try {
-    out.writeFromSync(bytes);
-    if (durable) out.flushSync();
-  } finally {
-    out.closeSync();
-  }
-  try {
+    final out = temp.openSync(mode: FileMode.write);
+    try {
+      write(out);
+      if (durable) out.flushSync();
+    } finally {
+      out.closeSync();
+    }
     temp.renameSync(file.path);
-  } on FileSystemException {
-    // Не встал на место — черновик не копится рядом при каждой записи
+  } on Object {
     deleteQuietly(temp);
     rethrow;
   }
-  if (durable) {
-    syncFile(file.path);
-    // Подмена — запись в каталоге: без его сброса обрыв питания возвращал прежнюю версию файла
-    syncFolder(file.parent.path);
-  }
+  if (durable) _syncReplacement(file);
+}
+
+void _syncReplacement(File file) {
+  syncFile(file.path);
+  // Подмена — запись в каталоге: без его сброса обрыв питания возвращал прежнюю версию файла
+  syncFolder(file.parent.path);
 }
 
 typedef _OpenC = Int32 Function(Pointer<Utf8>, Int32);
@@ -120,12 +127,52 @@ void deleteQuietly(File file) {
   }
 }
 
+/// Передаёт порции UTF-8 прямо в файл. Сброс и закрытие остаются в [writeAtomicFrom].
+class _JsonOutput implements Sink<List<int>> {
+  _JsonOutput(this.out);
+  final RandomAccessFile out;
+
+  @override
+  void add(List<int> data) => out.writeFromSync(data);
+
+  @override
+  void close() {}
+}
+
 /// [json] в файл подменой ([writeAtomic]); не вышло — почему, вышло — null.
 FileSystemException? saveJson(File file, Object? json, {bool private = false}) {
   try {
-    writeAtomic(file, utf8.encode(jsonEncode(json)), private: private);
+    writeAtomicFrom(file, (out) {
+      JsonUtf8Encoder(null, null, 16 * 1024).startChunkedConversion(_JsonOutput(out))
+        ..add(json)
+        ..close();
+    }, private: private);
     return null;
   } on FileSystemException catch (e) {
+    return e;
+  } on JsonUnsupportedObjectError catch (e) {
+    // Во время toJson кодировщик оборачивает и ошибки записи на диск.
+    if (e.cause case final FileSystemException error) return error;
+    rethrow;
+  }
+}
+
+/// При смене вида сброс на диск может занять целый кадр. Подмена остаётся
+/// в потоке окна, чтобы между проверкой и rename не прошла другая запись.
+Future<FileSystemException?> saveViewJson(File file, Object json, int revision, bool Function() current) async {
+  final temp = File('${file.path}.view.$revision.tmp');
+  try {
+    file.parent.createSync(recursive: true);
+    await temp.writeAsBytes(JsonUtf8Encoder().convert(json), flush: true);
+    if (!current()) {
+      deleteQuietly(temp);
+      return null;
+    }
+    temp.renameSync(file.path);
+    await Isolate.run(() => _syncReplacement(file));
+    return null;
+  } on FileSystemException catch (e) {
+    deleteQuietly(temp);
     return e;
   }
 }
@@ -140,11 +187,12 @@ enum Kept { none, read, restored, lost }
 /// JSON из [file], подходящий под [fits]. Прочитался — копия `.good` на случай порчи (раз за чтение);
 /// испорчен (порча диска, чужая рука) — откладывается в `.broken`, берётся `.good`, если есть.
 /// Файла нет — [Kept.none]: человек его убрал, копия не возвращается.
-(Object?, Kept) readKept(File file, bool Function(Object?) fits) {
+(Object?, Kept) readKept(File file, bool Function(Object?) fits, {Object? Function(Object?, Object?)? reviver}) {
   if (!file.existsSync()) return (null, Kept.none);
+  final decoder = utf8.decoder.fuse(JsonDecoder(reviver));
   final good = File('${file.path}.good');
   try {
-    final json = jsonDecode(file.readAsStringSync());
+    final json = decoder.convert(file.readAsBytesSync());
     if (!fits(json)) throw const FormatException('не тот вид');
     try {
       file.copySync(good.path);
@@ -159,7 +207,7 @@ enum Kept { none, read, restored, lost }
       // Испорченное не отложилось — читается копия всё равно
     }
     try {
-      final json = jsonDecode(good.readAsStringSync());
+      final json = decoder.convert(good.readAsBytesSync());
       if (fits(json)) return (json, Kept.restored);
     } on Object {
       // Копии нет или испорчена и она

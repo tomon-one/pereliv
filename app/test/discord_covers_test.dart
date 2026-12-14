@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -6,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:pereliv/catalog.dart';
 import 'package:pereliv/discord.dart';
 import 'package:pereliv/engine.dart';
+import 'package:pereliv/kit.dart' show SettingRow;
 import 'package:pereliv/library.dart';
 import 'package:pereliv/playback.dart';
 import 'package:pereliv/settings.dart';
@@ -73,6 +75,83 @@ void main() {
     settings.covers = true;
     await share.ensure(_track('c', cover: false));
     expect(uploads, 2);
+  });
+
+  test('автовыбор пропускает Imgur без ключа и запоминает сервис с рабочей ссылкой', () async {
+    final file = File('${dir.path}/discord.json');
+    final settings = DiscordSettings(file)..update((s) {
+      s.covers = true;
+      s.autoHost = true;
+      s.host = CoverHost.imgur;
+    });
+    final uploads = <CoverHost>[];
+    final checked = <CoverHost>[];
+    final jpeg = Uint8List.fromList([1, 2, 3]);
+    final share = CoverShare(
+      File('${dir.path}/covers.json'),
+      settings: settings,
+      coverOf: (_) async => jpeg,
+      upload: (bytes, host, {imgurKey}) async {
+        expect(bytes, jpeg);
+        uploads.add(host);
+        return 'https://${host.imageHost}/cover.jpg';
+      },
+      verify: (url, bytes, host) async {
+        expect(url, 'https://${host.imageHost}/cover.jpg');
+        expect(bytes, jpeg);
+        checked.add(host);
+        return host == CoverHost.litterbox;
+      },
+    );
+    final track = _track('Песня');
+    await share.ensure(track);
+    expect(uploads, [CoverHost.catbox, CoverHost.litterbox]);
+    expect(checked, uploads);
+    expect(share.urlFor(track), 'https://litter.catbox.moe/cover.jpg');
+    final loaded = DiscordSettings(file)..load();
+    expect((loaded.autoHost, loaded.host), (true, CoverHost.litterbox));
+    await share.ensure(_track('Следующая'));
+    expect(uploads.last, CoverHost.litterbox);
+    expect(uploads, hasLength(3));
+  });
+
+  test('все сервисы отказали: прежний остаётся и проверка ждёт десять смен трека', () async {
+    final settings = DiscordSettings(File('${dir.path}/discord.json'))
+      ..covers = true
+      ..autoHost = true
+      ..host = CoverHost.catbox
+      ..imgurKey = 'id';
+    final uploads = <CoverHost>[];
+    final share = CoverShare(
+      File('${dir.path}/covers.json'),
+      settings: settings,
+      coverOf: (_) async => Uint8List(1),
+      catalog: (track) async => track.info.hasCover ? null : 'https://catalog.test/cover.jpg',
+      upload: (_, host, {imgurKey}) async {
+        if (host == CoverHost.imgur) expect(imgurKey, 'id');
+        uploads.add(host);
+        return null;
+      },
+    );
+    final first = _track('Песня');
+    await share.ensure(first);
+    final round = [CoverHost.catbox, CoverHost.litterbox, CoverHost.imgur, CoverHost.zeroX0];
+    expect(uploads, round);
+    expect(settings.host, CoverHost.catbox);
+    for (var i = 0; i < 12; i++) {
+      await share.ensure(first);
+    }
+    for (var i = 0; i < 9; i++) {
+      final track = _track('Трек $i', cover: false);
+      await share.ensure(track);
+      expect(share.urlFor(track), 'https://catalog.test/cover.jpg');
+    }
+    expect(uploads, round);
+    final tenth = _track('Десятая');
+    await share.ensure(tenth);
+    expect(uploads, [...round, ...round]);
+    expect(share.urlFor(tenth), isNull);
+    expect(settings.host, CoverHost.catbox);
   });
 
   test('картинки карточки: обложка, своя картинка, сердечко, значок', () async {
@@ -144,14 +223,25 @@ void main() {
     await tester.pumpAndSettle();
     expect(settings.covers, isTrue);
     expect(find.text(CoverHost.litterbox.label), findsOneWidget);
-    // Ссылка на свою картинку — полем прямо в строке, Enter — сохранить
-    await tester.tap(find.text('Задать'));
+    await tester.tap(find.text(CoverHost.litterbox.label));
     await tester.pumpAndSettle();
-    await tester.enterText(find.widgetWithText(TextField, 'Ссылка https на картинку'), ' https://x.test/a.png ');
+    await tester.tap(find.text('Автоматически'));
+    await tester.pumpAndSettle();
+    expect(settings.autoHost, isTrue);
+    expect(find.text('Текущий сервис — Litterbox'), findsOneWidget);
+    expect(find.text('Без Client ID Imgur пропускается'), findsOneWidget);
+    // Ссылка на свою картинку — полем прямо в строке, Enter — сохранить
+    final imageRow = find.ancestor(
+      of: find.text('Изображение для треков без обложки'),
+      matching: find.byType(SettingRow),
+    );
+    await tester.tap(find.descendant(of: imageRow, matching: find.text('Задать')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Адрес изображения (HTTPS)'), ' https://x.test/a.png ');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
     expect(settings.customImage, 'https://x.test/a.png');
-    expect(find.text('Ссылка https на картинку'), findsNothing);
+    expect(find.text('Адрес изображения (HTTPS)'), findsNothing);
   });
 
   test('каталог: тот же исполнитель и альбом, иначе та же песня; чужое — нет', () {
@@ -167,6 +257,7 @@ void main() {
       pickCover(t, [
         f('Cardigans Tribute Band', 'Paralyzed', 'Gran Turismo', 'https://a/1000x1000bb.jpg'),
         f('The Cardigans', 'Paralyzed', 'Best Of', 'https://b/1000x1000bb.jpg'),
+        f('The Cardigans', 'Paralyzed', 'The Gran Turismo Show', 'https://other/x.jpg'),
         f('The Cardigans', 'Erase/Rewind', 'Gran Turismo', 'https://c/1000x1000bb.jpg'),
       ]),
       'https://c/512x512bb.jpg',
@@ -174,19 +265,43 @@ void main() {
     // Альбома нет — та же песня с другого
     expect(pickCover(t, [f('The Cardigans', 'Paralyzed', 'Best Of', 'https://b/x.jpg')]), 'https://b/x.jpg');
     expect(pickCover(t, [f('Someone Else', 'Paralyzed', 'Gran Turismo', 'https://z/x.jpg')]), isNull);
+    expect(pickCover(t, [f('The Cardigans Tribute', 'Paralyzed', 'Gran Turismo', 'https://z/x.jpg')]), isNull);
+    expect(pickCover(t, [f('The Cardigans', 'Paralyzed Again', 'Gran Turismo II', 'https://z/x.jpg')]), isNull);
     expect(firstArtist('дора;МЭЙБИ БЭЙБИ'), 'дора');
     expect(firstArtist('Alex C. feat. Yass'), 'Alex C.');
   });
 
-  test('каталог раньше хранилища; промах помнится, тогда — своя копия; без своей — только каталог', () async {
+  test('запоздалый ответ каталога не подменяет обложку нового трека и не запускает загрузку', () async {
+    final first = Completer<String?>();
+    final share = CoverShare(
+      File('${dir.path}/late.json'),
+      settings: DiscordSettings(File('${dir.path}/d.json'))..covers = true,
+      coverOf: (_) async => fail('Отправляется обложка прошлого трека'),
+      catalog: (t) async => t.title == 'A' ? first.future : 'https://catalog/B.jpg',
+    );
+    Track t(String name) => Track(
+      path: '/m/$name.flac', modified: 1, size: 1,
+      info: TrackInfo(title: name, artist: 'C', album: 'Общий', hasCover: true),
+    );
+    final pending = share.ensure(t('A'));
+    await share.ensure(t('B'));
+    first.complete(null);
+    await pending;
+    expect(share.urlFor(t('B')), 'https://catalog/B.jpg');
+  });
+
+  test('обложка каталога переживает перезапуск, при промахе используется обложка из файла', () async {
     final settings = DiscordSettings(File('${dir.path}/d.json'))..covers = true;
     var uploads = 0;
     final asked = <String>[];
     final share = CoverShare(
       File('${dir.path}/c.json'),
       settings: settings,
-      coverOf: (_) async => Uint8List.fromList([1, 2, 3]),
-      upload: (jpeg, host, {imgurKey}) async => 'https://${host.name}/${++uploads}.jpg',
+      coverOf: (_) async => Uint8List.fromList([1]),
+      upload: (jpeg, host, {imgurKey}) async {
+        uploads++;
+        return 'https://${host.name}/$uploads.jpg';
+      },
       catalog: (t) async {
         asked.add(t.title);
         return t.info.album == 'есть' ? 'https://catalog/${t.info.album}.jpg' : null;
@@ -198,26 +313,24 @@ void main() {
       size: 1,
       info: TrackInfo(title: title, artist: 'A', album: album, hasCover: cover),
     );
-    await share.ensure(t('a', 'есть'));
+    await share.ensure(t('из каталога', 'есть'));
     expect(share.urlFor(t('a', 'есть')), 'https://catalog/есть.jpg');
-    // Другой трек того же альбома — без нового вопроса
-    expect(share.urlFor(t('b', 'есть')), 'https://catalog/есть.jpg');
-    await share.ensure(t('c', 'нет'));
-    expect(share.urlFor(t('c', 'нет')), 'https://litterbox/1.jpg');
-    await share.ensure(t('d', 'нет'));
-    expect(asked, ['a', 'c']);
-    // Своей обложки нет, в каталоге нет — ничего не кладётся
-    await share.ensure(t('e', 'пусто', cover: false));
-    expect(share.urlFor(t('e', 'пусто', cover: false)), isNull);
-    expect(uploads, 2);
-    // Память переживает перезапуск
     final again = CoverShare(
       File('${dir.path}/c.json'),
       settings: settings,
-      coverOf: (_) async => null,
-      catalog: (_) async => fail('спрошен заново'),
+      coverOf: share.coverOf,
+      upload: share.upload,
+      catalog: share.catalog,
     )..load();
-    expect(again.urlFor(t('z', 'есть')), 'https://catalog/есть.jpg');
-    await again.ensure(t('y', 'пусто', cover: false));
+    await again.ensure(t('a', 'есть'));
+    expect(again.urlFor(t('a', 'есть')), 'https://catalog/есть.jpg');
+    expect(uploads, 0);
+
+    await again.ensure(t('b', 'пусто'));
+    expect(again.urlFor(t('b', 'пусто')), 'https://litterbox/1.jpg');
+    await again.ensure(t('e', 'пусто', cover: false));
+    expect(again.urlFor(t('e', 'пусто', cover: false)), isNull);
+    expect(asked, ['из каталога', 'b']);
+    expect(uploads, 1);
   });
 }

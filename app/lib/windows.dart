@@ -177,8 +177,9 @@ Future<T?> pickFrom<T>(
   bool top = false,
   BuildContext? anchor,
   bool scrollable = false,
+  Widget Function(BuildContext, T)? preview,
 }) {
-  if (onPhone) return pickInSheet<T>(context, options: options, value: value, title: title, top: top);
+  if (onPhone) return pickInSheet<T>(context, options: options, value: value, title: title, top: top, preview: preview);
   final tone = Tone.of(context);
   final box = (anchor ?? context).findRenderObject()! as RenderBox;
   final overlay = Overlay.of(context).context.findRenderObject()! as RenderBox;
@@ -196,6 +197,7 @@ Future<T?> pickFrom<T>(
           key,
           Row(
             children: [
+              if (preview != null) ...[preview(context, key), const SizedBox(width: 10)],
               Expanded(
                 child: Text(
                   label,
@@ -204,7 +206,10 @@ Future<T?> pickFrom<T>(
                   style: TextStyle(fontWeight: key == value ? FontWeight.w600 : FontWeight.w400),
                 ),
               ),
-              if (key == value) GlyphIcon(Glyph.check, size: 16, color: tone.fg),
+              if (key == value) ...[
+                const SizedBox(width: 8),
+                GlyphIcon(Glyph.check, size: 16, color: tone.fg),
+              ],
             ],
           ),
         ),
@@ -415,6 +420,7 @@ Future<T?> pickInSheet<T>(
   required Map<T, String> options,
   T? value,
   bool top = false,
+  Widget Function(BuildContext, T)? preview,
 }) {
   Widget choices(BuildContext context) {
     final tone = Tone.of(context);
@@ -432,6 +438,7 @@ Future<T?> pickInSheet<T>(
               ),
             for (final MapEntry(:key, value: label) in options.entries)
               ListTile(
+                leading: preview?.call(context, key),
                 title: Text(label, style: TextStyle(fontWeight: key == value ? FontWeight.w600 : FontWeight.w400)),
                 trailing: key == value ? GlyphIcon(Glyph.check, color: tone.fg) : null,
                 onTap: () => Navigator.pop(context, key),

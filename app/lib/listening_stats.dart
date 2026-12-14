@@ -12,7 +12,8 @@ class ListeningStats {
 
   final Directory data;
   final _days = <String, Map<String, Map<String, int>>>{};
-  final _dirty = <String>{};
+  final _dirty = <String, int>{};
+  int _revision = 0;
   String? _latestDay;
   ({int id, int ms})? _previous;
   int? _heardMs = 0;
@@ -55,7 +56,7 @@ class ListeningStats {
     if (counted) stats['plays'] = stats['plays']! + 1;
     final year = int.tryParse(track.info.year ?? '', radix: 10);
     if (year != null && year >= 1000 && year <= 9999) stats['year'] = year;
-    _dirty.add(day);
+    _dirty[day] = (_dirty[day] ?? 0) + 1;
   }
 
   File _file(String day) => File('${data.path}/listening/$day.json');
@@ -88,8 +89,25 @@ class ListeningStats {
         {};
   }
 
+  Future<void> saveLater() async {
+    final revision = ++_revision;
+    for (final entry in _dirty.entries.toList()) {
+      final day = entry.key;
+      final failed = await saveViewJson(_file(day), _days[day]!, revision, () => revision == _revision);
+      if (revision != _revision) return;
+      if (failed != null) {
+        trouble('Статистика за $day не сохранилась: ${whyNot(failed)}');
+      } else if (_dirty[day] == entry.value) {
+        // Пока шла запись, могло прибавиться время прослушивания.
+        _dirty.remove(day);
+      }
+    }
+    _forgetSavedDays();
+  }
+
   void save() {
-    for (final day in _dirty.toList()) {
+    _revision++;
+    for (final day in _dirty.keys.toList()) {
       final failed = saveJson(_file(day), _days[day]);
       if (failed != null) {
         trouble('Статистика за $day не сохранилась: ${whyNot(failed)}');
@@ -97,6 +115,8 @@ class ListeningStats {
       }
       _dirty.remove(day);
     }
-    _days.removeWhere((day, _) => day != _latestDay && !_dirty.contains(day));
+    _forgetSavedDays();
   }
+
+  void _forgetSavedDays() => _days.removeWhere((day, _) => day != _latestDay && !_dirty.containsKey(day));
 }

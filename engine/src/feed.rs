@@ -18,6 +18,9 @@ pub const LOOKAHEAD_SECONDS: u32 = 15;
 /// Самое долгое сведение: должно быть заметно короче запаса наперёд.
 pub const MAX_BLEND_SECONDS: u32 = 12;
 
+/// До приближения стыка следующему треку хватает запаса на пробуждение чтения.
+const STANDBY_SECONDS: u32 = 3;
+
 const CHUNK: usize = 4096;
 
 /// Сон чтения при полном запасе; [LONG_NAP] меньше запаса [LOOKAHEAD_SECONDS].
@@ -28,6 +31,7 @@ const LONG_NAP: Duration = Duration::from_millis(640);
 const OPEN_WAIT: Duration = Duration::from_secs(3);
 
 struct Shared {
+    standby: AtomicBool,
     finished: AtomicBool,
     underruns: AtomicU64,
     error: Mutex<Option<String>>,
@@ -44,7 +48,12 @@ impl Feed {
     /// Файл открывается в потоке чтения, а не в потоке звука; ждать открытия — не дольше [OPEN_WAIT].
     /// Зависший том (FUSE, сеть) держит только поток чтения: он выйдет сам, когда том ответит.
     pub fn open(path: &Path, rate: u32, seconds: f64) -> Result<Feed, ReadError> {
+        Self::open_buffered(path, rate, seconds, false)
+    }
+
+    pub(crate) fn open_buffered(path: &Path, rate: u32, seconds: f64, standby: bool) -> Result<Feed, ReadError> {
         let shared = Arc::new(Shared {
+            standby: AtomicBool::new(standby),
             finished: AtomicBool::new(false),
             underruns: AtomicU64::new(0),
             error: Mutex::new(None),
@@ -59,7 +68,9 @@ impl Feed {
                     Ok(stream) => stream,
                     Err(e) => return drop(opened_tx.send(Err(e))),
                 };
-                let (mut producer, consumer) = RingBuffer::new((rate * LOOKAHEAD_SECONDS * 2) as usize);
+                let capacity = (rate * LOOKAHEAD_SECONDS) as usize;
+                let standby_frames = (rate * STANDBY_SECONDS) as usize;
+                let (mut producer, consumer) = RingBuffer::new(capacity * 2);
                 // Не дождались — `consumer` уйдёт вместе с каналом, и цикл ниже выйдет сразу
                 if opened_tx.send(Ok(consumer)).is_err() {
                     return;
@@ -73,7 +84,9 @@ impl Feed {
                         return;
                     }
                     let free = producer.slots() / 2;
-                    if free < CHUNK {
+                    // Сразу резервируем всё кольцо, но не заполняем лишние страницы до стыка.
+                    let buffered = capacity - free;
+                    if free < CHUNK || (buffered >= standby_frames && theirs.standby.load(Ordering::Relaxed)) {
                         nap = if free > was_free { NAP } else { (nap * 2).min(LONG_NAP) };
                         was_free = free;
                         thread::sleep(nap);
@@ -112,6 +125,7 @@ impl Feed {
     }
 
     pub fn waiting(mut self) -> Feed {
+        self.prefetch();
         self.wait = true;
         self
     }
@@ -126,6 +140,10 @@ impl Feed {
 }
 
 impl Source for Feed {
+    fn prefetch(&self) {
+        self.shared.standby.store(false, Ordering::Relaxed);
+    }
+
     fn fill(&mut self, out: &mut [f32]) -> usize {
         if self.wait {
             // Запись идёт быстрее реального времени: ждать полного запаса, иначе конец трека узнаётся поздно
@@ -204,6 +222,51 @@ mod tests {
         assert_eq!(feed.trouble().as_deref(), Some("оборвался: том снят; чтение не успело 3 раз"));
         feed.shared.underruns.store(0, Ordering::Relaxed);
         assert_eq!(feed.trouble().as_deref(), Some("оборвался: том снят"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn queued_feed_expands_when_the_current_end_is_known() {
+        use crate::mix::{Deck, Mixer};
+
+        let rate = 8000;
+        let dir = std::env::temp_dir().join(format!("pereliv-standby-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("silence.wav");
+        write_wav(&path, rate, &vec![0.0; rate as usize * 14 * 2]);
+        let queued = Feed::open_buffered(&path, rate, 0.0, true).unwrap();
+        let ready = (rate * STANDBY_SECONDS) as usize;
+        let start = std::time::Instant::now();
+        while !queued.ready(ready) {
+            assert!(start.elapsed() < OPEN_WAIT);
+            thread::sleep(NAP);
+        }
+        assert!(queued.ring.slots() / 2 < ready + CHUNK);
+        let shared = queued.shared.clone();
+        let deck = |id, source: Feed| Deck {
+            id,
+            source: Box::new(source),
+            gain: 1.0,
+            target: None,
+            start: 0,
+            played: 0,
+        };
+        let mut mixer = Mixer::new(rate);
+        mixer.switch(deck(1, Feed::open(&path, rate, 0.0).unwrap().waiting()), 0);
+        mixer.set_next(Some(deck(2, queued)));
+        mixer.set_blend((rate * MAX_BLEND_SECONDS) as u64);
+        mixer.render(&mut [0.0; 2048]);
+        mixer.render(&mut [0.0; 2048]);
+        while !shared.finished.load(Ordering::Acquire) {
+            assert!(start.elapsed() < OPEN_WAIT);
+            thread::sleep(NAP);
+        }
+        let until_blend = 2 * rate as usize - 2048;
+        mixer.render(&mut vec![0.0; until_blend * 2]);
+        assert_eq!(mixer.now(), Some((1, 16_000)));
+        mixer.render(&mut [0.0; 2]);
+        assert_eq!(mixer.now(), Some((2, 1)));
+        assert_eq!(shared.underruns.load(Ordering::Relaxed), 0);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

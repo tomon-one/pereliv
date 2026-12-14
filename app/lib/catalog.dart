@@ -238,17 +238,18 @@ Future<String?> fetchText(Uri uri) async {
   return bytes == null ? null : utf8.decode(bytes, allowMalformed: true);
 }
 
-Future<Uint8List?> fetchBytes(Uri uri) async {
+Future<Uint8List?> fetchBytes(Uri uri, {int maxBytes = 32 << 20, bool followRedirects = true}) async {
   if (!Net.on) return null;
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
   try {
     final ask = await client.getUrl(uri).timeout(const Duration(seconds: 15));
+    ask.followRedirects = followRedirects;
     final response = await ask.close().timeout(const Duration(seconds: 15));
     if (response.statusCode != 200) return null;
     final out = BytesBuilder(copy: false);
     await for (final chunk in response.timeout(const Duration(seconds: 15))) {
       out.add(chunk);
-      if (out.length > 32 << 20) return null;
+      if (out.length > maxBytes) return null;
     }
     return out.takeBytes();
   } on Object {

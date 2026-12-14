@@ -363,12 +363,21 @@ class _BarButtonState extends State<_BarButton> {
 
 /// Список с плавным колесом: щелчок задаёт цель, к ней идёт короткая кривая.
 class SmoothWheel extends ScrollController {
+  /// Откуда строить список при первом присоединении.
+  double? startAt;
+
+  @override
+  void attach(ScrollPosition position) {
+    super.attach(position);
+    startAt = null;
+  }
+
   @override
   ScrollPosition createScrollPosition(ScrollPhysics physics, ScrollContext context, ScrollPosition? oldPosition) =>
       _SmoothPosition(
         physics: physics,
         context: context,
-        initialPixels: initialScrollOffset,
+        initialPixels: startAt ?? initialScrollOffset,
         keepScrollOffset: keepScrollOffset,
         oldPosition: oldPosition,
         debugLabel: debugLabel,
@@ -387,6 +396,10 @@ class _SmoothPosition extends ScrollPositionWithSingleContext {
 
   /// Куда едем: следующий щелчок прибавляется к цели, а не к месту посреди пути.
   double? _aim;
+
+  // На ПК декодируем миниатюры ещё за краем окна, даже при быстрой прокрутке.
+  @override
+  bool recommendDeferredLoading(BuildContext context) => onPhone && super.recommendDeferredLoading(context);
 
   @override
   void pointerScroll(double delta) {

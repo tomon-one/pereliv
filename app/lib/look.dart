@@ -20,6 +20,8 @@ class Palette {
 
   Color get seed => colors[seedAt.clamp(0, colors.length - 1)];
 
+  Iterable<Color> get backgroundColors => seedAt * 2 >= colors.length ? colors.reversed : colors;
+
   Map<String, Object> toJson() => {
     'name': name,
     'colors': [for (final c in colors) c.toARGB32()],
@@ -171,12 +173,16 @@ enum Slope {
   final String label;
   final Alignment from;
   final Alignment to;
+
+  Gradient gradient(List<Color> colors, List<double> stops) => this == round
+      ? RadialGradient(colors: colors, stops: stops, radius: 0.9)
+      : LinearGradient(colors: colors, stops: stops, begin: from, end: to);
 }
 
 enum Opening {
-  left('Где оставили'),
-  maximized('Всегда развёрнутым'),
-  normal('Всегда обычного размера');
+  left('Как при закрытии'),
+  maximized('Развёрнутое'),
+  normal('Обычное');
 
   const Opening(this.label);
 
@@ -185,7 +191,7 @@ enum Opening {
 
 /// Skia легче Impeller (10 % ядра и 178 МБ против 13 % и 384–602); Impeller — запасной при артефактах.
 enum Renderer {
-  skia('Skia — легче'),
+  skia('Skia'),
   impeller('Impeller');
 
   const Renderer(this.label);
@@ -409,24 +415,67 @@ class Look extends ChangeNotifier {
 }
 
 class LookShade extends ThemeExtension<LookShade> {
-  const LookShade(this.palette, this.backdrop);
+  const LookShade(this.sample, this.backdrop, this.slope);
 
-  final Palette palette;
-
+  final LinearGradient sample;
   final BoxDecoration? backdrop;
+  final Slope slope;
+
+  static LinearGradient sampleFor(Palette palette, Color bg) {
+    final colors = palette.backgroundColors;
+    final run = arc([Color.lerp(bg, colors.first, 0.3)!, ...colors]);
+    return LinearGradient(colors: run.colors, stops: run.stops);
+  }
 
   @override
-  LookShade copyWith({Palette? palette, BoxDecoration? backdrop}) =>
-      LookShade(palette ?? this.palette, backdrop ?? this.backdrop);
+  LookShade copyWith({LinearGradient? sample, BoxDecoration? backdrop, Slope? slope}) =>
+      LookShade(sample ?? this.sample, backdrop ?? this.backdrop, slope ?? this.slope);
 
   @override
-  LookShade lerp(LookShade? other, double t) => t < 0.5 ? this : (other ?? this);
+  LookShade lerp(LookShade? other, double t) {
+    if (other == null || t == 0) return this;
+    if (t == 1) return other;
+    final a = backdrop?.gradient;
+    final b = other.backdrop?.gradient;
+    final BoxDecoration? back;
+    final aligned = switch ((a, b)) {
+      (final LinearGradient from, final LinearGradient to) => from.begin == to.begin && from.end == to.end,
+      (RadialGradient(), RadialGradient()) => true,
+      _ => false,
+    };
+    if (a == b) {
+      back = other.backdrop;
+    } else if (aligned && a != null && b != null && slope == other.slope) {
+      // Начало градиента принимает новую палитру раньше его конца.
+      final stops = [for (var i = 0; i <= 16; i++) i / 16];
+      final colors = [
+        for (final stop in stops)
+          Color.lerp(_atStop(a, stop), _atStop(b, stop), (1.4 * t - stop).clamp(0, 0.4) / 0.4)!,
+      ];
+      back = BoxDecoration(gradient: slope.gradient(colors, stops));
+    } else {
+      back = BoxDecoration.lerp(backdrop, other.backdrop, t);
+    }
+    return LookShade(LinearGradient.lerp(sample, other.sample, t)!, back, other.slope);
+  }
+
+  static Color _atStop(Gradient gradient, double stop) {
+    final stops = gradient.stops!;
+    final colors = gradient.colors;
+    for (var i = 1; i < stops.length; i++) {
+      if (stop <= stops[i]) {
+        return Color.lerp(colors[i - 1], colors[i], (stop - stops[i - 1]) / (stops[i] - stops[i - 1]))!;
+      }
+    }
+    return colors.last;
+  }
 
   @override
-  bool operator ==(Object other) => other is LookShade && other.palette == palette && other.backdrop == backdrop;
+  bool operator ==(Object other) =>
+      other is LookShade && other.sample == sample && other.backdrop == backdrop && other.slope == slope;
 
   @override
-  int get hashCode => Object.hash(palette, backdrop);
+  int get hashCode => Object.hash(sample, backdrop, slope);
 }
 
 ColorScheme washed(ColorScheme base, Color accent, double amount) {
@@ -485,15 +534,14 @@ BoxDecoration? backdrop(ColorScheme plain, Palette palette, Tint tint, Slope slo
   // Цвет темы светит своей светлотой: иначе «сильно» — всё равно почти чёрное.
   // Серая палитра — как раньше, без своей светлоты.
   final share = tint.amount / Tint.strong.amount * 0.8;
-  final stops = [
-    for (final c in palette.colors)
+  final line = [
+    for (final c in palette.backgroundColors)
       if (!grey && !isGrey(c))
         (hue: HSLColor.fromColor(c).hue, light: HSLColor.fromColor(c).lightness)
       else
         (hue: base.hue, light: away),
   ];
-  if (stops.isEmpty) stops.add((hue: base.hue, light: base.lightness));
-  final line = palette.seedAt * 2 >= stops.length ? stops.reversed.toList() : stops;
+  if (line.isEmpty) line.add((hue: base.hue, light: base.lightness));
   final ends = [
     for (final (i, p) in line.indexed)
       _lit(
@@ -507,11 +555,7 @@ BoxDecoration? backdrop(ColorScheme plain, Palette palette, Tint tint, Slope slo
   ];
   if (ends.length == 1) ends.insert(0, HSLColor.fromAHSL(1, line.first.hue, sat, base.lightness).toColor());
   final run = arc(ends, step: 60);
-  return BoxDecoration(
-    gradient: slope == Slope.round
-        ? RadialGradient(colors: run.colors, stops: run.stops, radius: 0.9)
-        : LinearGradient(colors: run.colors, stops: run.stops, begin: slope.from, end: slope.to),
-  );
+  return BoxDecoration(gradient: slope.gradient(run.colors, run.stops));
 }
 
 ThemeData themeFor(Look look, Brightness brightness) {
@@ -701,7 +745,7 @@ ThemeData themeFor(Look look, Brightness brightness) {
       endShape: const RoundedRectangleBorder(),
     ),
     progressIndicatorTheme: ProgressIndicatorThemeData(color: tone.run.last, linearTrackColor: tone.line),
-    extensions: [LookShade(p, back), tone],
+    extensions: [LookShade(LookShade.sampleFor(p, tone.bg), back, look.slope), tone],
   );
   // У темы на этом шаге ещё нет размеров шрифта.
   final title = built.textTheme.titleMedium?.copyWith(fontSize: 16, fontWeight: FontWeight.w600, color: tone.fg);

@@ -6,14 +6,14 @@ typedef CoverLoader = Future<Uint8List?> Function(String path);
 /// Прочитанные обложки: миниатюры и целые порознь, целые тяжёлые.
 class Covers {
   Covers(CoverLoader load, {CoverLoader? thumb, Future<Uint8List?> Function(String path, int side)? sized})
-    : _full = _Shelf(load, 24),
-      _thumbs = _Shelf(thumb ?? load, 200),
+    : _full = _Shelf(load, 24, 4 << 20),
+      _thumbs = _Shelf(thumb ?? load, 200, 2 << 20),
       _sized = sized == null
           ? null
           : _Shelf((key) {
               final at = key.indexOf('|');
               return sized(key.substring(at + 1), int.parse(key.substring(0, at)));
-            }, 300);
+            }, 300, 6 << 20, share: true);
 
   final _Shelf _full;
   final _Shelf _thumbs;
@@ -21,6 +21,9 @@ class Covers {
 
   /// Сторона миниатюры, точки: показ крупнее — целая обложка.
   static const thumbSide = CoverReader.thumbSide;
+
+  /// Размер для фоновой подготовки до следующей разметки сетки.
+  int gridSide = thumbSide;
 
   Future<Uint8List?> of(String path) => _full.of(path);
 
@@ -47,10 +50,13 @@ class Covers {
 }
 
 class _Shelf {
-  _Shelf(this._load, this._keep);
+  _Shelf(this._load, this._keep, this._limit, {this.share = false});
 
+  final bool share;
   final CoverLoader _load;
   final int _keep;
+  final int _limit;
+  int _bytes = 0;
   // Словарь Dart помнит порядок вставки — первым уходит самый давний
   final _cache = <String, Future<Uint8List?>>{};
 
@@ -64,15 +70,28 @@ class _Shelf {
         hit ??
         _load(path).then((bytes) {
           // Вытеснен, пока читался, — байты не копятся в готовых
-          if (identical(_cache[path], future)) _ready[path] = bytes;
+          if (!identical(_cache[path], future)) return bytes;
+          // У MemoryImage ключом служит сам буфер. Одинаковые миниатюры
+          // одного альбома Flutter декодирует и хранит один раз.
+          if (share && bytes != null) {
+            for (final ready in _ready.values) {
+              if (listEquals(ready, bytes)) {
+                bytes = ready;
+                break;
+              }
+            }
+          }
+          _ready[path] = bytes;
+          _bytes += bytes?.lengthInBytes ?? 0;
+          // При позднем ответе пропускаем ещё читающиеся обложки. Одну крупную
+          // оставляем, чтобы не перечитывать её при каждом обновлении окна.
+          while (!onPhone && _bytes > _limit && _ready.length > 1) {
+            forget(_cache.keys.firstWhere(_ready.containsKey));
+          }
           return bytes;
         });
     _cache[path] = future;
-    if (_cache.length > _keep) {
-      final old = _cache.keys.first;
-      _cache.remove(old);
-      _ready.remove(old);
-    }
+    if (_cache.length > _keep) forget(_cache.keys.first);
     return future;
   }
 
@@ -80,17 +99,19 @@ class _Shelf {
 
   void forget(String path) {
     _cache.remove(path);
-    _ready.remove(path);
+    _bytes -= _ready.remove(path)?.lengthInBytes ?? 0;
   }
 
   void forgetWhere(bool Function(String key) test) {
-    _cache.removeWhere((key, _) => test(key));
-    _ready.removeWhere((key, _) => test(key));
+    for (final key in _cache.keys.where(test).toList()) {
+      forget(key);
+    }
   }
 
   void clear() {
     _cache.clear();
     _ready.clear();
+    _bytes = 0;
   }
 }
 
@@ -129,7 +150,7 @@ class CoverImage extends StatelessWidget {
                   path: path,
                   covers: covers,
                   side: small ? pixels : null,
-                  size: size,
+                  size: small || onPhone ? size : math.min(size, (pixels / 64).ceil() * 64 / ratio),
                   none: none,
                   waiting: waiting,
                 );
@@ -176,6 +197,7 @@ class _CoverState extends State<_Cover> {
     final path = widget.path;
     final side = widget.side;
     return FutureBuilder<Uint8List?>(
+      key: ValueKey(path),
       future: side != null ? covers.sized(path, side) : covers.of(path),
       initialData: covers.ready(path, side: side)?.bytes,
       builder: (context, snap) {
@@ -190,6 +212,7 @@ class _CoverState extends State<_Cover> {
           gaplessPlayback: true,
           errorBuilder: (_, _, _) => widget.none,
           frameBuilder: (context, child, frame, sync) {
+            if (side != null && !onPhone) return child;
             if (sync || _shown) {
               _shown = true;
               return child;

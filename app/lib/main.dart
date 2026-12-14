@@ -93,6 +93,8 @@ void _watchFrames() {
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  // На ПК оставляем в кэше пять обложек 900×900 или около сотни плиток 200×200.
+  if (Platform.isLinux) PaintingBinding.instance.imageCache.maximumSizeBytes = 16 << 20;
   _watchFrames();
   // Любое соединение идёт через «Прокси» из настроек, даже до их чтения (HttpClient смотрит при каждом запросе).
   HttpOverrides.global = NetOverrides();
@@ -169,9 +171,11 @@ Future<void> main(List<String> args) async {
   final lists = Lists(File('${data.path}/lists.json'))..load();
   final keeper = Keeper(look: look, lists: lists, data: data, relink: () => lists.relink(library.tracks));
   final playback = Playback(sound: EngineSound(player), memory: File('${data.path}/state.json'))
+    ..backgroundSaves = Platform.isLinux
     // Следующий трек — после кадра нажатия
     ..prepareAfter = const Duration(milliseconds: 150)
-    ..setLibrary(libraryOrder(library.tracks))
+    // Для восстановления нужен путь. Сортируем один раз, когда известен выбранный порядок.
+    ..setLibrary(library.tracks)
     // Продолжает с места закрытия, когда окно уже показано (_Plain.onShown)
     ..restore(play: false, outside: (path) => _outside(engine, path), lists: lists);
   // Сезонная тема: дата из сети, поэтому после чтения «Выходить в сеть» и прокси
@@ -253,26 +257,34 @@ Future<void> main(List<String> args) async {
   final discord = Platform.isLinux
       ? Discord(playback, settings: discordSettings, share: share, isFavorite: lists.isFavorite)
       : null;
+
+  var asking = false;
+  void askIcon() {
+    if (discord == null || !playback.netOn || asking) return;
+    if (discord.icon != null || !discordSettings.show || !discordSettings.asked) return;
+    asking = true;
+    unawaited(
+      rememberedIcon(File('${data.path}/discord-icon.txt'), discordAppId).then((url) {
+        asking = false;
+        if (url == null) return;
+        discord.icon = url;
+        discord.refresh();
+      }),
+    );
+  }
+
   if (discord != null) {
     lists.addListener(discord.refresh);
-    // Значок спрашивается у discord.com, только когда карточка включена и согласие дано
-    var asking = false;
-    void askIcon() {
-      if (asking || discord.icon != null || !discordSettings.show || !discordSettings.asked) return;
-      asking = true;
-      unawaited(
-        rememberedIcon(File('${data.path}/discord-icon.txt'), discordAppId).then((url) {
-          asking = false;
-          if (url == null) return;
-          discord.icon = url;
-          discord.refresh();
-        }),
-      );
-    }
-
     askIcon();
     discordSettings.addListener(askIcon);
   }
+  var online = playback.netOn;
+  playback.addListener(() {
+    if (online == playback.netOn) return;
+    online = playback.netOn;
+    updates?.start();
+    askIcon();
+  });
 
   AppLifecycleListener(
     onExitRequested: () async {
@@ -282,6 +294,7 @@ Future<void> main(List<String> args) async {
       ticker.dispose();
       await mpris?.close();
       await discord?.close();
+      await library.pendingSave;
       return AppExitResponse.exit;
     },
     onPause: playback.save,
@@ -345,7 +358,16 @@ Future<void> main(List<String> args) async {
     // Только первый экран: на 30 000 треков полный обход — 16 минут работы фона на старте,
     // остальные обложки готовятся по мере прокрутки и запоминаются
     unawaited(
-      reader.warm([for (final t in playback.queue) t.path], folder: fromFolder, waiting: library.waiting, limit: warmFirst),
+      reader.warm(
+        playback.queue.map((t) => t.path),
+        albumDirs: albumDirs,
+        gridSide: () => covers.gridSide,
+        // У плейлиста своя очередь. Остальные треки библиотеки тоже остаются в кэше.
+        waiting: playback.source == null
+            ? library.waiting
+            : playback.library.map((t) => t.path).followedBy(library.waiting),
+        limit: warmFirst,
+      ),
     );
     await library.measureMissing();
   }
@@ -408,6 +430,7 @@ Future<void> main(List<String> args) async {
     }
     // Виджет успевает получить «на паузе»
     await Future<void>.delayed(const Duration(milliseconds: 300));
+    await library.pendingSave;
     if (Platform.isAndroid) await SystemNavigator.pop();
     exit(0);
   }
@@ -443,14 +466,14 @@ Future<void> main(List<String> args) async {
         updates: updates,
         onEdited: edited,
         collected: [
-          Collected('Обложки', 'Прочитаются из файлов заново', forgetCovers, on: true),
-          Collected('Замеры громкости', 'Треки замерятся заново — для выравнивания громкости', () {
+          Collected('Кэш обложек', 'Обложки будут загружены заново', forgetCovers, on: true),
+          Collected('Замеры громкости', 'Громкость треков будет измерена заново', () {
             library.forgetGains();
             unawaited(library.measureMissing());
           }),
-          Collected('Свой порядок', 'Расстановку руками не вернуть', forgetOwn, lost: true),
-          Collected('Избранное', 'Все сердечки снимутся', lists.clearFavorites, lost: true),
-          Collected('Плейлисты', 'Все плейлисты удалятся, файлы останутся', lists.clearPlaylists, lost: true),
+          Collected('Свой порядок', 'Удалится порядок, заданный вручную', forgetOwn, lost: true),
+          Collected('Избранное', 'Список избранного будет очищен', lists.clearFavorites, lost: true),
+          Collected('Плейлисты', 'Удалятся только списки треков', lists.clearPlaylists, lost: true),
         ],
         data: DataPlace(folder: data, cache: cache, beside: beside),
         onResetAll: resetAll,
@@ -467,9 +490,17 @@ Future<void> main(List<String> args) async {
   watch = FolderWatch(rescan);
   // Вернулись в плеер — обойти папки (на телефоне музыку докидывают другие программы), не чаще раза в две минуты
   final scanned = Stopwatch()..start();
+  var waitingForPhotos = false;
   AppLifecycleListener(
-    onResume: () {
-      if (noAccess || scanned.elapsed < const Duration(minutes: 2)) return;
+    onResume: () async {
+      if (noAccess) return;
+      // Доступ к обложкам могли выдать в настройках, пока плеер был свёрнут.
+      if (waitingForPhotos && await hasPhotoAccess()) {
+        waitingForPhotos = false;
+        covers.clear();
+        playback.setLibrary(playback.library);
+      }
+      if (scanned.elapsed < const Duration(minutes: 2)) return;
       scanned.reset();
       unawaited(rescan());
     },
@@ -489,16 +520,16 @@ Future<void> main(List<String> args) async {
       unawaited(library.measureNow(track.path).then((fresh) => fresh ? library.save() : null));
     });
   });
+  // Разбудила кнопка виджета — окна нет, а спросить без него нельзя.
+  if (Platform.isAndroid || fresh || welcomeAlways) await shown.future;
+  final sdk = await androidSdk();
   if (fresh || welcomeAlways) {
-    await shown.future;
     final context = appNavigator.currentContext;
-    final sdk = await androidSdk();
     if (context != null && context.mounted) await showWelcome(context, sdk: sdk);
     lists.keepEmpty();
   }
   // Телефон без доступа к музыке: постоянное сообщение с «Разрешить»; дали доступ и вернулись — уходит.
-  // Разбудила кнопка виджета — окна нет, а спросить без него нельзя: ждать окно
-  if (Platform.isAndroid) await shown.future;
+  final lackedPhotos = sdk >= 33 && !await hasPhotoAccess();
   if (!await askPhoneAccess()) {
     noAccess = true;
     final back = Completer<void>();
@@ -516,6 +547,10 @@ Future<void> main(List<String> args) async {
     await back.future;
     noAccess = false;
     Notes.instance.lasting = null;
+  }
+  if (lackedPhotos) {
+    waitingForPhotos = !await hasPhotoAccess();
+    if (!waitingForPhotos) covers.clear();
   }
   // Перенос: новая установка — из копии; до обхода папок, иначе он ждёт замера всей библиотеки (4,5 минуты без избранного)
   if (keeper.restoreIfFresh(fresh: fresh || lists.broken || look.collectionBroken) case final added?) {
@@ -573,6 +608,9 @@ class _Plain extends StatelessWidget {
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         theme: themeFor(look, Brightness.light),
         darkTheme: themeFor(look, Brightness.dark),
+        themeAnimationDuration: look.motion && MediaQuery.maybeDisableAnimationsOf(context) != true
+            ? const Duration(milliseconds: 320)
+            : Duration.zero,
         themeMode: switch ((look.shade, systemDark.value)) {
           (Shade.system, true) => ThemeMode.dark,
           (Shade.system, false) => ThemeMode.light,
@@ -586,24 +624,17 @@ class _Plain extends StatelessWidget {
             visible: look.tips,
             child: Stack(
               children: [
-                Positioned.fill(
-                  child: DecoratedBox(
-                    decoration: back ?? BoxDecoration(color: theme.colorScheme.surface),
-                    // Украшения сезона — между заливкой и окном; окно с ключом, смена темы его не пересоздаёт
-                    child: Stack(
-                      children: [
-                        if (season != null)
-                          Positioned.fill(
-                            key: const ValueKey('сезон'),
-                            child: SeasonDecor(season: season, motion: look.motion),
-                          ),
-                        Positioned.fill(
-                          key: const ValueKey('окно'),
-                          child: WindowFrame(window: window, child: content!),
-                        ),
-                      ],
-                    ),
+                Positioned.fill(child: ColoredBox(color: theme.colorScheme.surface)),
+                if (back != null) Positioned.fill(child: DecoratedBox(decoration: back)),
+                // Украшения сезона — между заливкой и окном; окно с ключом, смена темы его не пересоздаёт.
+                if (season != null)
+                  Positioned.fill(
+                    key: const ValueKey('сезон'),
+                    child: SeasonDecor(season: season, motion: look.motion),
                   ),
+                Positioned.fill(
+                  key: const ValueKey('окно'),
+                  child: WindowFrame(window: window, child: content!),
                 ),
                 if (onShown != null) const Positioned.fill(child: NoteHost()),
                 if (onShown case final onShown?) Positioned.fill(child: _Intro(onDone: onShown)),
