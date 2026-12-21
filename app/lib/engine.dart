@@ -175,7 +175,7 @@ class Engine {
   }
 
   /// Картинка → JPEG до [side] точек без сведений о съёмке; null — не годится ([lastError]).
-  Uint8List? prepareCover(Uint8List picture, {int side = 1000}) {
+  Uint8List? prepareCover(Uint8List picture, {int side = _coverSide}) {
     final input = malloc<Uint8>(picture.length);
     final len = calloc<Size>();
     try {
@@ -227,8 +227,18 @@ Future<Uint8List> readCoverFile(String path) async {
   return file.readAsBytes();
 }
 
-Future<Uint8List?> shrinkCover(Uint8List picture, int side, [String enginePath = Engine.fileName]) =>
-    Isolate.run(() => Engine.open(enginePath)?.prepareCover(picture, side: side));
+const _coverSide = 1000;
+
+Future<(Uint8List?, String?)> prepareCoverBytes(Uint8List picture, {int side = _coverSide, String enginePath = Engine.fileName}) =>
+    Isolate.run(() {
+      final engine = Engine.open(enginePath);
+      if (engine == null) return (null, 'движок не найден');
+      final jpeg = engine.prepareCover(picture, side: side);
+      return (jpeg, jpeg == null ? engine.lastError() : null);
+    });
+
+Future<Uint8List?> shrinkCover(Uint8List picture, int side, [String enginePath = Engine.fileName]) async =>
+    (await prepareCoverBytes(picture, side: side, enginePath: enginePath)).$1;
 
 /// Обложки из файлов — в одном потоке, по очереди.
 /// Миниатюры ([thumb]) лежат в [thumbs]: обложка бывает в 3000 точек, строке нужно 36 — ужимается один раз.

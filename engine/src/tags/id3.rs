@@ -132,8 +132,10 @@ fn kept_frames(tag: &[u8], version: u8, edit: &Edit) -> Result<Vec<u8>, TagError
     let fields = edit.fields();
     let gain = fields.iter().any(|(f, _)| *f == Field::Gain);
     // Иные программы пишут в 2.4 размеры обычным числом: они уходят в syncsafe
-    let plain = version == 4 && frame_spans(tag, false).is_none();
-    let spans = frame_spans(tag, version == 3 || plain).ok_or_else(|| failed("кадры ID3 не разобрать"))?;
+    let spans = frame_spans(tag, version == 3);
+    let plain = version == 4 && spans.is_none();
+    let spans = if plain { frame_spans(tag, true) } else { spans };
+    let spans = spans.ok_or_else(|| failed("кадры ID3 не разобрать"))?;
     let pictures: Vec<(usize, usize)> = spans.iter().copied().filter(|&(at, _)| &tag[at..at + 4] == b"APIC").collect();
     let gone: std::collections::HashSet<usize> = match &edit.cover {
         None => Default::default(),
@@ -164,21 +166,29 @@ fn kept_frames(tag: &[u8], version: u8, edit: &Edit) -> Result<Vec<u8>, TagError
     Ok(kept)
 }
 
+pub(crate) fn valid_frame_id(id: &[u8]) -> bool {
+    id.iter().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+}
+
+/// Размер в заголовке ID3v2.3 записан обычным числом, в ID3v2.4 — по 7 бит на байт.
+pub(crate) fn frame_size(bytes: &[u8], plain: bool) -> usize {
+    if plain {
+        u32::from_be_bytes(bytes.try_into().expect("4 байта")) as usize
+    } else {
+        syncsafe(bytes)
+    }
+}
+
 /// None — разбор не сошёлся (имя не из букв и цифр, кадр за тегом, в запасе не нули): лучше отказ, чем потерянный хвост.
 fn frame_spans(tag: &[u8], plain: bool) -> Option<Vec<(usize, usize)>> {
     let mut spans = Vec::new();
     let mut at = 0;
     while at + 10 <= tag.len() && tag[at] != 0 {
-        if !tag[at..at + 4].iter().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()) {
+        if !valid_frame_id(&tag[at..at + 4]) {
             return None;
         }
-        let bytes = &tag[at + 4..at + 8];
-        let size = if plain {
-            u32::from_be_bytes(bytes.try_into().expect("4 байта")) as usize
-        } else {
-            syncsafe(bytes)
-        };
-        let end = at + 10 + size;
+        let size = frame_size(&tag[at + 4..at + 8], plain);
+        let end = (at + 10).checked_add(size)?;
         if end > tag.len() {
             return None;
         }
@@ -258,7 +268,7 @@ fn frame(version: u8, id: &[u8; 4], payload: &[u8]) -> Vec<u8> {
     frame
 }
 
-fn syncsafe(b: &[u8]) -> usize {
+pub(crate) fn syncsafe(b: &[u8]) -> usize {
     b.iter().take(4).fold(0, |n, &x| (n << 7) | (x & 0x7F) as usize)
 }
 

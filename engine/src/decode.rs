@@ -1,15 +1,18 @@
 //! Чтение файла: из любого известного формата — в стерео f32 с частотой файла.
 
 use std::fs::{self, File};
+use std::hash::{DefaultHasher, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use symphonia::core::codecs::audio::well_known::{CODEC_ID_AAC, CODEC_ID_OPUS};
+use symphonia::core::codecs::audio::well_known::{CODEC_ID_AAC, CODEC_ID_FLAC, CODEC_ID_MP3, CODEC_ID_OPUS};
 use symphonia::core::audio::{Channels, Position};
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::well_known::FORMAT_ID_CAF;
+use symphonia::core::packet::Packet;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::{MetadataOptions, MetadataRevision, RawValue, StandardTag};
@@ -19,6 +22,7 @@ use crate::faad::Faad;
 use crate::opus::Opus;
 use crate::resample::Stream;
 use crate::loudness::parse_replay_gain;
+use crate::tags::id3;
 
 #[derive(Debug)]
 pub enum ReadError {
@@ -47,6 +51,7 @@ enum Codec {
 
 pub struct Reader {
     format: Box<dyn FormatReader>,
+    first_packet: Option<Box<Packet>>,
     decoder: Codec,
     track_id: u32,
     time_base: Option<TimeBase>,
@@ -79,6 +84,26 @@ pub struct Reader {
 
 const MIN_RATE: u32 = 4_000;
 const MAX_RATE: u32 = 768_000;
+
+// FFmpeg может упаковать в CAF только кадры FLAC. Для декодера восстанавливаем
+// STREAMINFO из описания дорожки и разрядности первого кадра. Размеры блоков
+// переменные, поэтому достаточно разрешённых FLAC границ.
+fn caf_flac_info(rate: u32, channels: usize, bits: u32, frame: &[u8]) -> Result<Box<[u8]>, ReadError> {
+    let bits = match frame.get(3).map(|byte| (byte >> 1) & 7) {
+        Some(0) => bits,
+        Some(code) => [0, 8, 12, 0, 16, 20, 24, 32][code as usize],
+        None => 0,
+    };
+    if !(1..=8).contains(&channels) || !(4..=32).contains(&bits) {
+        return Err(ReadError::Broken("неизвестны параметры FLAC в CAF".into()));
+    }
+    let mut info = Box::new([0; 34]);
+    info[0..2].copy_from_slice(&16u16.to_be_bytes());
+    info[2..4].copy_from_slice(&u16::MAX.to_be_bytes());
+    let format = (rate << 12) | ((channels as u32 - 1) << 9) | ((bits - 1) << 4);
+    info[10..14].copy_from_slice(&format.to_be_bytes());
+    Ok(info)
+}
 
 impl Reader {
     pub fn open(path: &Path) -> Result<Reader, ReadError> {
@@ -114,14 +139,14 @@ impl Reader {
         let track = format
             .default_track(TrackType::Audio)
             .ok_or_else(|| ReadError::Unsupported("в файле нет звука".into()))?;
-        let params = track
+        let mut params = track
             .codec_params
             .as_ref()
             .and_then(|p| p.audio())
             .ok_or_else(|| ReadError::Unsupported("в файле нет звука".into()))?
             .clone();
         let track_id = track.id;
-        let time_base = track.time_base;
+        let mut time_base = track.time_base;
         let mut frames = track.num_frames;
         let mut rate = params
             .sample_rate
@@ -131,7 +156,19 @@ impl Reader {
             return Err(ReadError::Unsupported(format!("частота {rate} Гц")));
         }
         let mut channels = params.channels.as_ref().map(|c| c.count()).unwrap_or(2);
-        let mut skip = 0;
+        let caf = format.format_info().format == FORMAT_ID_CAF;
+        if caf && time_base.is_none() {
+            time_base = TimeBase::try_new(1, rate);
+        }
+        let caf_mp3 = caf && params.codec == CODEC_ID_MP3;
+        let mut skip = if caf_mp3 { u64::from(track.delay.unwrap_or(0)) } else { 0 };
+        let mut first_packet = None;
+        if caf && params.codec == CODEC_ID_FLAC && params.extra_data.is_none() {
+            let first = format.next_packet().map_err(|e| ReadError::Broken(e.to_string()))?
+                .ok_or_else(|| ReadError::Broken("нет кадров FLAC в CAF".into()))?;
+            params.extra_data = Some(caf_flac_info(rate, channels, params.bits_per_sample.unwrap_or(0), &first.data)?);
+            first_packet = Some(Box::new(first));
+        }
         let made = symphonia::default::get_codecs().make_audio_decoder(&params, &AudioDecoderOptions::default());
         let decoder = match made {
             Ok(decoder) => Codec::Symphonia(decoder),
@@ -159,9 +196,12 @@ impl Reader {
         }
         // У m4a, записанного кусками, symphonia берёт длину первого куска; полная — в mdhd
         let mut lead = 0;
-        let mut trimmed = false;
+        // CAF уже учитывает разгон в PTS, а в num_frames хранит длину без добивки.
+        let mut trimmed = caf_mp3;
         if let Some((seconds, start)) = is_mp4(path).then(|| mp4_timing(path)).flatten() {
             frames = Some((seconds * rate as f64).round() as u64);
+            // Последний AAC-блок дополнен до целого и при отсутствии edit list.
+            trimmed = params.codec == CODEC_ID_AAC;
             // Разгон кодера в начале не играем, хвост — по длине правки (как ffmpeg)
             if start > 0
                 && let Some(base) = time_base
@@ -188,6 +228,7 @@ impl Reader {
 
         Ok(Reader {
             format,
+            first_packet,
             decoder,
             track_id,
             time_base,
@@ -219,7 +260,11 @@ impl Reader {
             return Ok(frames > 0);
         }
         while !self.ended {
-            let packet = match self.format.next_packet() {
+            let next = match self.first_packet.take() {
+                Some(packet) => Ok(Some(*packet)),
+                None => self.format.next_packet(),
+            };
+            let packet = match next {
                 Ok(Some(packet)) => packet,
                 // Склеенный Ogg: дальше новая запись — со своим декодером
                 Err(SymError::ResetRequired) if self.next_link() => continue,
@@ -368,7 +413,14 @@ impl Reader {
     pub fn seek(&mut self, seconds: f64) -> Result<(), ReadError> {
         let time = Time::try_from_secs_f64(seconds.max(0.0))
             .ok_or_else(|| ReadError::Broken("место перемотки вне файла".into()))?;
-        let seeked = match self.format.seek(SeekMode::Accurate, SeekTo::Time { time, track_id: Some(self.track_id) }) {
+        let target = if self.format.format_info().format == FORMAT_ID_CAF {
+            let ts = self.time_base.and_then(|base| base.calc_timestamp(time))
+                .ok_or_else(|| ReadError::Broken("место перемотки вне файла".into()))?;
+            SeekTo::Timestamp { ts, track_id: self.track_id }
+        } else {
+            SeekTo::Time { time, track_id: Some(self.track_id) }
+        };
+        let seeked = match self.format.seek(SeekMode::Accurate, target) {
             Ok(seeked) => seeked,
             // Перемотка в самый конец (или длина в заголовке больше настоящей) — конец трека
             // Склеенный Ogg: symphonia перематывает только в первой части — дальше читаем подряд и отбрасываем
@@ -388,6 +440,7 @@ impl Reader {
             Codec::Opus(opus) => opus.reset(),
         }
         self.ended = false;
+        self.first_packet = None;
         self.rest = None;
         self.cut.store(false, Ordering::Relaxed);
         self.skip = 0;
@@ -399,23 +452,41 @@ impl Reader {
     }
 }
 
-pub fn fingerprint(path: &Path) -> Result<(u64, u64), ReadError> {
-    use std::hash::{DefaultHasher, Hasher};
-    let mut reader = Reader::open(path)?;
-    let mut hasher = DefaultHasher::new();
-    let mut chunk = Vec::new();
-    let mut count = 0u64;
-    loop {
-        chunk.clear();
-        if !reader.read(&mut chunk)? {
-            break;
-        }
-        count += chunk.len() as u64;
-        for v in &chunk {
-            hasher.write_u32(v.to_bits());
+#[derive(Default)]
+pub struct Fingerprint {
+    hasher: DefaultHasher,
+    count: u64,
+}
+
+impl Fingerprint {
+    pub(crate) fn add(&mut self, chunk: &[f32]) {
+        self.count += chunk.len() as u64;
+        for sample in chunk {
+            self.hasher.write_u32(sample.to_bits());
         }
     }
-    Ok((count, hasher.finish()))
+
+    pub(crate) fn finish(self) -> (u64, u64) {
+        (self.count, self.hasher.finish())
+    }
+}
+
+pub fn fingerprint(path: &Path) -> Result<(u64, u64), ReadError> {
+    fingerprint_while(path, &|| true).map(|result| result.expect("проверка без отмены"))
+}
+
+pub(crate) fn fingerprint_while(path: &Path, active: &dyn Fn() -> bool) -> Result<Option<(u64, u64)>, ReadError> {
+    let mut reader = Reader::open(path)?;
+    let mut sound = Fingerprint::default();
+    let mut chunk = Vec::new();
+    while active() {
+        chunk.clear();
+        if !reader.read(&mut chunk)? {
+            return Ok(Some(sound.finish()));
+        }
+        sound.add(&chunk);
+    }
+    Ok(None)
 }
 
 /// Глубже не бывает: symphonia разбирает вложенные главы рекурсией, около тысячи уровней роняли процесс.
@@ -430,7 +501,7 @@ fn refuse_deep_chapters(file: &mut File) -> Result<(), ReadError> {
     if read < 10 || &head[..3] != b"ID3" {
         return Ok(());
     }
-    let len = head[6..10].iter().fold(0usize, |n, &b| (n << 7) | (b as usize & 0x7F));
+    let len = id3::syncsafe(&head[6..10]);
     let mut tag = Vec::new();
     file.take(len as u64).read_to_end(&mut tag).map_err(ReadError::Open)?;
     file.seek(SeekFrom::Start(0)).map_err(ReadError::Open)?;
@@ -450,14 +521,9 @@ const MAX_ID3_FRAMES: usize = 20_000;
 /// Сколько кадров в теге подряд от начала (до запаса нулями или первого негодного заголовка).
 fn id3_frames(tag: &[u8], plain: bool) -> usize {
     let (mut at, mut count) = (0usize, 0usize);
-    while at + 10 <= tag.len() && tag[at..at + 4].iter().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()) {
-        let size = &tag[at + 4..at + 8];
-        let size = if plain {
-            u32::from_be_bytes(size.try_into().expect("4 байта")) as usize
-        } else {
-            size.iter().fold(0usize, |n, &b| (n << 7) | (b as usize & 0x7F))
-        };
-        at = at.saturating_add(10 + size);
+    while tag.len().saturating_sub(at) >= 10 && id3::valid_frame_id(&tag[at..at + 4]) {
+        let size = id3::frame_size(&tag[at + 4..at + 8], plain);
+        at = (at + 10).saturating_add(size);
         count += 1;
     }
     count
@@ -474,13 +540,8 @@ fn chapters_too_deep(tag: &[u8], plain: bool) -> bool {
             at += 1;
             continue;
         }
-        let size = &tag[at + 4..at + 8];
-        let size = if plain {
-            u32::from_be_bytes(size.try_into().expect("4 байта")) as usize
-        } else {
-            size.iter().fold(0usize, |n, &b| (n << 7) | (b as usize & 0x7F))
-        };
-        let end = at + 10 + size;
+        let size = id3::frame_size(&tag[at + 4..at + 8], plain);
+        let end = (at + 10).saturating_add(size);
         open.retain(|&e| e > at);
         open.push(end);
         if open.len() > MAX_CHAPTER_DEPTH {
@@ -563,7 +624,7 @@ fn mp3_length(path: &Path, start: u64) -> Option<u64> {
     if at == 0 {
         let mut head = [0u8; 10];
         if file.read_exact(&mut head).is_ok() && &head[..3] == b"ID3" {
-            let size = head[6..10].iter().fold(0u64, |n, &b| (n << 7) | (b as u64 & 0x7F));
+            let size = id3::syncsafe(&head[6..10]) as u64;
             at = 10 + size + if head[5] & 0x10 != 0 { 10 } else { 0 };
         }
     }
@@ -607,7 +668,7 @@ const MP3_SEARCH_MAX: u64 = 256 << 20;
 fn mp3_format_change(file: &[u8], start: usize) -> Option<usize> {
     let mut at = start;
     if start == 0 && file.starts_with(b"ID3") && file.len() > 10 {
-        at = 10 + file[6..10].iter().fold(0, |n, &b| (n << 7) | (b as usize & 0x7F));
+        at = 10 + id3::syncsafe(&file[6..10]);
     }
     let frame_at = |i: usize| {
         let (length, kind) = mp3_frame(file.get(i..)?)?;
@@ -1029,21 +1090,23 @@ mod tests {
         }
     }
 
-    /// Длина по ffmpeg: сколько кадров он декодирует.
-    fn ffmpeg_frames(path: &std::path::Path) -> usize {
+    fn ffmpeg_stereo(path: &Path) -> Vec<f32> {
         let out = std::process::Command::new("ffmpeg")
             .args(["-v", "error", "-i"])
             .arg(path)
             .args(["-f", "f32le", "-ac", "2", "-"])
             .output()
             .unwrap();
-        out.stdout.len() / 8
+        assert!(out.status.success(), "ffmpeg: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(!out.stdout.is_empty(), "пустой эталон");
+        assert_eq!(out.stdout.len() % 8, 0, "неполный стереокадр");
+        out.stdout.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect()
     }
 
     #[test]
     fn mp3_without_xing_plays_to_the_end_and_seeks() {
         let Some(path) = tone("без-xing.mp3", 30, &["-c:a", "libmp3lame", "-q:a", "6", "-write_xing", "0"]) else { return };
-        let whole = ffmpeg_frames(&path);
+        let whole = ffmpeg_stereo(&path).len() / 2;
         let mut reader = Reader::open(&path).unwrap();
         let length = reader.frames.unwrap() as usize;
         let played = read_all(&mut reader).len() / 2;
@@ -1094,18 +1157,63 @@ mod tests {
     fn m4a_edit_list_trims_encoder_start_like_ffmpeg() {
         let Some(path) = tone("правка.m4a", 3, &["-c:a", "aac"]) else { return };
         let ours = read_all(&mut Reader::open(&path).unwrap());
-        let theirs = std::process::Command::new("ffmpeg")
-            .args(["-v", "error", "-i"])
-            .arg(&path)
-            .args(["-f", "f32le", "-ac", "2", "-"])
-            .output()
-            .unwrap()
-            .stdout;
-        let theirs: Vec<f32> = theirs.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
+        let theirs = ffmpeg_stereo(&path);
+        assert!(theirs.len() >= ours.len(), "короткий эталон AAC");
         // Длина — по правке (3 с, как ffprobe); ffmpeg при декоде хвост правки не срезает, сверка — по началу
         assert_eq!(ours.len() / 2, 3 * 44_100, "длина по правке");
         let worst = ours.iter().zip(&theirs).fold(0f32, |m, (a, b)| m.max((a - b).abs()));
         assert!(worst < 1e-3, "звук сдвинут против ffmpeg: расхождение {worst}");
+    }
+
+    #[test]
+    fn aac_without_edit_list_keeps_the_first_frame_and_trims_padding() {
+        let Some(path) = tone("без-правки.m4a", 1, &["-ac", "6", "-ar", "48000", "-c:a", "aac", "-use_editlist", "0"])
+        else { return };
+        let mut reader = Reader::open(&path).unwrap();
+        let samples = read_all(&mut reader);
+        assert!(samples.len() >= 48_000 * 2);
+        assert_eq!(Some(samples.len() as u64 / 2), reader.frames);
+    }
+
+    #[test]
+    fn caf_and_surround_preserve_timing_and_signal() {
+        let dir = std::env::temp_dir().join(format!("pereliv-decode-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, codec, layout, side) in [
+            ("flac.caf", "flac", "stereo|FL=c0|FR=c0", 0),
+            ("mp3.caf", "libmp3lame", "mono|c0=c0", 0),
+            ("центр.m4a", "aac", "5.1|FC=c0", 0),
+            ("тыл.ogg", "libvorbis", "5.1|BR=c0", 1),
+        ] {
+            let path = dir.join(name);
+            let input = format!("aevalsrc=0.35*cos(2*PI*(357+1093*t)*t):s=48000:d=1,pan={layout}");
+            let made = std::process::Command::new("ffmpeg")
+                .args(["-v", "error", "-y", "-f", "lavfi", "-i", &input, "-c:a", codec])
+                .arg(&path).status();
+            if !made.is_ok_and(|s| s.success()) { return crate::no_ffmpeg(name); }
+            let reference = ffmpeg_stereo(&path);
+            let mut reader = Reader::open(&path).unwrap();
+            let sound = read_all(&mut reader);
+            assert_eq!(sound.len(), 48_000 * 2, "{name}");
+            // Усиление при сведении разное. Сверяем форму сигнала в средней части.
+            let mut cross = 0.0;
+            let mut ours = 0.0;
+            let mut theirs = 0.0;
+            for frame in 4800..43_200 {
+                let a = f64::from(sound[2 * frame + side]);
+                let b = f64::from(reference[2 * frame + side]);
+                cross += a * b;
+                ours += a * a;
+                theirs += b * b;
+            }
+            let correlation = cross / (ours * theirs).sqrt();
+            assert!(correlation > 0.999, "{name}: {correlation}");
+            if name.ends_with(".caf") {
+                let mut reader = Reader::open(&path).unwrap();
+                reader.seek(0.5).unwrap();
+                assert_eq!(read_all(&mut reader).len(), 24_000 * 2, "{name}");
+            }
+        }
     }
 
     #[test]
@@ -1127,16 +1235,10 @@ mod tests {
                 return crate::no_ffmpeg(name);
             }
             let ours = read_all(&mut Reader::open(&path).unwrap());
-            let theirs = std::process::Command::new("ffmpeg")
-                .args(["-v", "error", "-i"])
-                .arg(&path)
-                .args(["-f", "f32le", "-ac", "2", "-"])
-                .output()
-                .unwrap()
-                .stdout;
+            let theirs = ffmpeg_stereo(&path);
             // ffmpeg не нормирует (сумма вкладов 1 + 2·0,707 может клиппить), у нас она — единица; уровень выравнивает поправка
             let most = 1.0 + std::f32::consts::SQRT_2;
-            let theirs: Vec<f32> = theirs.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b) / most).collect();
+            let theirs: Vec<f32> = theirs.iter().map(|b| b / most).collect();
             assert_eq!(ours.len(), theirs.len(), "{name}");
             let rms = |v: &[f32]| (v.iter().map(|x| x * x).sum::<f32>() / v.len() as f32).sqrt();
             let diff: Vec<f32> = ours.iter().zip(&theirs).map(|(a, b)| a - b).collect();

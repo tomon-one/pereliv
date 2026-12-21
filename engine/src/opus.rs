@@ -131,8 +131,9 @@ mod tests {
             .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1", "-ac", "6", "-c:a", "libopus"])
             .arg(&path)
             .status();
-        if made.is_ok_and(|s| s.success()) {
-            assert!(Reader::open(&path).err().unwrap().to_string().contains("6 каналов"));
+        if !made.is_ok_and(|s| s.success()) {
+            return crate::no_ffmpeg("Opus 5.1");
         }
+        assert!(Reader::open(&path).err().unwrap().to_string().contains("6 каналов"));
     }
 }

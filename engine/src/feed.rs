@@ -23,14 +23,29 @@ const STANDBY_SECONDS: u32 = 3;
 
 const CHUNK: usize = 4096;
 
-/// Сон чтения при полном запасе; [LONG_NAP] меньше запаса [LOOKAHEAD_SECONDS].
-const NAP: Duration = Duration::from_millis(20);
+/// При полном кольце набираем несколько блоков за раз. Даже долгий сон
+/// укладывается в запас между LOOKAHEAD_SECONDS и MAX_BLEND_SECONDS.
+const NAP: Duration = Duration::from_millis(200);
 const LONG_NAP: Duration = Duration::from_millis(640);
 
 /// Столько окно ждёт открытия файла: дольше — «не открылся», а не окно без ответа.
 const OPEN_WAIT: Duration = Duration::from_secs(3);
 
+/// Кадры основного трека с начала открытия, без перемотки и простоя чтения.
+pub struct Played {
+    shared: Arc<Shared>,
+    rate: u32,
+}
+
+impl Played {
+    pub fn millis(&self) -> u64 {
+        let frames = self.shared.frames.load(Ordering::Relaxed);
+        (frames * 1000 + u64::from(self.rate) / 2) / u64::from(self.rate)
+    }
+}
+
 struct Shared {
+    frames: AtomicU64,
     standby: AtomicBool,
     finished: AtomicBool,
     underruns: AtomicU64,
@@ -39,9 +54,11 @@ struct Shared {
 
 pub struct Feed {
     ring: Consumer<f32>,
+    reader: thread::Thread,
     shared: Arc<Shared>,
     /// Ждать данных, а не отдавать тишину (для записи в файл, не для карты).
     wait: bool,
+    frames: u64,
 }
 
 impl Feed {
@@ -53,6 +70,7 @@ impl Feed {
 
     pub(crate) fn open_buffered(path: &Path, rate: u32, seconds: f64, standby: bool) -> Result<Feed, ReadError> {
         let shared = Arc::new(Shared {
+            frames: AtomicU64::new(0),
             standby: AtomicBool::new(standby),
             finished: AtomicBool::new(false),
             underruns: AtomicU64::new(0),
@@ -61,7 +79,7 @@ impl Feed {
         let theirs = shared.clone();
         let path = path.to_owned();
         let (opened_tx, opened) = mpsc::sync_channel(1);
-        thread::Builder::new()
+        let reader = thread::Builder::new()
             .name("pereliv-read".into())
             .spawn(move || {
                 let mut stream = match Stream::open_at(&path, rate, seconds) {
@@ -78,7 +96,6 @@ impl Feed {
                 let mut buf = vec![0.0f32; CHUNK * 2];
                 // Запас не тратится (пауза) — проверять всё реже
                 let mut nap = NAP;
-                let mut was_free = 0;
                 loop {
                     if producer.is_abandoned() {
                         return;
@@ -87,13 +104,11 @@ impl Feed {
                     // Сразу резервируем всё кольцо, но не заполняем лишние страницы до стыка.
                     let buffered = capacity - free;
                     if free < CHUNK || (buffered >= standby_frames && theirs.standby.load(Ordering::Relaxed)) {
-                        nap = if free > was_free { NAP } else { (nap * 2).min(LONG_NAP) };
-                        was_free = free;
-                        thread::sleep(nap);
+                        thread::park_timeout(nap);
+                        nap = LONG_NAP;
                         continue;
                     }
                     nap = NAP;
-                    was_free = 0;
                     // Паника в чтении (испорченный файл) — конец трека, а не вечная тишина
                     let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| stream.fill(&mut buf)));
                     match read.unwrap_or_else(|_| Err(ReadError::Broken("сбой чтения".into()))) {
@@ -115,7 +130,7 @@ impl Feed {
             })
             .expect("поток чтения не запустился");
         match opened.recv_timeout(OPEN_WAIT) {
-            Ok(Ok(ring)) => Ok(Feed { ring, shared, wait: false }),
+            Ok(Ok(ring)) => Ok(Feed { ring, reader: reader.thread().clone(), shared, wait: false, frames: 0 }),
             Ok(Err(e)) => Err(e),
             Err(_) => Err(ReadError::Open(std::io::Error::new(
                 std::io::ErrorKind::TimedOut,
@@ -137,18 +152,17 @@ impl Feed {
     pub fn underruns(&self) -> u64 {
         self.shared.underruns.load(Ordering::Relaxed)
     }
-}
 
-impl Source for Feed {
-    fn prefetch(&self) {
-        self.shared.standby.store(false, Ordering::Relaxed);
+    pub(crate) fn played(&self, rate: u32) -> Played {
+        Played { shared: self.shared.clone(), rate }
     }
 
-    fn fill(&mut self, out: &mut [f32]) -> usize {
+    fn read(&mut self, out: &mut [f32], current: bool) -> usize {
         if self.wait {
             // Запись идёт быстрее реального времени: ждать полного запаса, иначе конец трека узнаётся поздно
             let full = self.ring.buffer().capacity() / 2 - CHUNK;
             while !self.ready(full) {
+                self.reader.unpark();
                 thread::sleep(Duration::from_millis(1));
             }
         }
@@ -157,6 +171,10 @@ impl Source for Feed {
             let finished = self.shared.finished.load(Ordering::Acquire);
             let (filled, _) = self.ring.pop_partial_slice(&mut out[got * 2..]);
             got += filled.len() / 2;
+            if current {
+                self.frames += (filled.len() / 2) as u64;
+                self.shared.frames.store(self.frames, Ordering::Relaxed);
+            }
             if got * 2 == out.len() {
                 return got;
             }
@@ -169,8 +187,23 @@ impl Source for Feed {
                 out[got * 2..].fill(0.0);
                 return out.len() / 2;
             }
+            self.reader.unpark();
             thread::sleep(Duration::from_millis(1));
         }
+    }
+}
+
+impl Source for Feed {
+    fn prefetch(&self) {
+        self.shared.standby.store(false, Ordering::Relaxed);
+    }
+
+    fn fill(&mut self, out: &mut [f32]) -> usize {
+        self.read(out, false)
+    }
+
+    fn fill_current(&mut self, out: &mut [f32]) -> usize {
+        self.read(out, true)
     }
 
     fn remaining(&self) -> Option<u64> {

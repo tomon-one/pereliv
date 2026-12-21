@@ -39,7 +39,8 @@ fn guarded<T>(f: impl FnOnce() -> T) -> Option<T> {
     }
 }
 
-fn attempt<T, E: ToString>(f: impl FnOnce() -> Result<T, E>) -> Option<T> {
+/// Общая граница C API движка и сессии. При ошибке читать pereliv_error на том же потоке.
+pub fn attempt<T, E: ToString>(f: impl FnOnce() -> Result<T, E>) -> Option<T> {
     match guarded(f)? {
         Ok(v) => Some(v),
         Err(e) => {
@@ -68,7 +69,9 @@ fn tag_code(f: impl FnOnce() -> Result<(), crate::tags::TagError>) -> i32 {
     }
 }
 
-unsafe fn give_bytes(bytes: Vec<u8>, len: *mut usize) -> *mut u8 {
+/// # Safety
+/// В len можно записать размер. Получатель вызывает pereliv_free_bytes с той же длиной.
+pub unsafe fn give_bytes(bytes: Vec<u8>, len: *mut usize) -> *mut u8 {
     let bytes = bytes.into_boxed_slice();
     unsafe { *len = bytes.len() };
     Box::into_raw(bytes) as *mut u8
@@ -80,7 +83,9 @@ pub extern "C" fn pereliv_error() -> *const c_char {
     LAST_ERROR.with(|e| e.borrow().as_ptr())
 }
 
-unsafe fn path_from<'a>(path: *const c_char) -> Option<&'a Path> {
+/// # Safety
+/// Ненулевой указатель должен вести на строку C, действительную всё время заимствования.
+pub unsafe fn path_from<'a>(path: *const c_char) -> Option<&'a Path> {
     if path.is_null() {
         return None;
     }

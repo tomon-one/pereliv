@@ -7,7 +7,7 @@ import 'package:flutter/services.dart';
 
 import 'catalog.dart';
 import 'edit.dart';
-import 'engine.dart' show readCoverFile, shrinkCover;
+import 'engine.dart' show shrinkCover;
 import 'journal.dart' show trouble;
 import 'glyphs.dart' as glyphs;
 import 'kit.dart';

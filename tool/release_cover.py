@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Из корня проекта: python3 tool/release_cover.py. Нужны Pillow, JetBrains Mono и Fantasque Sans Mono."""
+import argparse
 import math
 import random
 import re
@@ -213,9 +214,69 @@ def cover(height, tape):
     return image.resize((1280, height), Image.Resampling.LANCZOS)
 
 
+def blik_cover(height):
+    image = fabric(height)
+    record = Image.new('RGBA', coords(530, 530))
+    d = ImageDraw.Draw(record)
+    for radius, color in [(264, '#111422'), (261, '#737d96'), (258, '#222639'),
+                          (253, '#1b2032'), (250, '#292f43'), (245, '#171d2d')]:
+        circle(d, 265, 265, radius, color)
+    for radius in range(84, 247, 3):
+        tone = '#3a4259' if radius % 9 == 0 else '#272e43'
+        d.ellipse(coords(265-radius, 265-radius, 265+radius, 265+radius),
+                  outline=tone, width=SCALE)
+
+    # Внутренние и наружные дорожки уводят отражение под разными углами.
+    colors = ('#ada8f9', '#77b0ee', '#8dd8de', '#b8e3cc', '#ffe6ad', '#f7a8a6', '#cb8ed2')
+    colors = [tuple(int(color[i:i+2],16) for i in (1,3,5)) for color in colors]
+    sheen = Image.new('RGBA', record.size)
+    light = ImageDraw.Draw(sheen)
+    for radius in range(78, 253):
+        depth = (radius-78)/175
+        bounds = coords(265-radius, 265-radius, 265+radius, 265+radius)
+        for side, strength in ((-9, 176), (155, 103)):
+            center = side - 48*depth**1.65 + 8*math.sin(depth*math.pi)
+            width = 24 + 14*depth
+            for step in range(32):
+                position = step/31
+                offset = position*(len(colors)-1)
+                first = min(int(offset),len(colors)-2)
+                fraction = offset-first
+                color = tuple(round(a+(b-a)*fraction) for a,b in zip(colors[first],colors[first+1]))
+                alpha = int(strength*math.sin(math.pi*position)**.7*(1-.45*depth))
+                start = center + width*(position-.5)
+                light.arc(bounds, start, start+width/27, fill=(*color,alpha), width=2*SCALE)
+    glow = sheen.filter(ImageFilter.GaussianBlur(12*SCALE))
+    record.alpha_composite(glow)
+    record.alpha_composite(sheen.filter(ImageFilter.GaussianBlur(1.2*SCALE)))
+
+    d = ImageDraw.Draw(record)
+    for radius, color in [(77, '#707d99'), (75, '#333e5a'), (69, '#384561'),
+                          (28, '#7787a7'), (25, '#2b354f')]:
+        circle(d, 265, 265, radius, color)
+    d.line([coords(236+x, 265+6*math.sin(x*.15)) for x in range(59)],
+           '#dae5ff', width=3*SCALE)
+    circle(d, 265, 289, 3, '#121727')
+    place(image, record, 929, height/2, 12, 16)
+
+    d = ImageDraw.Draw(image)
+    d.text(coords(88, 125), 'Перелив', font=font(BOLD, 34), fill='#e2e2f2')
+    d.text(coords(79, 169), 'Блик', font=font(TITLE, 154), fill='#ffffff')
+    d.text(coords(88, 346), '0.2.0', font=font(REGULAR, 48), fill='#b9ccf0')
+    d.text(coords(88, height-39), 'Собрано задолго до рассвета', font=font(REGULAR, 20),
+           anchor='ls', fill='#a1a8c4')
+    return image.resize((1280, height), Image.Resampling.LANCZOS)
+
+
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--blik', action='store_true')
+    args = parser.parse_args()
     output = ROOT / 'docs/releases'
     output.mkdir(exist_ok=True)
-    tape = cassette()
-    for height in (640, 720):
-        cover(height, tape).save(output / f'iskra-{VERSION}-1280x{height}.png', optimize=True)
+    if args.blik:
+        blik_cover(640).save(output / 'blik-0.2.0-1280x640.png', optimize=True)
+    else:
+        tape = cassette()
+        for height in (640, 720):
+            cover(height, tape).save(output / f'iskra-{VERSION}-1280x{height}.png', optimize=True)

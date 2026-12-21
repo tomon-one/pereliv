@@ -24,7 +24,7 @@ pub mod wav;
 #[cfg(test)]
 pub(crate) fn no_ffmpeg(what: &str) {
     assert!(
-        std::env::var_os("PERELIV_SKIP_FFMPEG").is_some(),
+        std::env::var("PERELIV_SKIP_FFMPEG").as_deref() == Ok("1"),
         "нет ffmpeg ({what}): проверки движка без него не идут; пропустить нарочно — PERELIV_SKIP_FFMPEG=1"
     );
     eprintln!("нет ffmpeg — {what} пропущен (PERELIV_SKIP_FFMPEG)");

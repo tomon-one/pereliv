@@ -18,6 +18,7 @@ cpal = "0.18.2"
 ebur128 = "0.1.10"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 rtrb = "0.4.0"
+libc = "0.2"
 rubato = "5.0.1"
 symphonia = { version = "0.6.1", features = ["mp3", "aac", "alac", "isomp4", "aiff", "caf"] }
 
@@ -34,3 +35,6 @@ panic = "unwind"
 
 [build-dependencies]
 cc = "1.8.0"
+
+[patch.crates-io]
+symphonia-codec-vorbis = { path = "vendor/symphonia-codec-vorbis" }

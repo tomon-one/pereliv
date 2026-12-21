@@ -2,6 +2,7 @@
 use std::path::Path;
 
 use symphonia::core::meta::{MetadataRevision, RawValue, StandardTag, StandardVisualKey, Visual};
+use symphonia::core::meta::well_known::{METADATA_ID_ID3V1, METADATA_ID_ID3V2};
 
 use crate::decode::{ReadError, Reader};
 
@@ -39,7 +40,7 @@ pub fn read_info(path: &Path) -> Result<TrackInfo, ReadError> {
     if [&info.title, &info.artist, &info.album, &info.year].iter().any(|v| v.is_none())
         && let Some(tag) = id3v1_of(path)
     {
-        let [title, artist, album, year] = crate::tags::id3v1_fields(&tag);
+        let [title, artist, album, year] = crate::tags::id3::id3v1_fields(&tag);
         for (slot, value) in [(&mut info.title, title), (&mut info.artist, artist), (&mut info.album, album), (&mut info.year, year)] {
             if slot.is_none() {
                 *slot = value;
@@ -127,6 +128,8 @@ pub fn read_cover(path: &Path) -> Result<Option<(Vec<u8>, String)>, ReadError> {
 }
 
 fn fill(info: &mut TrackInfo, revision: &MetadataRevision) {
+    // В комментариях Vorbis и FLAC текст уже декодирован из UTF-8.
+    let id3 = matches!(revision.info.metadata, METADATA_ID_ID3V1 | METADATA_ID_ID3V2);
     let tags = revision
         .media
         .tags
@@ -167,7 +170,7 @@ fn fill(info: &mut TrackInfo, revision: &MetadataRevision) {
             StandardTag::ReleaseYear(v) | StandardTag::RecordingYear(v) => (&mut info.year, v.to_string()),
             _ => continue,
         };
-        let value = mend(&value);
+        let value = if id3 { mend(&value) } else { std::borrow::Cow::Borrowed(value.as_str()) };
         let value = tidy(&value);
         // Первое непустое значение: повторы тегов (ID3v1 после ID3v2) не перебивают
         if slot.is_none() && !value.is_empty() {
@@ -260,6 +263,7 @@ mod tests {
         let ok = std::process::Command::new("ffmpeg")
             .args(["-v", "error", "-y", "-f", "lavfi", "-i", "sine=d=2.5", "-ar", "44100"])
             .args(["-metadata", "album_artist=Сборник", "-metadata", "genre=Синти-поп"])
+            .args(["-metadata", "title=ÅÄÖ", "-metadata", "artist=ÁÉÍÓÚ"])
             .arg(&path)
             .status()
             .is_ok_and(|s| s.success());
@@ -269,6 +273,8 @@ mod tests {
         let info = read_info(&path).unwrap();
         assert!(info.seconds.is_some_and(|s| (s - 2.5).abs() < 0.01), "{:?}", info.seconds);
         assert_eq!(info.album_artist.as_deref(), Some("Сборник"));
+        assert_eq!(info.title.as_deref(), Some("ÅÄÖ"));
+        assert_eq!(info.artist.as_deref(), Some("ÁÉÍÓÚ"));
         assert_eq!(info.genre.as_deref(), Some("Синти-поп"));
     }
 

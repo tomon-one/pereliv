@@ -425,18 +425,17 @@ class _PlaylistsTabState extends State<_PlaylistsTab> {
       if (pick == null) return;
       if (!pick) return lists.setCover(list, null);
     }
-    final file = await chooseFile(title: 'Обложка', kinds: pictures);
-    if (file == null) return;
-    final Uint8List bytes;
+    final ({String path, Uint8List bytes})? file;
     try {
-      bytes = await readCoverFile(file);
+      file = await chooseCover();
     } on FileSystemException catch (e) {
       trouble('Картинка не читается: ${e.osError?.message ?? e.message}', asked: true);
       return;
     }
-    final jpeg = await shrinkCover(bytes, 600);
+    if (file == null) return;
+    final jpeg = await shrinkCover(file.bytes, 600);
     if (jpeg == null) {
-      trouble('Картинка не годится для обложки: ${fileName(file)}', asked: true);
+      trouble('Картинка не годится для обложки: ${fileName(file.path)}', asked: true);
       return;
     }
     try {

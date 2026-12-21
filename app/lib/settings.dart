@@ -718,6 +718,24 @@ class _SettingsState extends State<_Settings> {
                   ),
                   child: pane,
                 );
+                Widget tab(_Part part) => _SectionTab(
+                  key: ValueKey(part.name),
+                  visible: available(part),
+                  motion: motion,
+                  horizontal: !wide,
+                  child: Padding(
+                    key: wide ? null : _chipKeys.putIfAbsent(part.name, GlobalKey.new),
+                    padding: wide ? const EdgeInsets.only(bottom: 3) : const EdgeInsets.only(right: 8),
+                    child: _NavItem(
+                      name: part.name,
+                      icon: part.icon,
+                      chosen: part.name == at && (!wide || q.isEmpty),
+                      horizontal: !wide,
+                      onTap: () => _go(part.name),
+                    ),
+                  ),
+                );
+
                 if (!wide) {
                   return Column(
                     children: [
@@ -762,27 +780,7 @@ class _SettingsState extends State<_Settings> {
                             child: SingleChildScrollView(
                               scrollDirection: Axis.horizontal,
                               padding: const EdgeInsets.fromLTRB(12, 8, 32, 8),
-                              child: Row(
-                                children: [
-                                  for (final part in sections)
-                                    _SectionTab(
-                                      key: ValueKey(part.name),
-                                      visible: available(part),
-                                      motion: motion,
-                                      horizontal: true,
-                                      child: Padding(
-                                        key: _chipKeys.putIfAbsent(part.name, GlobalKey.new),
-                                        padding: const EdgeInsets.only(right: 8),
-                                        child: _Chip(
-                                          name: part.name,
-                                          icon: part.icon,
-                                          chosen: part.name == at,
-                                          onTap: () => _go(part.name),
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
+                              child: Row(children: [for (final part in sections) tab(part)]),
                             ),
                           ),
                         ),
@@ -827,21 +825,7 @@ class _SettingsState extends State<_Settings> {
                             const SizedBox(height: 8),
                             searchField,
                             const SizedBox(height: 8),
-                            for (final part in sections)
-                              _SectionTab(
-                                key: ValueKey(part.name),
-                                visible: available(part),
-                                motion: motion,
-                                child: Padding(
-                                  padding: const EdgeInsets.only(bottom: 3),
-                                  child: _NavItem(
-                                    name: part.name,
-                                    icon: part.icon,
-                                    chosen: part.name == at && q.isEmpty,
-                                    onTap: () => _go(part.name),
-                                  ),
-                                ),
-                              ),
+                            for (final part in sections) tab(part),
                           ],
                         ),
                       ),
@@ -923,8 +907,10 @@ class _Find extends StatelessWidget {
   Widget build(BuildContext context) => child;
 }
 
-class _Chip extends StatelessWidget {
-  const _Chip({required this.name, required this.icon, required this.chosen, required this.onTap});
+class _NavItem extends StatelessWidget {
+  const _NavItem({required this.name, required this.icon, required this.chosen, required this.horizontal, required this.onTap});
+
+  final bool horizontal;
 
   final String name;
   final Glyph icon;
@@ -934,6 +920,7 @@ class _Chip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tone = Tone.of(context);
+    if (!horizontal) return _sidebarButton(tone);
     final ink = chosen ? tone.bg : tone.fg;
     return Press(
       onTap: onTap,
@@ -960,6 +947,39 @@ class _Chip extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _sidebarButton(Tone tone) {
+    return Press(
+      onTap: onTap,
+      sink: null,
+      builder: (context, hover, _) {
+        final lit = chosen || hover;
+        return Container(
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(8), color: lit ? tone.hover : null),
+          child: Row(
+            children: [
+              GlyphIcon(icon, size: 18, color: lit ? tone.fg : tone.mute),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: lit ? tone.fg : tone.mute,
+                    fontWeight: chosen ? FontWeight.w600 : FontWeight.w400,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
@@ -1066,50 +1086,6 @@ class _Sample extends StatelessWidget {
                       knobs,
                     ],
             ),
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _NavItem extends StatelessWidget {
-  const _NavItem({required this.name, required this.icon, required this.chosen, required this.onTap});
-
-  final String name;
-  final Glyph icon;
-  final bool chosen;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final tone = Tone.of(context);
-    return Press(
-      onTap: onTap,
-      sink: null,
-      builder: (context, hover, _) {
-        final lit = chosen || hover;
-        return Container(
-          height: 36,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          decoration: BoxDecoration(borderRadius: BorderRadius.circular(8), color: lit ? tone.hover : null),
-          child: Row(
-            children: [
-              GlyphIcon(icon, size: 18, color: lit ? tone.fg : tone.mute),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 14,
-                    color: lit ? tone.fg : tone.mute,
-                    fontWeight: chosen ? FontWeight.w600 : FontWeight.w400,
-                  ),
-                ),
-              ),
-            ],
           ),
         );
       },

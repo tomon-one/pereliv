@@ -12,12 +12,11 @@ use std::time::{Duration, SystemTime};
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::decode::fingerprint;
+use crate::decode::{Fingerprint, fingerprint_while};
 use crate::info::read_info;
 use crate::loudness::{format_replay_gain, parse_replay_gain};
 
-mod id3;
-pub(crate) use id3::id3v1_fields;
+pub(crate) mod id3;
 mod mp4;
 mod ogg;
 mod riff;
@@ -87,6 +86,10 @@ pub fn aside_path(dir: &Path, path: &Path) -> PathBuf {
 /// Недавно менявшийся файл могут ещё копировать: дописанный поверх хвост его испортит.
 const SETTLED: Duration = Duration::from_secs(10);
 
+pub fn settled(modified: SystemTime) -> bool {
+    modified.elapsed().is_ok_and(|age| age >= SETTLED)
+}
+
 #[derive(Debug)]
 pub enum TagError {
     Unsupported,
@@ -133,19 +136,50 @@ fn failed(e: impl ToString) -> TagError {
 }
 
 pub fn write_track_gain(path: &Path, db: f64) -> Result<(), TagError> {
-    write_tags(path, &Edit { gain: Some(format_replay_gain(db)), ..Edit::default() })
+    write_track_gain_if(path, db, None, |_| true, || true).map(drop)
+}
+
+/// Фоновая запись для замеренного файла. Возвращает данные проверенной копии.
+pub fn write_track_gain_if(
+    path: &Path, db: f64, sound: Option<Fingerprint>,
+    expected: impl Fn(&fs::Metadata) -> bool, active: impl Fn() -> bool,
+) -> Result<fs::Metadata, TagError> {
+    let edit = Edit { gain: Some(format_replay_gain(db)), ..Edit::default() };
+    write(path, &edit, None, true, sound, &expected, &active)
 }
 
 pub fn write_tags(path: &Path, edit: &Edit) -> Result<(), TagError> {
-    write(path, edit, true)
+    write(path, edit, None, true, None, &|_| true, &|| true).map(drop)
 }
 
 /// Правка руками: человек видит файл и сохраняет сам — ждать не нужно.
 pub fn edit_tags(path: &Path, edit: &Edit) -> Result<(), TagError> {
-    write(path, edit, false)
+    edit_tags_if(path, edit, |_| true).map(drop)
 }
 
-fn write(path: &Path, edit: &Edit, settle: bool) -> Result<(), TagError> {
+/// Файл мог измениться, пока был открыт редактор.
+pub fn edit_tags_if(
+    path: &Path, edit: &Edit, expected: impl Fn(&fs::Metadata) -> bool,
+) -> Result<fs::Metadata, TagError> {
+    write(path, edit, None, false, None, &expected, &|| true)
+}
+
+/// Для MediaStore. Проверенная копия остаётся у вызывающего до подтверждения записи.
+pub fn edit_copy_if(
+    path: &Path, copy: &Path, edit: &Edit, expected: impl Fn(&fs::Metadata) -> bool,
+) -> Result<fs::Metadata, TagError> {
+    match fs::symlink_metadata(copy) {
+        Ok(_) => return Err(TagError::Busy),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(failed(e)),
+    }
+    write(path, edit, Some(copy), false, None, &expected, &|| true)
+}
+
+fn write(
+    path: &Path, edit: &Edit, copy: Option<&Path>, settle: bool, sound: Option<Fingerprint>,
+    expected: &dyn Fn(&fs::Metadata) -> bool, active: &dyn Fn() -> bool,
+) -> Result<fs::Metadata, TagError> {
     let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
     let writer: fn(&Path, &Path, &Edit) -> Result<(), TagError> = match ext.as_str() {
         "flac" => write_flac,
@@ -156,17 +190,24 @@ fn write(path: &Path, edit: &Edit, settle: bool) -> Result<(), TagError> {
         _ => return Err(TagError::Unsupported),
     };
     // Копия рядом длиннее короткого имени: у пути на пределе системы она не создаётся, а ошибка была по-английски
-    if ASIDE.lock().unwrap_or_else(|e| e.into_inner()).is_none() && temp_path(path).as_os_str().len() >= PATH_MOST {
+    let aside = copy.map(Path::to_owned).or_else(|| {
+        ASIDE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|dir| aside_path(dir, path))
+    });
+    if aside.is_none() && temp_path(path).as_os_str().len() >= PATH_MOST {
         return Err(failed("путь к файлу слишком длинный: копии рядом не поместиться, сократите имена папок"));
     }
-    let real = fs::canonicalize(path).map_err(failed)?;
-    let path = real.as_path();
-    let meta = fs::metadata(path).map_err(failed)?;
+    // Для отдельной копии MediaStore исходник не заменяется. Читаем тот же
+    // обычный файл, который проверил редактор, без повторного обхода пути.
+    let real = if copy.is_none() { Some(fs::canonicalize(path).map_err(failed)?) } else { None };
+    let path = real.as_deref().unwrap_or(path);
+    let meta = fs::symlink_metadata(path).map_err(failed)?;
+    if !meta.is_file() || !active() || !expected(&meta) {
+        return Err(TagError::Busy);
+    }
     if meta.permissions().readonly() {
         return Err(TagError::ReadOnly);
     }
-    let changed = meta.modified().ok().and_then(|m| SystemTime::now().duration_since(m).ok());
-    if settle && changed.is_none_or(|age| age < SETTLED) {
+    if settle && !meta.modified().is_ok_and(settled) {
         return Err(TagError::Busy);
     }
     // Подмена разорвала бы вторую жёсткую ссылку: правка дошла бы до одной. ntfs-3g (fuseblk) считает
@@ -175,26 +216,39 @@ fn write(path: &Path, edit: &Edit, settle: bool) -> Result<(), TagError> {
     if meta.nlink() > 1 && !dos_name {
         return Err(failed("у файла есть вторая жёсткая ссылка"));
     }
-    let sound = sound_of(path)?;
-
-    let aside = ASIDE.lock().unwrap_or_else(|e| e.into_inner()).clone();
     // Чужой файл: читать можно, а подмена через rename сделала бы его своим
     let me = fs::metadata("/proc/self").map(|m| m.uid()).ok();
     if aside.is_none() && me.is_some_and(|me| me != meta.uid()) {
         return Err(TagError::ReadOnly);
     }
+    // При повторе не декодируем занятый файл ради сверки с копией.
+    if settle && sound.is_none() && aside.is_none() && written_elsewhere(path) {
+        return Err(TagError::Busy);
+    }
+    let sound = match sound {
+        Some(sound) => sound.finish(),
+        None => sound_of(path, active)?,
+    };
+    if sound.0 == 0 {
+        return Err(failed("в файле нет звука"));
+    }
     let temp = match &aside {
-        Some(dir) => aside_path(dir, path),
-        None => temp_path(path),
+        Some(file) => file.clone(),
+        None => {
+            use std::os::unix::fs::OpenOptionsExt;
+            let file = temp_path(path);
+            File::options().write(true).create_new(true).mode(0o600).open(&file).map_err(failed)?;
+            file
+        }
     };
     let result = (|| {
         writer(path, &temp, edit)?;
-        fs::set_permissions(&temp, fs::metadata(path).map_err(failed)?.permissions()).map_err(failed)?;
-        check(&temp, edit, sound)?;
+        check(&temp, edit, sound, active)?;
+        let copy = File::open(&temp).map_err(failed)?;
         if aside.is_some() {
             // Копию на место ставит Android, оригинал при этом обрезается: она должна быть на диске до «готово»
-            File::open(&temp).and_then(|f| f.sync_all()).map_err(failed)?;
-            return Ok(());
+            copy.sync_all().map_err(failed)?;
+            return copy.metadata().map_err(failed);
         }
         // Копировщик на паузе держит файл открытым на запись: подмена отвязала бы его, и докопированное ушло бы
         // в никуда, а у человека остался бы обрезок. Фоновая поправка ждёт, правка руками — тоже не затирает
@@ -205,17 +259,23 @@ fn write(path: &Path, edit: &Edit, settle: bool) -> Result<(), TagError> {
         if let Some(hook) = BEFORE_SWAP.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             hook(path);
         }
-        // Файл удалили, переименовали или переписали, пока шла запись: не воскрешать и не затирать
-        let now = fs::metadata(path).map_err(|_| failed("файл убрали во время записи"))?;
-        if now.modified().ok() != meta.modified().ok() || now.len() != meta.len() {
-            return Err(TagError::Busy);
-        }
         // Группа файла остаётся прежней (tomon:wheel не становится tomon:tomon)
-        if fs::metadata(&temp).map_err(failed)?.gid() != meta.gid() {
+        if copy.metadata().map_err(failed)?.gid() != meta.gid() {
             std::os::unix::fs::chown(&temp, None, Some(meta.gid())).map_err(|_| failed("не удалось сохранить группу файла"))?;
         }
+        #[cfg(target_os = "linux")]
+        copy_attributes(&File::open(path).map_err(failed)?, &copy)
+            .map_err(|e| failed(format!("не удалось сохранить атрибуты файла: {e}")))?;
+        copy.set_permissions(meta.permissions()).map_err(failed)?;
         // До подмены копия на диске, после — запись о подмене: обрыв питания не оставит неполный файл
-        File::open(&temp).and_then(|f| f.sync_all()).map_err(failed)?;
+        copy.sync_all().map_err(failed)?;
+        // Сверяем прямо перед заменой. При копировании могут сохранить размер и дату.
+        let now = fs::symlink_metadata(path).map_err(|_| failed("файл убрали во время записи"))?;
+        if !active() || now.dev() != meta.dev() || now.ino() != meta.ino()
+            || now.ctime() != meta.ctime() || now.ctime_nsec() != meta.ctime_nsec()
+            || now.modified().ok() != meta.modified().ok() || now.len() != meta.len() {
+            return Err(TagError::Busy);
+        }
         fs::rename(&temp, path).map_err(failed)?;
         if let Some(folder) = path.parent() {
             // Каталог не умеет fsync (EINVAL, EOPNOTSUPP у иных ФС) — не беда; отказ тома (EIO) — сказать
@@ -227,12 +287,48 @@ fn write(path: &Path, edit: &Edit, settle: bool) -> Result<(), TagError> {
         // vfat (флешка) пишет каталог и таблицу размещения отложенно: без fsync по новому имени
         // вынутая в течение минуты флешка оставляла запись каталога на освобождённых кластерах
         File::open(path).and_then(|f| f.sync_all()).map_err(failed)?;
-        Ok(())
+        copy.metadata().map_err(failed)
     })();
     if result.is_err() {
         let _ = fs::remove_file(&temp);
     }
     result
+}
+
+// Режим группы у файла с ACL описывает маску, а не права основной группы.
+// До chmod переносим сам ACL или убираем унаследованный от каталога.
+#[cfg(target_os = "linux")]
+fn copy_attributes(source: &File, dest: &File) -> std::io::Result<()> {
+    use std::ffi::CStr;
+    use std::io::Error;
+    use std::os::fd::AsRawFd;
+    let src = source.as_raw_fd();
+    let dst = dest.as_raw_fd();
+    let acl = c"system.posix_acl_access";
+    let mut names = vec![0u8; 65536];
+    let count = unsafe { libc::flistxattr(src, names.as_mut_ptr().cast(), names.len()) };
+    if count < 0 {
+        let error = Error::last_os_error();
+        if error.raw_os_error() == Some(libc::ENOTSUP) { return Ok(()); }
+        return Err(error);
+    }
+    let mut has_acl = false;
+    let mut value = Vec::<u8>::new();
+    for raw in names[..count as usize].split_inclusive(|&b| b == 0) {
+        let name = CStr::from_bytes_with_nul(raw).map_err(Error::other)?;
+        if name != acl && !raw.starts_with(b"user.") { continue; }
+        has_acl |= name == acl;
+        value.resize(65536, 0);
+        let len = unsafe { libc::fgetxattr(src, name.as_ptr(), value.as_mut_ptr().cast(), value.len()) };
+        if len < 0 || unsafe { libc::fsetxattr(dst, name.as_ptr(), value.as_ptr().cast(), len as usize, 0) } < 0 {
+            return Err(Error::last_os_error());
+        }
+    }
+    if !has_acl && unsafe { libc::fremovexattr(dst, acl.as_ptr()) } < 0 {
+        let error = Error::last_os_error();
+        if !matches!(error.raw_os_error(), Some(libc::ENODATA | libc::ENOTSUP)) { return Err(error); }
+    }
+    Ok(())
 }
 
 /// Открыт ли [path] на запись другим процессом (по /proc: дескрипторы и их флаги). Чужие процессы не видны —
@@ -492,14 +588,11 @@ fn with_comments(body: &[u8], changes: &[(&str, &str)]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn sound_of(path: &Path) -> Result<(u64, u64), TagError> {
-    match fingerprint(path).map_err(failed)? {
-        (0, _) => Err(failed("в файле нет звука")),
-        sound => Ok(sound),
-    }
+fn sound_of(path: &Path, active: &dyn Fn() -> bool) -> Result<(u64, u64), TagError> {
+    fingerprint_while(path, active).map_err(failed)?.ok_or(TagError::Busy)
 }
 
-fn check(temp: &Path, edit: &Edit, sound: (u64, u64)) -> Result<(), TagError> {
+fn check(temp: &Path, edit: &Edit, sound: (u64, u64), active: &dyn Fn() -> bool) -> Result<(), TagError> {
     let info = read_info(temp).map_err(failed)?;
     for (field, wanted) in edit.fields() {
         let ok = match field {
@@ -523,7 +616,7 @@ fn check(temp: &Path, edit: &Edit, sound: (u64, u64)) -> Result<(), TagError> {
     {
         return Err(failed("обложка не записалась"));
     }
-    if sound_of(temp)? != sound {
+    if sound_of(temp, active)? != sound {
         return Err(failed("после записи звук не совпал с оригиналом"));
     }
     Ok(())
@@ -582,15 +675,14 @@ mod tests {
             })
             .arg(&path)
             .status()
-            .ok()?
-            .success();
-        if !ok {
+            .is_ok_and(|s| s.success());
+        if !ok || !path.metadata().is_ok_and(|m| m.len() > 0) {
             crate::no_ffmpeg(ext);
             return None;
         }
         // Как будто файл лежит давно: иначе запись откажется (только что менялся)
         let old = SystemTime::now() - Duration::from_secs(3600);
-        File::options().write(true).open(&path).ok()?.set_modified(old).ok()?;
+        File::options().write(true).open(&path).unwrap().set_modified(old).unwrap();
         Some(path)
     }
 
@@ -619,6 +711,21 @@ mod tests {
         *BEFORE_SWAP.lock().unwrap() = None;
         assert!(matches!(result, Err(TagError::Busy)), "{result:?}");
         assert_eq!(fs::read(&path).unwrap(), before, "чужое не затёрто");
+        let name = path.file_name().unwrap().to_owned();
+        let old = fs::metadata(&path).unwrap();
+        *BEFORE_SWAP.lock().unwrap() = Some(Box::new(move |p| {
+            if p.file_name() == Some(&name) {
+                let new = p.with_extension("new");
+                fs::copy(p, &new).unwrap();
+                File::open(&new).unwrap().set_modified(fs::metadata(p).unwrap().modified().unwrap()).unwrap();
+                fs::rename(new, p).unwrap();
+            }
+        }));
+        let result = write_track_gain(&path, -3.0);
+        *BEFORE_SWAP.lock().unwrap() = None;
+        assert!(matches!(result, Err(TagError::Busy)), "{result:?}");
+        assert_ne!(fs::metadata(&path).unwrap().ino(), old.ino());
+        assert_eq!(fs::read(&path).unwrap(), before);
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "копия убрана");
         fs::remove_dir_all(&dir).unwrap();
     }

@@ -1,0 +1,36 @@
+--- a/src/runtime/runtime.c
++++ b/src/runtime/runtime.c
+@@ -870,19 +870,28 @@
+                                 rv = false;
+                                 break;
+                             }
+-                            // fwrite(buf, 1, bytes_at_a_time, stdout);
+-                            fwrite(buf, 1, bytes_at_a_time, f);
++                            if (fwrite(buf, 1, bytes_at_a_time, f) != bytes_at_a_time) {
++                                perror(prefixed_path_to_extract);
++                                rv = false;
++                                break;
++                            }
+                             bytes_already_read = bytes_already_read + bytes_at_a_time;
+                         }
+-                        fflush(f);
++                        if (fflush(f) != 0) {
++                            perror(prefixed_path_to_extract);
++                            rv = false;
++                        }
+                         int fd = fileno(f);
+                         struct timespec times[] = { st.st_atim, st.st_mtim };
+                         if (futimens(fd, times) != 0)
+                             fprintf(stderr, "futimens: %s\n", strerror(errno));
+-                        fclose(f);
+-                        chmod(prefixed_path_to_extract, st.st_mode);
++                        if (fclose(f) != 0) {
++                            perror(prefixed_path_to_extract);
++                            rv = false;
++                        }
+                         if (!rv)
+                             break;
++                        chmod(prefixed_path_to_extract, st.st_mode);
+                     }
+                 } else if (inode.base.inode_type == SQUASHFS_SYMLINK_TYPE ||
+                            inode.base.inode_type == SQUASHFS_LSYMLINK_TYPE) {

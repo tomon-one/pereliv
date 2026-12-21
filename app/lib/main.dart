@@ -108,6 +108,21 @@ Future<void> main(List<String> args) async {
   var opened = Engine.open();
   var sound = opened?.player();
   var windowStarted = false;
+  Future<void> waitForRetry(String title, String reason) async {
+    if (!windowStarted) {
+      await window.start(Look());
+      windowStarted = true;
+    }
+    final again = Completer<void>();
+    runApp(
+      _Plain(
+        window: window,
+        child: _Trouble(key: UniqueKey(), title: title, reason: reason, onRetry: again.complete),
+      ),
+    );
+    await again.future;
+  }
+
   // Звука нет — сказать почему и дать попробовать ещё раз: движок мог открыться раньше, чем Android дал ему контекст.
   // Журнал заводится позже (нужна папка памяти) — сбои до него ждут здесь.
   final early = <String>[];
@@ -117,18 +132,7 @@ Future<void> main(List<String> args) async {
         // Причина системы сырая («ALSA function 'snd_pcm_open' failed…») — сперва человеческое, она в скобках
         : 'Нет звука: звуковой сервер не запущен или нет карты (${opened.lastError()})';
     early.add(reason);
-    if (!windowStarted) {
-      await window.start(Look());
-      windowStarted = true;
-    }
-    final again = Completer<void>();
-    runApp(
-      _Plain(
-        window: window,
-        child: _Trouble(key: UniqueKey(), reason: reason, onRetry: again.complete),
-      ),
-    );
-    await again.future;
+    await waitForRetry('Звук не запустился', reason);
     opened ??= Engine.open();
     sound = opened?.player();
   }
@@ -141,23 +145,10 @@ Future<void> main(List<String> args) async {
   final data = beside == null ? system : DataHome.resolve(system, beside);
   // Второй плеер на той же памяти (шины нет — ограда запускателя не сработала) затирал бы изменения первого
   while (Platform.isLinux && !holdDataLock(data)) {
-    if (!windowStarted) {
-      await window.start(Look());
-      windowStarted = true;
-    }
-    final again = Completer<void>();
-    runApp(
-      _Plain(
-        window: window,
-        child: _Trouble(
-          key: UniqueKey(),
-          title: 'Перелив уже открыт',
-          reason: 'Он работает в другом окне. Второй на той же памяти затёр бы его избранное и настройки',
-          onRetry: again.complete,
-        ),
-      ),
+    await waitForRetry(
+      'Перелив уже открыт',
+      'Он работает в другом окне. Второй на той же памяти затёр бы его избранное и настройки',
     );
-    await again.future;
   }
   Journal.start(File('${data.path}/journal/journal.txt'));
   early.forEach(Journal.note);
@@ -649,7 +640,7 @@ class _Plain extends StatelessWidget {
 }
 
 class _Trouble extends StatefulWidget {
-  const _Trouble({super.key, required this.reason, required this.onRetry, this.title = 'Звук не запустился'});
+  const _Trouble({super.key, required this.reason, required this.onRetry, required this.title});
 
   final String title;
   final String reason;

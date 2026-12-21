@@ -13,7 +13,7 @@ use cpal::{SampleFormat, StreamConfig};
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::decode::ReadError;
-use crate::feed::{Feed, MAX_BLEND_SECONDS};
+use crate::feed::{Feed, MAX_BLEND_SECONDS, Played};
 use crate::loudness::db_to_amplitude;
 use crate::mix::{BLOCK, Deck, Event, Mixer};
 
@@ -137,6 +137,7 @@ pub struct Player {
     retired: Consumer<Deck>,
     now: Arc<Now>,
     next_id: u64,
+    played: Option<Played>,
 }
 
 impl Player {
@@ -188,7 +189,7 @@ impl Player {
             .spawn(move || keeper.run())
             .map_err(|e| PlayerError::Device(e.to_string()))?;
         // Ошибка — `player` уходит, его `Drop` останавливает поток выхода
-        let player = Player { audio, out, commands, events, retired, now, next_id: 0 };
+        let player = Player { audio, out, commands, events, retired, now, next_id: 0, played: None };
         match first.recv_timeout(START_WAIT) {
             Ok(Err(e)) => return Err(e),
             Ok(Ok(())) => {}
@@ -204,6 +205,11 @@ impl Player {
         self.out.rate.load(Ordering::SeqCst)
     }
 
+    /// Забрать счётчик сразу после успешного play, seek или set_next.
+    pub fn take_played(&mut self) -> Option<Played> {
+        self.played.take()
+    }
+
     fn deck(&mut self, path: &Path, gain_db: f64, seconds: f64, standby: bool) -> Result<Deck, PlayerError> {
         // Сперва метка, потом частота: сменивший частоту поток выхода увидит метку и скажет `Reset`
         self.out.dealt.store(true, Ordering::SeqCst);
@@ -215,6 +221,7 @@ impl Player {
         }
         let id = self.next_id;
         self.next_id += 1;
+        self.played = Some(feed.played(rate));
         Ok(Deck {
             id,
             source: Box::new(feed),
@@ -362,7 +369,7 @@ impl Keeper {
         loop {
             let (paused, idle, woken, retry_now) = {
                 let mut wish = lock(&self.out.wish);
-                if !(wish.quit || wish.woken || wish.retry_now) {
+                if self.first.is_none() && !(wish.quit || wish.woken || wish.retry_now) {
                     // Спящему выходу делать нечего до команды
                     let tick = if self.asleep { Duration::from_secs(60) } else { TICK };
                     wish = self.out.nudge.wait_timeout(wish, tick).unwrap_or_else(|e| e.into_inner()).0;
@@ -513,13 +520,18 @@ impl Audio {
 
     fn step(&mut self, frames: usize) -> &[f32] {
         self.apply_commands();
+        let silent = self.mixer.is_silent();
         self.mixer.render(&mut self.mixed[..frames * 2]);
-        let mut top = 0.0f32;
-        for [left, right] in self.mixed[..frames * 2].as_chunks::<2>().0 {
-            self.low += LOW * ((left + right) * 0.5 - self.low);
-            top = top.max(self.low.abs());
+        if !silent || self.low != 0.0 {
+            let mut top = 0.0f32;
+            for [left, right] in self.mixed[..frames * 2].as_chunks::<2>().0 {
+                self.low += LOW * ((left + right) * 0.5 - self.low);
+                top = top.max(self.low.abs());
+            }
+            // Остаток фильтра индикатора после затухания может застрять на субнормальном числе.
+            if self.low.abs() < 1e-20 { self.low = 0.0; }
+            self.now.level.fetch_max(top.to_bits(), Ordering::Relaxed);
         }
-        self.now.level.fetch_max(top.to_bits(), Ordering::Relaxed);
         for event in self.mixer.events.drain(..) {
             let _ = self.events.push(event);
         }
@@ -555,7 +567,7 @@ fn open_stream(
         audio: &Arc<Mutex<Audio>>,
         now: &Arc<Now>,
         channels: usize,
-        convert: fn(f32) -> T,
+        convert: impl Fn(f32) -> T + Copy + Send + 'static,
     ) -> impl FnMut(&mut [T], &cpal::OutputCallbackInfo) + Send + 'static {
         let audio = audio.clone();
         let now = now.clone();
@@ -588,7 +600,7 @@ fn to_i32(v: f32) -> i32 {
     (v as f64 * 2_147_483_648.0).round().clamp(i32::MIN as f64, i32::MAX as f64) as i32
 }
 
-fn fill_card<T: Copy>(out: &mut [T], channels: usize, audio: &Mutex<Audio>, now: &Now, convert: fn(f32) -> T) {
+fn fill_card<T: Copy>(out: &mut [T], channels: usize, audio: &Mutex<Audio>, now: &Now, convert: impl Fn(f32) -> T + Copy) {
     now.calls.fetch_add(1, Ordering::Relaxed);
     // Паника в микшере — тишина, а не падение; `Player` начнёт заново
     let played = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match audio.try_lock() {
@@ -613,6 +625,12 @@ fn write_out<T: Copy>(
     for chunk in out.chunks_mut(BLOCK * channels) {
         let frames = chunk.len() / channels;
         let mixed = audio.step(frames);
+        if channels == 2 {
+            for (dst, &sample) in chunk.iter_mut().zip(mixed) {
+                *dst = convert(sample);
+            }
+            continue;
+        }
         for (frame, pair) in chunk.chunks_mut(channels).zip(mixed.chunks_exact(2)) {
             if channels == 1 {
                 frame[0] = convert((pair[0] + pair[1]) * 0.5);

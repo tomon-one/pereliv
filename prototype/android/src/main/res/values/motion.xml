@@ -1,0 +1,10 @@
+<resources>
+    <style name="BlikSide">
+        <item name="android:windowEnterAnimation">@anim/side_enter</item>
+        <item name="android:windowExitAnimation">@anim/side_exit</item>
+    </style>
+    <style name="BlikSheet">
+        <item name="android:windowEnterAnimation">@anim/sheet_enter</item>
+        <item name="android:windowExitAnimation">@anim/sheet_exit</item>
+    </style>
+</resources>

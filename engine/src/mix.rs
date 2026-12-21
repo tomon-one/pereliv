@@ -5,6 +5,11 @@ pub trait Source: Send {
     /// Меньше запрошенного — трек кончился.
     fn fill(&mut self, out: &mut [f32]) -> usize;
 
+    /// При переливе только входящий трек учитывается в статистике.
+    fn fill_current(&mut self, out: &mut [f32]) -> usize {
+        self.fill(out)
+    }
+
     /// Пока точно неизвестно, сведение не начинается: трек перейдёт в следующий встык.
     fn remaining(&self) -> Option<u64>;
 
@@ -70,7 +75,6 @@ pub struct Mixer {
     /// 10 мс его только приглушали.
     enter: u64,
     paused: bool,
-    scratch_current: Vec<f32>,
     scratch_leaving: Vec<f32>,
     /// Убранные треки: освобождать их здесь нельзя (поток звука), их забирают.
     pub retired: Vec<Deck>,
@@ -91,7 +95,6 @@ impl Mixer {
             gain_step: 1.0 / rate as f32,
             enter: (rate as f64 * 0.060).round() as u64,
             paused: false,
-            scratch_current: vec![0.0; BLOCK * 2],
             scratch_leaving: vec![0.0; BLOCK * 2],
             retired: Vec::with_capacity(8),
             events: Vec::with_capacity(16),
@@ -167,7 +170,7 @@ impl Mixer {
         self.next.as_ref().map(|d| d.id)
     }
 
-    fn is_silent(&self) -> bool {
+    pub(crate) fn is_silent(&self) -> bool {
         self.paused && self.volume == 0.0
     }
 
@@ -198,12 +201,20 @@ impl Mixer {
             }
 
             let current = self.current.as_mut().expect("текущий трек есть: проверено выше");
-            let got = current.source.fill(&mut self.scratch_current[..n * 2]);
-            self.scratch_current[got * 2..n * 2].fill(0.0);
+            // Перемотка во время затухания. Доигрывает только прежний поток,
+            // новая позиция остаётся на первом отсчёте до снятия паузы.
+            let held = self.paused && current.played == 0;
+            if held && self.leaving.is_none() {
+                self.volume = 0.0;
+                out[done * 2..].fill(0.0);
+                return;
+            }
+            let block = &mut out[done * 2..(done + n) * 2];
+            let got = if held { 0 } else { current.source.fill_current(block) };
+            block[got * 2..].fill(0.0);
             current.played += got as u64;
             let (c0, c1) = ramp(current, n, self.gain_step);
             let gain_current = |i: usize| c0 + (c1 - c0) * i as f32 / n as f32;
-            let block = &mut out[done * 2..(done + n) * 2];
 
             let mut fade_done = false;
             // `true` — доиграл сам, а не прерван
@@ -218,15 +229,19 @@ impl Mixer {
                     let a = gain_current(i) * fade_in(t);
                     let b = (l0 + (l1 - l0) * i as f32 / n as f32) * fade_out(t);
                     let v = step_volume(&mut self.volume, self.volume_target, self.paused, self.volume_step);
-                    block[i * 2] = (self.scratch_current[i * 2] * a + self.scratch_leaving[i * 2] * b) * v;
-                    block[i * 2 + 1] =
-                        (self.scratch_current[i * 2 + 1] * a + self.scratch_leaving[i * 2 + 1] * b) * v;
+                    block[i * 2] = (block[i * 2] * a + self.scratch_leaving[i * 2] * b) * v;
+                    block[i * 2 + 1] = (block[i * 2 + 1] * a + self.scratch_leaving[i * 2 + 1] * b) * v;
                 }
                 fade.pos += n as u64;
-                fade_done = fade.pos >= fade.len;
+                fade_done = fade.pos >= fade.len || held && self.volume == 0.0;
                 // Уходящий кончился раньше кривой: входящий доходит до полной по той же кривой
                 if fade_done || got_leaving < n {
                     drop_leaving = Some(got_leaving < n || leaving.source.remaining() == Some(0));
+                }
+            } else if self.fade.is_none() && !self.paused && self.volume == self.volume_target && c0 == c1 {
+                // Сохраняем порядок умножений и округление каждого отсчёта.
+                for sample in &mut block[..got * 2] {
+                    *sample = *sample * c0 * self.volume;
                 }
             } else {
                 for i in 0..got.max(if self.fade.is_some() { n } else { 0 }) {
@@ -235,8 +250,8 @@ impl Mixer {
                         None => gain_current(i),
                     };
                     let v = step_volume(&mut self.volume, self.volume_target, self.paused, self.volume_step);
-                    block[i * 2] = self.scratch_current[i * 2] * a * v;
-                    block[i * 2 + 1] = self.scratch_current[i * 2 + 1] * a * v;
+                    block[i * 2] = block[i * 2] * a * v;
+                    block[i * 2 + 1] = block[i * 2 + 1] * a * v;
                 }
                 if let Some(fade) = self.fade.as_mut() {
                     fade.pos += n as u64;
@@ -254,7 +269,7 @@ impl Mixer {
                 self.fade = None;
             }
 
-            if got < n {
+            if !held && got < n {
                 // Трек кончился: следующий начинается с этого же кадра — встык
                 let ended = self.current.take().expect("текущий трек есть: проверено выше");
                 self.events.push(Event::Ended(ended.id));
@@ -292,7 +307,7 @@ impl Mixer {
             None => 0,
         };
         next.source.prefetch();
-        if self.blend == 0 || self.fade.is_some() || self.is_silent() || left == 0 {
+        if self.blend == 0 || self.fade.is_some() || self.paused || left == 0 {
             return None;
         }
         if left > self.blend {
@@ -557,6 +572,29 @@ mod tests {
         mixer.set_paused(false);
         let out = left(&render(&mut mixer, 40, 40));
         assert!(out[0] < 0.1 && out[30] == 0.5, "с паузы — тоже плавно");
+    }
+
+    #[test]
+    fn seek_during_pause_fades_only_the_old_source() {
+        let mut mixer = Mixer::new(1_000);
+        mixer.switch(deck(1, 0.5, 1_000, true), 0);
+        render(&mut mixer, 200, 30);
+        mixer.set_paused(true);
+        for fade in [15, 200] {
+            let mut target = deck(2, -0.5, 1_000, true);
+            target.start = 500;
+            mixer.switch(target, fade);
+            let out = left(&render(&mut mixer, 80, 8));
+            assert!(out[0] > 0.4 && out.iter().all(|v| *v >= 0.0));
+            assert!(out[21..].iter().all(|v| *v == 0.0));
+            assert_eq!(mixer.now(), Some((2, 500)));
+            mixer.set_paused(false);
+            let out = left(&render(&mut mixer, 80, 8));
+            assert!(out[0] < 0.0 && out[0] > -0.1 && out[79] == -0.5);
+            mixer.switch(deck(1, 0.5, 1_000, true), 0);
+            render(&mut mixer, 50, 8);
+            mixer.set_paused(true);
+        }
     }
 
     #[test]

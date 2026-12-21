@@ -79,6 +79,9 @@ impl Faad {
                 NeAACDecClose(handle);
                 return None;
             }
+            // При frame=0 FAAD2 сам выкидывает первый блок. Начало по edit list
+            // уже обрезает Reader, которому нужны все кадры с их исходными PTS.
+            NeAACDecPostSeekReset(handle, 1);
             Some(Faad { handle, rate: rate as u32, channels: channels.max(1) as usize })
         }
     }

@@ -11,10 +11,10 @@
 | FLAC | FLAC |
 | MP3 | MPEG Layer III |
 | M4A, M4B, MP4 | AAC-LC, HE-AAC, ALAC |
-| Ogg (`.ogg`, `.oga`, `.opus`) | Vorbis, Opus, FLAC |
+| Ogg (`.ogg`, `.oga`, `.opus`) | Vorbis, Opus (моно и стерео), FLAC |
 | WAV | PCM, ADPCM |
 | AIFF, AIFC (`.aif`, `.aiff`, `.aifc`) | PCM |
-| CAF | PCM, ALAC, AAC, FLAC, Opus, MP3, IMA4 |
+| CAF | PCM, ALAC, AAC, FLAC, Opus (моно и стерео), MP3, IMA4 |
 
 HE-AAC декодируется запасным декодером FAAD2: контейнер разбирает Symphonia,
 в FAAD2 уходят только пакеты звука.

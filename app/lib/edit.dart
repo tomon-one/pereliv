@@ -38,13 +38,6 @@ class TrackEditing extends InheritedWidget {
 
 // Фоновая работа — вне виджета: замыкание в методе утянуло бы виджет, а его в другой поток не передать.
 
-Future<(Uint8List?, String?)> _prepare(String enginePath, Uint8List bytes) => Isolate.run(() {
-  final engine = Engine.open(enginePath);
-  if (engine == null) return (null, 'движок не найден');
-  final jpeg = engine.prepareCover(bytes);
-  return (jpeg, jpeg == null ? engine.lastError() : null);
-});
-
 Future<(GainWrite, String?)> _write(
   String enginePath,
   String path, {
@@ -157,16 +150,16 @@ class _EditTrackState extends State<EditTrack> with SingleTickerProviderStateMix
   }
 
   Future<void> _pickCover() async {
-    final file = await chooseFile(title: 'Обложка', kinds: pictures);
-    if (file == null) return;
     final Uint8List bytes;
     try {
-      bytes = await readCoverFile(file);
+      final file = await chooseCover();
+      if (file == null) return;
+      bytes = file.bytes;
     } on FileSystemException catch (e) {
       if (mounted) setState(() => _problem = 'Обложка не читается: ${e.osError?.message ?? e.message}');
       return;
     }
-    final (jpeg, error) = await _prepare(_enginePath, bytes);
+    final (jpeg, error) = await prepareCoverBytes(bytes, enginePath: _enginePath);
     if (!mounted) return;
     setState(() {
       if (jpeg == null) {
@@ -220,7 +213,7 @@ class _EditTrackState extends State<EditTrack> with SingleTickerProviderStateMix
     if (url == null) return;
     setState(() => _busy = true);
     final bytes = await widget.download(Uri.parse(url));
-    final (jpeg, error) = bytes == null ? (null, 'не скачалась') : await _prepare(_enginePath, bytes);
+    final (jpeg, error) = bytes == null ? (null, 'не скачалась') : await prepareCoverBytes(bytes, enginePath: _enginePath);
     if (!mounted) return;
     setState(() {
       _busy = false;

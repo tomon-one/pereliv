@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:file_selector/file_selector.dart' as fs;
 import 'package:url_launcher/url_launcher.dart' as ul;
 
+import 'engine.dart' show readCoverFile;
 import 'install.dart' show childEnvironment;
 import 'journal.dart' show trouble;
 
@@ -28,7 +29,12 @@ Future<bool> openOutside(Uri what, {String token = ''}) async {
   }
 }
 
-const pictures = {'Картинки': ['*.jpg', '*.jpeg', '*.png', '*.webp']};
+Future<({String path, Uint8List bytes})?> chooseCover() async {
+  const pictures = {'Картинки': ['*.jpg', '*.jpeg', '*.png', '*.webp']};
+  final path = await chooseFile(title: 'Обложка', kinds: pictures);
+  if (path == null) return null;
+  return (path: path, bytes: await readCoverFile(path));
+}
 
 Future<String?> chooseFile({required String title, Map<String, List<String>>? kinds}) async {
   if (Platform.isLinux) {
