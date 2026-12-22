@@ -41,7 +41,11 @@ impl std::fmt::Display for ReadError {
     }
 }
 
+pub const ZVELL_ENABLED: bool = cfg!(feature = "zvell");
+
 enum Codec {
+    #[cfg(feature = "zvell")]
+    Zvell(crate::zvell::Decoder),
     Symphonia(Box<dyn AudioDecoder>),
     /// HE-AAC: symphonia его не умеет.
     Faad(Faad),
@@ -50,7 +54,7 @@ enum Codec {
 }
 
 pub struct Reader {
-    format: Box<dyn FormatReader>,
+    format: Option<Box<dyn FormatReader>>,
     first_packet: Option<Box<Packet>>,
     decoder: Codec,
     track_id: u32,
@@ -107,7 +111,27 @@ fn caf_flac_info(rate: u32, channels: usize, bits: u32, frame: &[u8]) -> Result<
 
 impl Reader {
     pub fn open(path: &Path) -> Result<Reader, ReadError> {
-        Reader::open_from(path, 0)
+        Self::open_file(path, false)
+    }
+
+    pub(crate) fn open_metadata(path: &Path) -> Result<Reader, ReadError> {
+        Self::open_file(path, true)
+    }
+
+    fn open_file(path: &Path, _with_metadata: bool) -> Result<Reader, ReadError> {
+        #[cfg(feature = "zvell")]
+        if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("zvell")) {
+            let (decoder, rate, frames, revision) = crate::zvell::Decoder::open(path, _with_metadata)?;
+            let tag_gain_db = revision.as_ref().and_then(track_gain);
+            return Ok(Self {
+                format: None, first_packet: None, decoder: Codec::Zvell(decoder),
+                track_id: 0, time_base: None, rate, channels: 2, frames: Some(frames),
+                tag_gain_db, revision, skip: 0, aim: None, lead: 0, ogg: false, drop: 0,
+                left: None, scratch: Vec::new(), ended: false, mp3: None, rest: None,
+                cut: Arc::new(AtomicBool::new(false)),
+            });
+        }
+        Self::open_from(path, 0)
     }
 
     fn open_from(path: &Path, start: u64) -> Result<Reader, ReadError> {
@@ -227,7 +251,7 @@ impl Reader {
         cut.store(false, Ordering::Relaxed);
 
         Ok(Reader {
-            format,
+            format: Some(format),
             first_packet,
             decoder,
             track_id,
@@ -253,6 +277,10 @@ impl Reader {
 
     /// `false` — файл кончился.
     pub fn read(&mut self, out: &mut Vec<f32>) -> Result<bool, ReadError> {
+        #[cfg(feature = "zvell")]
+        if let Codec::Zvell(decoder) = &mut self.decoder {
+            return decoder.read(out);
+        }
         if let Some(rest) = &mut self.rest {
             let mut block = [0.0; 2048];
             let frames = rest.fill(&mut block)?;
@@ -262,7 +290,7 @@ impl Reader {
         while !self.ended {
             let next = match self.first_packet.take() {
                 Some(packet) => Ok(Some(*packet)),
-                None => self.format.next_packet(),
+                None => self.format.as_mut().expect("контейнер пакетного декодера").next_packet(),
             };
             let packet = match next {
                 Ok(Some(packet)) => packet,
@@ -287,6 +315,8 @@ impl Reader {
                 continue;
             }
             let channels = match &mut self.decoder {
+                #[cfg(feature = "zvell")]
+                Codec::Zvell(_) => unreachable!("ZVLG читается блоками"),
                 Codec::Symphonia(decoder) => match decoder.decode(&packet) {
                     Ok(buffer) => {
                         buffer.copy_to_vec_interleaved(&mut self.scratch);
@@ -373,7 +403,7 @@ impl Reader {
 
     /// Следующая часть склеенного Ogg; другая частота или каналы — чтение кончается здесь.
     fn next_link(&mut self) -> bool {
-        let Some(track) = self.format.default_track(TrackType::Audio) else { return false };
+        let Some(track) = self.format.as_ref().and_then(|format| format.default_track(TrackType::Audio)) else { return false };
         let Some(params) = track.codec_params.as_ref().and_then(|p| p.audio()).cloned() else { return false };
         let (id, frames) = (track.id, track.num_frames);
         if params.sample_rate != Some(self.rate) {
@@ -401,6 +431,8 @@ impl Reader {
                 self.decoder = Codec::Opus(opus);
             }
             Codec::Faad(_) => return false,
+            #[cfg(feature = "zvell")]
+            Codec::Zvell(_) => return false,
         }
         self.track_id = id;
         true
@@ -413,14 +445,20 @@ impl Reader {
     pub fn seek(&mut self, seconds: f64) -> Result<(), ReadError> {
         let time = Time::try_from_secs_f64(seconds.max(0.0))
             .ok_or_else(|| ReadError::Broken("место перемотки вне файла".into()))?;
-        let target = if self.format.format_info().format == FORMAT_ID_CAF {
+        #[cfg(feature = "zvell")]
+        if let Codec::Zvell(decoder) = &mut self.decoder {
+            let frame = (seconds.max(0.0) * self.rate as f64).round() as u64;
+            return decoder.seek(frame.min(self.frames.unwrap_or(0)));
+        }
+        let format = self.format.as_mut().expect("контейнер пакетного декодера");
+        let target = if format.format_info().format == FORMAT_ID_CAF {
             let ts = self.time_base.and_then(|base| base.calc_timestamp(time))
                 .ok_or_else(|| ReadError::Broken("место перемотки вне файла".into()))?;
             SeekTo::Timestamp { ts, track_id: self.track_id }
         } else {
             SeekTo::Time { time, track_id: Some(self.track_id) }
         };
-        let seeked = match self.format.seek(SeekMode::Accurate, target) {
+        let seeked = match format.seek(SeekMode::Accurate, target) {
             Ok(seeked) => seeked,
             // Перемотка в самый конец (или длина в заголовке больше настоящей) — конец трека
             // Склеенный Ogg: symphonia перематывает только в первой части — дальше читаем подряд и отбрасываем
@@ -438,6 +476,8 @@ impl Reader {
             Codec::Symphonia(decoder) => decoder.reset(),
             Codec::Faad(faad) => faad.reset(),
             Codec::Opus(opus) => opus.reset(),
+            #[cfg(feature = "zvell")]
+            Codec::Zvell(_) => unreachable!("ZVLG перематывается по кадрам"),
         }
         self.ended = false;
         self.first_packet = None;

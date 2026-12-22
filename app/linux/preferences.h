@@ -886,7 +886,7 @@ class Preferences final : public QWidget {
         action("broom","Очистить данные…",w.clearData,"Кэш обложек, замеры громкости, свой порядок, избранное и плейлисты");
         action("reset","Сбросить все настройки…",w.reset);
         if (!sectionMatch && !matches("О программе Перелив версия лицензии и исходники")) return;
-        auto *version=new QLabel("Перелив · Блик 0.2.0<br><i>Собрано задолго до рассвета</i><br><br>© 2026 Tomon · GPL 3.0 или новее");
+        auto *version=new QLabel("Перелив · Блик 0.2.1<br><i>Собрано задолго до рассвета</i><br><br>© 2026 Tomon · GPL 3.0 или новее");
         version->setObjectName("sub");
         version->setAlignment(Qt::AlignCenter);
         box->addSpacing(12);

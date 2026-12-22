@@ -1,0 +1,43 @@
+name: Проверки
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Rust и Qt
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      RUSTUP_TOOLCHAIN: 1.99.0
+      CARGO_TERM_COLOR: always
+      CXX: clang++
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Подготовить сборку
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang libasound2-dev pkg-config qt6-base-dev ffmpeg
+
+      - name: Проверить движок и сессию
+        run: |
+          cargo test --manifest-path engine/Cargo.toml --locked --lib
+          cargo test --manifest-path app/Cargo.toml --no-default-features --locked --lib
+
+      - name: Собрать окно Qt
+        run: |
+          bash -n app/linux/appimage.sh
+          bash app/linux/build.sh

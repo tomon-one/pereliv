@@ -28,6 +28,7 @@ fn main() {
         .opt_level(2)
         .compile("faad");
     opus();
+    if std::env::var_os("CARGO_FEATURE_ZVELL").is_some() { zvell(); }
     println!("cargo:rustc-link-lib=m");
 }
 
@@ -66,4 +67,22 @@ fn opus() {
         .warnings(false)
         .opt_level(2)
         .compile("opus");
+}
+
+
+fn zvell() {
+    use std::{env, fs, path::PathBuf};
+    println!("cargo:rerun-if-env-changed=ZVELL_SOURCE_DIR");
+    let source = PathBuf::from(env::var_os("ZVELL_SOURCE_DIR")
+        .expect("ZVELL_SOURCE_DIR должен указывать на подготовленный каталог ZVLG v6"));
+    let codec = source.join("codec.c");
+    let header = source.join("zvell.h");
+    assert!(codec.is_file() && header.is_file(), "Нужны codec.c и zvell.h в ZVELL_SOURCE_DIR");
+    println!("cargo:rerun-if-changed={}", codec.display());
+    println!("cargo:rerun-if-changed={}", header.display());
+    let check = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("zvell_abi.c");
+    fs::write(&check, "#include <zvell.h>\n_Static_assert(ZVELL_FORMAT_VERSION == 6 && ZVELL_BLOCK <= 4096, \"Unsupported ZVELL ABI\");\n")
+        .expect("проверочный файл ABI ZVELL");
+    cc::Build::new().file(codec).file(check).include(source)
+        .flag_if_supported("-std=c11").define("ZVELL_LAGS", "3").compile("zvell");
 }

@@ -22,7 +22,7 @@ pub struct TrackInfo {
 }
 
 pub fn read_info(path: &Path) -> Result<TrackInfo, ReadError> {
-    let reader = Reader::open(path)?;
+    let reader = Reader::open_metadata(path)?;
     let mut info = TrackInfo {
         seconds: reader.frames.map(|f| f as f64 / reader.rate as f64),
         gain_db: reader.tag_gain_db,
@@ -120,7 +120,7 @@ fn fill_wav_info(info: &mut TrackInfo, path: &Path) {
 }
 
 pub fn read_cover(path: &Path) -> Result<Option<(Vec<u8>, String)>, ReadError> {
-    let reader = Reader::open(path)?;
+    let reader = Reader::open_metadata(path)?;
     Ok(reader.metadata().and_then(cover_of).map(|v| {
         let kind = v.media_type.clone().unwrap_or_else(|| sniff(&v.data).into());
         (v.data.to_vec(), kind)

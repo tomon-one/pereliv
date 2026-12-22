@@ -11,7 +11,9 @@
 «Перелив» — наследник [Cloudless](https://github.com/tomon-one/cloudless),
 переписанный с нуля с упором на производительность, удобство и надёжность.
 
-![Linux · Android 8.0+](https://img.shields.io/badge/Linux%20%C2%B7%20Android-8.0%2B-3DDC84)
+![Linux x86_64](https://img.shields.io/badge/Linux-x86__64-grey)
+![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-3DDC84)
+[![Проверки CI](https://github.com/tomon-one/pereliv/actions/workflows/ci.yml/badge.svg)](https://github.com/tomon-one/pereliv/actions/workflows/ci.yml)
 ![версия](https://img.shields.io/github/v/release/tomon-one/pereliv?include_prereleases&label=%D0%B2%D0%B5%D1%80%D1%81%D0%B8%D1%8F)
 ![лицензия GPL-3.0](https://img.shields.io/badge/%D0%BB%D0%B8%D1%86%D0%B5%D0%BD%D0%B7%D0%B8%D1%8F-GPL--3.0-blue)
 
@@ -19,8 +21,8 @@
 
 ---
 
-> **«Блик» 0.2.0, сборка 6.** AppImage для Linux и APK для Android.
-> [Заметки к пререлизу](CHANGELOG.md#pr-блик020) ·
+> **«Блик» 0.2.1, сборка 7.** AppImage для Linux и APK для Android.
+> [Заметки к пререлизу](CHANGELOG.md#pr-блик021) ·
 > [Опубликованные сборки](https://github.com/tomon-one/pereliv/releases)
 
 > **Разработка с ИИ:** код написан с использованием ИИ-ассистентов под
@@ -222,10 +224,10 @@ Client ID. Если все сервисы недоступны, плеер со�
 
 ## Установка
 
-- **Linux x86_64, glibc 2.35 и новее:** для 0.2.0 нужен
-  `Pereliv-0.2.0-x86_64.AppImage`. Сделайте файл исполняемым и откройте его.
+- **Linux x86_64, glibc 2.35 и новее:** для 0.2.1 нужен
+  `Pereliv-0.2.1-x86_64.AppImage`. Сделайте файл исполняемым и откройте его.
   [Запуск с FUSE и без него](docs/build.md#appimage).
-- **Android 8.0 и новее, arm64:** для 0.2.0 нужен `pereliv-6-arm64.apk`.
+- **Android 8.0 и новее, arm64:** для 0.2.1 нужен `pereliv-7-arm64.apk`.
   Перед переносом с «Искры» проверьте, что предыдущая сборка использует тот же сертификат.
 
 Сборки и `SHA256SUMS` размещаются [на странице выпусков](https://github.com/tomon-one/pereliv/releases).
@@ -248,6 +250,8 @@ engine/             аудиодвижок и теги на Rust
 ---
 
 ## Разработка и тестирование
+
+GitHub Actions запускает тесты Rust-движка и сессии, затем собирает окно Qt на Ubuntu 24.04.
 
 Код проекта написан с использованием ИИ-ассистентов под руководством автора.
 

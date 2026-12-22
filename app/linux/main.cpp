@@ -273,6 +273,7 @@ struct FilePaths {
 class Window : public QWidget {
     FrameClock frames;
     QSplitter body;
+    QTimer splitSettled;
     QWidget header, panel, rail{this};
     Deck deck{this};
     Knob gridButton, searchButton, like, mute;
@@ -3608,7 +3609,7 @@ public:
             dialog->setWindowTitle("О программе");
             dialog->setAttribute(Qt::WA_DeleteOnClose);
             auto *layout = new QVBoxLayout(dialog);
-            layout->addWidget(new QLabel("Перелив · Блик 0.2.0\nСобрано задолго до рассвета"));
+            layout->addWidget(new QLabel("Перелив · Блик 0.2.1\nСобрано задолго до рассвета"));
             auto *source = new QLabel(QString("<a style='color:%1' href='https://github.com/tomon-one/pereliv'>Исходный код</a> · GPL 3.0 или новее").arg(fg.name()));
             source->setOpenExternalLinks(true);
             layout->addWidget(source);
@@ -3855,11 +3856,17 @@ public:
         panel.setMinimumWidth(260);
         panel.setMaximumWidth(720);
         body.setChildrenCollapsible(false);
-        body.setOpaqueResize(false);
+        body.setOpaqueResize(true);
+        splitSettled.setSingleShot(true);
+        splitSettled.setInterval(160);
+        connect(&splitSettled, &QTimer::timeout, this, [this] {
+            sizeGrid();
+            saveLayout("listWidth", listWidth);
+        });
         connect(&body, &QSplitter::splitterMoved, this, [this] {
             if (panel.width() == listWidth) return;
             listWidth = panel.width();
-            saveLayout("listWidth", listWidth);
+            splitSettled.start();
         });
         box->addWidget(&body, 1);
         art.installEventFilter(this);
@@ -4062,6 +4069,7 @@ public:
     }
 
     ~Window() override {
+        if (splitSettled.isActive()) saveLayout("listWidth", listWidth);
         delete drawer;
         delete prepared;
         delete prefs;

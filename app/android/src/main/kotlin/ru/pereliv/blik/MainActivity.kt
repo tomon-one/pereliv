@@ -101,6 +101,8 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
     private var order = IntArray(0)
     private var showingQueue = false
     private var listIndex = -1
+    private var sourceLoaded = false
+    private val sourcePrefs by lazy { getPreferences(MODE_PRIVATE) }
     private lateinit var lists: Button
     private lateinit var source: TextView
     private var playlists = emptyList<Playlist>()
@@ -835,7 +837,14 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         libraryTop = if (anchor >= 0) anchorTop else grid.getChildAt(0)?.top ?: grid.paddingTop
     }
 
-    private fun show(showQueue: Boolean = false, list: Int = -1, add: Boolean = false) {
+    private fun saveBrowsePlaylist() {
+        if (!sourceLoaded || showingQueue) return
+        val name = playlists.getOrNull(listIndex)?.name
+        if (sourcePrefs.getString("browsePlaylist", null) != name)
+            sourcePrefs.edit().putString("browsePlaylist", name).apply()
+    }
+
+    private fun show(showQueue: Boolean = false, list: Int = -1, add: Boolean = false, remember: Boolean = true) {
         val wasLibrary = !showingQueue && listIndex < 0
         val libraryVisible = !showQueue && list < 0
         if (wasLibrary && !libraryVisible && matches == null) rememberLibrary()
@@ -843,6 +852,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         showingQueue = showQueue
         listIndex = list
         adding = add && list >= 0
+        if (remember) saveBrowsePlaylist()
         if (query.text.isNotEmpty()) query.text.clear()
         if (searching) searchMode(false)
         source.visibility = if (adding) View.GONE else View.VISIBLE
@@ -2427,7 +2437,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
 
     private fun about() {
         panelDialog(this,look).setTitle("О программе")
-            .setMessage("Перелив · Блик 0.2.0\nСобрано задолго до рассвета\n\nGPL 3.0 или новее")
+            .setMessage("Перелив · Блик 0.2.1\nСобрано задолго до рассвета\n\nGPL 3.0 или новее")
             .setPositiveButton("Закрыть", null)
             .setNegativeButton("Исходники") { _, _ ->
                 try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/tomon-one/pereliv"))) }
@@ -3374,7 +3384,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
                 seek.position(0, 0f, true)
                 play.symbol=R.drawable.panel_play
                 play.contentDescription="Играть"
-                show()
+                show(remember = false)
             }
             playerMessage(it)
             elapsed.text = ""
@@ -3404,6 +3414,8 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             if (rows != listening) setView(rows, false)
             else if (rows || layoutOptions?.columns != oldColumns) arrange()
         }
+        val playlistToRestore = if (!sourceLoaded && saved == null) sourcePrefs.getString("browsePlaylist", null) else null
+        sourceLoaded = true
         if (saved != null) {
             restore = null
             show(saved.getBoolean("queue"), playlists.indexOfFirst { it.name == saved.getString("list") }, saved.getBoolean("adding"))
@@ -3414,6 +3426,8 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             libraryTop = saved.getInt("libraryTop")
             val first = saved.getInt("first")
             if (first in 0 until adapter.count) scrollToRow(first, saved.getInt("offset"))
+        } else if (playlistToRestore != null) {
+            show(list = playlists.indexOfFirst { it.name == playlistToRestore })
         } else if (libraryChanged || previousOrder !== visibleOrder || previousList !== playlists.getOrNull(listIndex)) {
             if (libraryChanged && query.text.isNotBlank()) {
                 matches = IntArray(0)
@@ -3423,6 +3437,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
                 if (listIndex >= playlists.size) show()
                 else {
                     source.text = playlists[listIndex].name
+                    saveBrowsePlaylist()
                 }
             }
             adapter.notifyDataSetChanged()

@@ -1,22 +1,30 @@
 # Сборка из исходников
 
-## «Блик» 0.2.0
+## «Блик» 0.2.1
 
 Исходники обеих платформ находятся в `app/`. Для линковки общего движка
 нужны Rust с Cargo и компилятор C.
 
 ### Linux на Qt
 
-Установите заголовки Qt 6 для Core, Widgets, DBus и Network, компилятор C++17,
+Установите заголовки Qt 6 для Core, Widgets, DBus и Network, Clang с поддержкой C++17,
 `pkg-config` и заголовки ALSA. Выполните из корня репозитория:
 
 ```bash
-bash app/linux/build.sh
+CXX=clang++ bash app/linux/build.sh
 ./.local/target/blik-linux/release/pereliv-blik
 ```
 
 Для сборки под другую версию библиотек скрипт принимает `QT_INCLUDE_DIR`
 и `QT_LIB_DIR`. Рецепт упаковки приведён в [разделе AppImage](#appimage).
+
+Для локальной сборки с экспериментальным декодером ZVELL передайте
+абсолютный путь к подготовленному каталогу с `codec.c` и `zvell.h` для ZVLG v6.
+Каталог создаётся в проекте декодера (`zvell/build/zvlg`).
+
+```bash
+ZVELL_SOURCE_DIR=/путь/к/zvell/build/zvlg bash app/linux/build.sh
+```
 
 ### Android на Kotlin
 
@@ -32,7 +40,7 @@ FLAC и MJPEG.
 gradle -p app/android -Pabi=arm64-v8a -Pupgrade=true assembleRelease
 ```
 
-`-Pupgrade=true` выбирает пакет `ru.pereliv.pereliv`, сборку 6 и ключ
+`-Pupgrade=true` выбирает пакет `ru.pereliv.pereliv`, сборку 7 и ключ
 из `~/.config/pereliv-sign/apk.properties`. Для установки рядом с основной
 версией опустите этот флаг. Готовый APK находится в
 `.local/build/blik/android/outputs/apk/release/blik-release.apk`.
@@ -41,23 +49,35 @@ gradle -p app/android -Pabi=arm64-v8a -Pupgrade=true assembleRelease
 
 ## AppImage
 
-Сборку 0.2.0 упаковывает `app/linux/appimage.sh`. В образ входят Qt
-и библиотека плеера. Готовый образ требует glibc 2.35 или новее. Для запуска на минимальной системе
-с Wayland проверьте наличие `libOpenGL.so.0` и `libgssapi_krb5.so.2`
-(`libopengl0` и `libgssapi-krb5-2` в Debian и Ubuntu). Для X11 нужны
-системные `libxkbcommon` и `libxkbcommon-x11`.
+Сборку 0.2.1 упаковывает `app/linux/appimage.sh`. В образ входят Qt 6.12.1
+и библиотека плеера. Для Linux x86_64 нужна glibc 2.35 или новее.
+В минимальной системе Debian или Ubuntu установите `libgl1`,
+`libglib2.0-0`, `libgssapi-krb5-2` и `libasound2`. В новых выпусках
+пакеты GLib и ALSA называются `libglib2.0-0t64` и `libasound2t64`.
+Для Wayland нужны системные EGL и Wayland, для X11 — XCB, `libxkbcommon0` и
+`libxkbcommon-x11-0`. Fontconfig и FreeType плеер берёт из системы,
+а при их отсутствии использует копии из образа.
 
 Для обычного запуска нужен работающий FUSE и `fusermount` или `fusermount3`.
 Если FUSE недоступен, запустите образ с распаковкой во временную папку
-командой `./Pereliv-0.2.0-x86_64.AppImage --appimage-extract-and-run`.
+командой `./Pereliv-0.2.1-x86_64.AppImage --appimage-extract-and-run`.
 Подробнее о запуске и распаковке см. [документацию AppImage](https://docs.appimage.org/user-guide/run-appimages.html).
 
-AppImage использует динамические библиотеки Qt 6.4.2 из Debian 12. Уведомления
-об их лицензиях входят в `usr/share/licenses.txt` внутри образа. Исходные
-пакеты Debian включают патчи и сценарии сборки. [Qt Base 6.4.2+dfsg-10](https://packages.debian.org/source/bookworm/qt6-base),
-[Qt SVG 6.4.2-2](https://packages.debian.org/source/bookworm/qt6-svg),
-[Qt Wayland 6.4.2-1](https://packages.debian.org/source/bookworm/qt6-wayland),
-[Qt Image Formats 6.4.2-1](https://packages.debian.org/source/bookworm/qt6-imageformats).
+Нативные библиотеки и плагины Qt берутся из
+[PySide6 Essentials 6.12.1](https://pypi.org/project/PySide6-Essentials/6.12.1/)
+для `manylinux_2_34_x86_64`. Распакуйте `PySide6/Qt/lib/` и
+`PySide6/Qt/plugins/` из wheel в отдельный каталог SDK и укажите его в
+`BLIK_QT`. Интерпретатор Python и Python-модули в образ не входят.
+SHA-256 проверенного wheel:
+`a00502f8690532b30eb5a40fc2b9268cb43448c668030812f29b542c09f5cec2`.
+
+Положите в каталог `BLIK_QT` файл `THIRD-PARTY.txt` с указанием источника
+бинарников, текстами LGPL/GPL и уведомлениями из исходников
+[Qt 6.12.1](https://download.qt.io/official_releases/qt/6.12/6.12.1/submodules/)
+(qtbase, qtsvg, qtwayland, qtimageformats) и
+[ICU 73.2](https://github.com/unicode-org/icu/tree/release-73-2).
+Упаковщик объединяет этот файл с уведомлениями вспомогательных пакетов Debian 12
+в `usr/share/licenses.txt` внутри образа.
 
 Для упаковки нужна сборка [type2-runtime](https://github.com/AppImage/type2-runtime/tree/fedfad51acc2860b2916a1eef32ba4a500ff31ef)
 с [проверкой записи](../app/linux/type2-write.patch). В чистой копии исходников
@@ -73,10 +93,12 @@ install -m 755 runtime-x86_64 "$sdk/runtime-pereliv"
 sed -n '1,33p' src/runtime/runtime.c > "$sdk/runtime-pereliv.LICENSE"
 ```
 
-Соберите плеер с заголовками и библиотеками Qt из Debian 12. Укажите их в
-`QT_INCLUDE_DIR` и `QT_LIB_DIR` для `app/linux/build.sh`, затем запустите
-`bash app/linux/appimage.sh`. Упаковщик читает библиотеки и инструменты
-из `BLIK_SDK`, выходной файл находится в `.local/build/blik/`.
+Соберите Rust-библиотеку в окружении Ubuntu 22.04. Для сборки окна укажите
+путь к совместимым заголовкам Qt в `QT_INCLUDE_DIR`, библиотеки Qt 6.12.1
+в `QT_LIB_DIR` и каталог готовой Rust-библиотеки в `BLIK_RUST`. Затем
+запустите `bash app/linux/build.sh` и `bash app/linux/appimage.sh` с тем же
+`BLIK_RUST`. Упаковщик читает вспомогательные библиотеки Debian 12 и
+инструменты из `BLIK_SDK`. Готовый образ находится в `.local/build/blik/`.
 
 При нехватке места `--appimage-extract` сообщает об ошибке и возвращает
 ненулевой код. Освободите место и повторите распаковку в пустую папку.

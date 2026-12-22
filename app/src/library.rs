@@ -455,7 +455,7 @@ pub(super) fn rescan(folder: &Path, previous: &[Track], retry: &[PathBuf], chang
 
 pub(super) fn supported(ext: &str) -> bool {
     matches!(ext, "flac" | "mp3" | "m4a" | "m4b" | "mp4" | "ogg" | "oga" | "opus"
-        | "wav" | "aif" | "aiff" | "aifc" | "caf")
+        | "wav" | "aif" | "aiff" | "aifc" | "caf") || (pereliv_engine::decode::ZVELL_ENABLED && ext == "zvell")
 }
 
 pub(super) fn outside(path: &Path) -> Result<Track> {
