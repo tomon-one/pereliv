@@ -30,7 +30,15 @@ jobs:
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang libasound2-dev pkg-config qt6-base-dev ffmpeg
+          sudo apt-get install -y --no-install-recommends clang libasound2-dev pkg-config qt6-base-dev
+          # Старый muxer CAF пишет другие длины пакетов и не даёт эталонный FLAC в CAF.
+          ffmpeg="$RUNNER_TEMP/ffmpeg.tar.xz"
+          curl -fsSL --retry 3 -o "$ffmpeg" \
+            https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-20-12-53/ffmpeg-n9.1-55-g7b14643730-linux64-gpl-9.1.tar.xz
+          printf '%s  %s\n' f4ffe13aeba7d68e250a7f360486a620ca39ff72fd0482e9f3b41b19f13c4e2c "$ffmpeg" | sha256sum -c
+          mkdir -p "$RUNNER_TEMP/pereliv-ffmpeg"
+          tar -xJf "$ffmpeg" --strip-components=1 -C "$RUNNER_TEMP/pereliv-ffmpeg"
+          printf '%s\n' "$RUNNER_TEMP/pereliv-ffmpeg/bin" >> "$GITHUB_PATH"
 
       - name: Проверить движок и сессию
         run: |

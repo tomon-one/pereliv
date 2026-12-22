@@ -978,12 +978,17 @@ mod tests {
     fn file_open_for_writing_by_a_copier_is_not_replaced() {
         let dir = dir("copier");
         let Some(path) = make(&dir, "flac") else { return };
+        use std::{io::BufRead, process::Stdio};
+
         let mut copier = Command::new("sh")
-            .args(["-c", "exec 3>>\"$1\"; sleep 3", "sh"])
+            .args(["-c", "exec 3>>\"$1\"; echo ready; exec sleep 30", "sh"])
             .arg(&path)
+            .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        std::thread::sleep(Duration::from_millis(300));
+        let mut ready = String::new();
+        std::io::BufReader::new(copier.stdout.take().unwrap()).read_line(&mut ready).unwrap();
+        assert_eq!(ready.trim_end(), "ready");
         assert!(written_elsewhere(&path));
         assert!(matches!(write_track_gain(&path, -3.0), Err(TagError::Busy)));
         copier.kill().unwrap();
