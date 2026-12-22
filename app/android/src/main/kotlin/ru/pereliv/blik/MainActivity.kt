@@ -1775,6 +1775,17 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         return true
     }
 
+    private fun selectAudio() {
+        // Android может отдать .zvell как application/octet-stream.
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
+            .addCategory(Intent.CATEGORY_OPENABLE)
+        try {
+            startActivityForResult(intent, 7)
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(this, "Нет приложения для выбора файла", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun transferIfReady() {
         val player = service ?: return
         if (player.state == null && player.error == null) return
@@ -1820,6 +1831,10 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             callback?.invoke(resultCode == RESULT_OK)
         }
         if (requestCode == 1 && resultCode == RESULT_OK) data?.data?.let { picked?.invoke(it) }
+        if (requestCode == 7 && resultCode == RESULT_OK) data?.data?.let {
+            openAudio = it
+            transferIfReady()
+        }
     }
 
     private fun choosePicture(error: (String) -> Unit) {
@@ -2598,6 +2613,9 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
                         player.librarySummary { if (design===dialog) details.text=it }
                     }
                     option("Обновить библиотеку", symbol=R.drawable.panel_refresh) { player.refreshLibrary(false) }
+                    if (player.shared) {
+                        option("Открыть файл…", symbol=R.drawable.panel_folder, action=::selectAudio)
+                    }
                     option("Перечитать теги всех файлов", symbol=R.drawable.panel_library) { player.refreshLibrary(true) }
                     if (player.readErrors.isNotEmpty())
                         option("Ошибки чтения · "+player.readErrors.size, symbol=R.drawable.panel_alert) { errors.performClick() }

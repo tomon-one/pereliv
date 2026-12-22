@@ -6,9 +6,7 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/../.local/target/blik-linux}"
 out="$CARGO_TARGET_DIR/release"
 rust="${BLIK_RUST:-$out}"
 if [[ -z ${BLIK_RUST:-} ]]; then
-    features=()
-    if [[ -n ${ZVELL_SOURCE_DIR:-} ]]; then features=(--features zvell); fi
-    cargo build --lib --release --no-default-features --locked -j "${CARGO_BUILD_JOBS:-3}" "${features[@]}"
+    cargo build --lib --release --no-default-features --locked -j "${CARGO_BUILD_JOBS:-3}"
 fi
 if [[ -n ${QT_INCLUDE_DIR:-} ]]; then
     # Системный Qt собран с libstdc++. У встроенного в SDK libc++ другой формат QMap.

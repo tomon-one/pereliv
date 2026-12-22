@@ -1,5 +1,5 @@
 //! Собирает вместе с движком FAAD2 (vendor/faad2) — декодер HE-AAC — и
-//! libopus (vendor/opus) — декодер Opus.
+//! libopus (vendor/opus) и ZVELL (vendor/zvell).
 
 fn main() {
     let dir = std::path::Path::new("vendor/faad2/libfaad");
@@ -73,8 +73,10 @@ fn opus() {
 fn zvell() {
     use std::{env, fs, path::PathBuf};
     println!("cargo:rerun-if-env-changed=ZVELL_SOURCE_DIR");
-    let source = PathBuf::from(env::var_os("ZVELL_SOURCE_DIR")
-        .expect("ZVELL_SOURCE_DIR должен указывать на подготовленный каталог ZVLG v6"));
+    let source = env::var_os("ZVELL_SOURCE_DIR").map_or_else(
+        || PathBuf::from("vendor/zvell"),
+        |path| PathBuf::from(path),
+    );
     let codec = source.join("codec.c");
     let header = source.join("zvell.h");
     assert!(codec.is_file() && header.is_file(), "Нужны codec.c и zvell.h в ZVELL_SOURCE_DIR");

@@ -20,14 +20,12 @@ CXX=clang++ bash app/linux/build.sh
 
 ### Сборка с ZVELL
 
-Экспериментальный декодер ZVELL для Linux включается при сборке.
-В AppImage и APK версии 0.2.1 он отключён. Передайте абсолютный путь
-к каталогу с `codec.c` и `zvell.h` для ZVLG v6, который создаётся
-в проекте декодера (`zvell/build/zvlg`).
+Декодер ZVELL (ZVLG v6) входит в обычные сборки Linux и Android
+из этих исходников. Используется [копия декодера](../engine/vendor/zvell/README.md)
+с лицензией Apache License 2.0.
 
-```bash
-ZVELL_SOURCE_DIR=/путь/к/zvell/build/zvlg bash app/linux/build.sh
-```
+Для разработки декодера `ZVELL_SOURCE_DIR` принимает абсолютный путь к другому
+подготовленному каталогу с `codec.c` и `zvell.h` той же ревизии формата.
 
 Подробнее о воспроизведении и тегах см. в [списке форматов](formats.md#поддерживаемые-аудиоформаты).
 

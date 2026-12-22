@@ -96,6 +96,7 @@ android {
         jniLibs.srcDir(new File(bench, 'jniLibs'))
         res.srcDir(new File(bench, 'android/panelIcons'))
         assets.srcDir(demoDir)
+        assets.srcDir(file('../../engine/vendor/zvell/licenses'))
     }
     // cargo-ndk также копирует отдельную сборку движка для Flutter.
     packaging.jniLibs.excludes.add('**/libpereliv_engine.so')

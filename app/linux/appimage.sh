@@ -58,6 +58,8 @@ DESKTOP
 {
     cat "$sdk/runtime-pereliv.LICENSE"
     cat "$qt/THIRD-PARTY.txt"
+    printf '\n\nZVELL\n'
+    cat engine/vendor/zvell/licenses/ZVELL-Apache-2.0.txt
     sha256sum "$sdk"/usr/share/doc/*/copyright | awk '!seen[$1]++ {print $2}' | while read -r file; do
         printf '\n\n%s\n' "$(basename "$(dirname "$file")")"
         cat "$file"
