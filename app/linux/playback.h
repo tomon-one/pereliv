@@ -1120,9 +1120,12 @@ protected:
     void wheelEvent(QWheelEvent *e) override {
         auto *bar = this->verticalScrollBar();
         const auto angle = e->angleDelta();
-        // Встраиватель 0.1.1 использовал 53 точки на 10 единиц оси Wayland.
-        const double delta = e->pixelDelta().y() ? -e->pixelDelta().y() : -angle.y()*(79.5/120);
-        if (!delta && !angle.x() && !e->pixelDelta().x()) { e->accept(); return; }
+        const auto pixels = e->pixelDelta();
+        // Qt Wayland передаёт пиксели и для колеса. Для колеса сохраняем
+        // 79,5 точки на деление, для тачпада используем пиксельный сдвиг.
+        const bool wheel = e->source()==Qt::MouseEventNotSynthesized && angle.y();
+        const double delta = wheel || !pixels.y() ? -angle.y()*(79.5/120) : -pixels.y();
+        if (!delta && !angle.x() && !pixels.x()) { e->accept(); return; }
         if (!smooth || !delta || !bar->maximum() || e->modifiers() & Qt::ControlModifier) {
             glide.stop();
             return Base::wheelEvent(e);
