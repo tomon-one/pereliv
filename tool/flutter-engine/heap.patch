@@ -1,8 +1,0 @@
-diff --git a/engine/src/flutter/runtime/dart_vm.cc b/engine/src/flutter/runtime/dart_vm.cc
---- a/engine/src/flutter/runtime/dart_vm.cc
-+++ b/engine/src/flutter/runtime/dart_vm.cc
-@@ -419,3 +419,4 @@
-+  args.push_back("--new_gen_semi_max_size=8");
-   char* flags_error = Dart_SetVMFlags(args.size(), args.data());
-   if (flags_error) {
-     FML_LOG(FATAL) << "Error while setting Dart VM flags: " << flags_error;

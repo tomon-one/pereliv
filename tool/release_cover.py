@@ -3,7 +3,6 @@
 import argparse
 import math
 import random
-import re
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
@@ -13,7 +12,7 @@ FONTS = Path.home() / '.local/share/fonts'
 TITLE = FONTS / 'FantasqueSansMono/FantasqueSansMNerdFontMono-Bold.ttf'
 BOLD = FONTS / 'JetBrainsMonoNerd/JetBrainsMonoNerdFontMono-Bold.ttf'
 REGULAR = FONTS / 'JetBrainsMonoNerd/JetBrainsMonoNerdFontMono-Regular.ttf'
-VERSION = re.search(r"const appNumber = '([^']+)'", (ROOT / 'app/lib/version.dart').read_text()).group(1)
+VERSION = '0.1.1'
 SCALE = 2
 INK = '#171d30'
 PAPER = '#e5dbe2'

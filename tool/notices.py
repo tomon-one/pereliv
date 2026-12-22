@@ -1,17 +1,12 @@
 #!/usr/bin/env python3
-"""Чужой код в сборке, которого нет в NOTICES Flutter: крейты движка, libopus, faad2, встраиватель, AndroidX.
-
-Пишет app/assets/notices.txt; плеер показывает его на странице «Лицензии» (settings.dart).
-Запуск после смены зависимостей движка: python3 tool/notices.py
-"""
+"""Собирает уведомления о лицензиях нативного приложения в app/notices.txt."""
 import json
 import pathlib
 import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-BLIK = '--blik' in sys.argv
-OUT = ROOT / ('prototype/notices.txt' if BLIK else 'app/assets/notices.txt')
+OUT = ROOT / 'app/notices.txt'
 TARGETS = ['x86_64-unknown-linux-gnu', 'aarch64-linux-android', 'armv7-linux-androideabi']
 MIT = """MIT License
 
@@ -38,8 +33,8 @@ def crates():
     for target in TARGETS:
         meta = json.loads(subprocess.run(
             ['cargo', 'metadata', '--format-version', '1', '--filter-platform', target,
-             *(['--no-default-features', '--locked'] if BLIK else [])],
-            cwd=ROOT / ('prototype' if BLIK else 'engine'), check=True, capture_output=True, text=True).stdout)
+             '--no-default-features', '--locked'],
+            cwd=ROOT / 'app', check=True, capture_output=True, text=True).stdout)
         packages = {p['id']: p for p in meta['packages']}
         nodes = {n['id']: n for n in meta['resolve']['nodes']}
         root = meta['resolve']['root']
@@ -100,22 +95,8 @@ def main():
     # Шапки FAAD2 требуют эту строку дословно в программе
     vendored('FAAD2 (engine/vendor/faad2)\nCode from FAAD2 is copyright (c) Nero AG, www.nero.com', 'engine/vendor/faad2',
              'https://github.com/knik0/faad2')
-    parts.append(
-        'Встраиватель Flutter для Linux (Sony flutter-embedded-linux, с правкой) — BSD-3-Clause\n'
-        'Исходники: https://github.com/sony/flutter-embedded-linux, правка — tool/elinux в исходниках плеера')
-    parts.append(
-        'Android: AndroidX, Kotlin stdlib, kotlinx-coroutines, Material Components — Apache License 2.0\n'
-        'Исходники: https://android.googlesource.com/platform/frameworks/support, https://github.com/JetBrains/kotlin, '
-        'https://github.com/Kotlin/kotlinx.coroutines\nТекст: Apache License 2.0 ниже')
-    # MPL §3.2: где исходники — и у пакета Dart, текст которого приносит NOTICES Flutter
-    parts.append('dbus (пакет Dart) — MPL-2.0\nИсходники: https://github.com/canonical/dbus.dart')
     parts.append('Стандартная библиотека Rust — MIT или Apache-2.0\nИсходники: https://github.com/rust-lang/rust')
-    # Лицензия IJG (условие 2) требует эту фразу дословно в документации программы; libjpeg-turbo — внутри движка Flutter
-    parts.append('libjpeg-turbo (в движке Flutter) — IJG, BSD-3-Clause, zlib\n'
-                 'This software is based in part on the work of the Independent JPEG Group.')
-    if BLIK:
-        parts = [s for s in parts if not s.startswith(('Встраиватель Flutter', 'Android:', 'dbus (пакет Dart)', 'libjpeg-turbo (в движке Flutter)'))]
-        parts.append('Android: Kotlin stdlib — Apache License 2.0\nИсходники: https://github.com/JetBrains/kotlin')
+    parts.append('Android: Kotlin stdlib — Apache License 2.0\nИсходники: https://github.com/JetBrains/kotlin')
     # Сам плеер — первым: GPL требует отдавать её текст вместе с программой (§4)
     parts.insert(0, 'Перелив — GNU General Public License 3.0 или новее; без каких-либо гарантий\n'
                     'Исходники: https://github.com/tomon-one/pereliv\n\n' + (ROOT / 'LICENSE').read_text().strip())

@@ -63,23 +63,10 @@
 
 ## Где менять
 
-В 0.2.0 номер версии хранится в [prototype/Cargo.toml](../prototype/Cargo.toml),
-стадия, имя и номер сборки — в [prototype/src/updates.rs](../prototype/src/updates.rs).
+В 0.2.0 номер версии хранится в [app/Cargo.toml](../app/Cargo.toml),
+стадия, имя и номер сборки — в [app/src/updates.rs](../app/src/updates.rs).
 Установочный APK получает `versionName` и `versionCode` из
-[prototype/android/build.gradle](../prototype/android/build.gradle) с флагом
+[app/android/build.gradle](../app/android/build.gradle) с флагом
 `-Pupgrade=true`.
 
-В 0.1.1 номера хранятся в исходниках Flutter:
-
-- `app/pubspec.yaml`, строка `version:` — цифры и номер сборки;
-- `app/lib/version.dart` — стадия, имя и те же числа для окна;
-- `app/test/version_test.dart` сверяет одно с другим и проверяет, что имя
-  подходит к номеру функционального обновления: таблицы имён записаны
-  в самом тесте.
-
-В [конфигурации Android](../app/android/app/build.gradle.kts) стадия и имя
-берутся из `app/lib/version.dart`, цифры и номер сборки — из `app/pubspec.yaml`
-через Flutter. Для `0.1.1+5` в APK получаются `versionName = pr-Искра.0.1.1`
-и `versionCode = 5`.
-
-Сборка APK описана в [build.md](build.md).
+[Нумерация «Искры» 0.1.1](https://github.com/tomon-one/pereliv/blob/pr-%D0%98%D1%81%D0%BA%D1%80%D0%B0.0.1.1/docs/versions.md).

@@ -2,8 +2,11 @@
 /.cargo/config.toml
 /target/
 /build/
+/.local/
 # сборка по README без своего пути: cargo кладёт в engine/target, Kotlin — свой кэш
 /engine/target/
+/app/target/
+/app/android/.gradle/
 /app/android/.kotlin/
 
 # ключи и подписи — никогда в git (имя ключа проекта — apk.properties)
