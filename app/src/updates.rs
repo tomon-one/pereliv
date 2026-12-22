@@ -11,7 +11,7 @@ use std::io::{Error, Result};
 const PUBLIC: &str = "3TGCdG7HzgJZmdrSsQROCTTOKcna3/Rdd16nzpwx90w=";
 const VERSION: &str = concat!("pr-Блик.", env!("CARGO_PKG_VERSION"));
 // Номер выпуска, отдельно от тестового packageId.
-const BUILD: u32 = 7;
+const BUILD: u32 = 8;
 const FILE: &str = "update.json";
 const DOWNLOAD: &str = "https://github.com/tomon-one/pereliv/releases/download/";
 const LIMIT: usize = 1 << 20;

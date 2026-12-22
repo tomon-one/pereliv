@@ -43,7 +43,7 @@ FLAC и MJPEG.
 gradle -p app/android -Pabi=arm64-v8a -Pupgrade=true assembleRelease
 ```
 
-`-Pupgrade=true` выбирает пакет `ru.pereliv.pereliv`, сборку 7 и ключ
+`-Pupgrade=true` выбирает пакет `ru.pereliv.pereliv`, сборку 8 и ключ
 из `~/.config/pereliv-sign/apk.properties`. Для установки рядом с основной
 версией опустите этот флаг. Готовый APK находится в
 `.local/build/blik/android/outputs/apk/release/blik-release.apk`.

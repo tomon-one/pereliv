@@ -88,7 +88,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionName = upgrade ? 'pr-Блик.0.2.1' : '0.2.1-test'
-        versionCode = upgrade ? 7 : 1
+        versionCode = upgrade ? 8 : 1
         ndk { abiFilters.add(targetAbi) }
     }
 
