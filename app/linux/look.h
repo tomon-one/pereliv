@@ -255,10 +255,9 @@ public:
         buttons->addButton("Отменить",QDialogButtonBox::RejectRole);
         buttons->addButton(&apply,QDialogButtonBox::AcceptRole);
         box->addWidget(buttons,0,Qt::AlignRight|Qt::AlignAbsolute);
-        connect(buttons,&QDialogButtonBox::rejected,this,&QWidget::close);
+        connect(buttons,&QDialogButtonBox::rejected,this,[submit]{ submit({}); });
         connect(buttons,&QDialogButtonBox::accepted,this,[this,submit] {
             submit({{"palette",colors}});
-            close();
         });
         connect(&save,&QPushButton::clicked,this,[this,submit] {
             submit({{"custom",QJsonObject{{"name",name.text().trimmed()},{"colors",colors}}}});
@@ -298,8 +297,11 @@ public:
         QDialog dialog(parent);
         dialog.setWindowTitle("Своя тема");
         QVBoxLayout layout(&dialog);
-        Palette editor(&dialog,active,custom,[&](QJsonObject changes){ submit(changes); dialog.accept(); });
-        connect(editor.findChild<QDialogButtonBox *>(),&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+        Palette editor(&dialog,active,custom,[&](QJsonObject changes){
+            if (changes.isEmpty()) { dialog.reject(); return; }
+            submit(changes);
+            dialog.accept();
+        });
         layout.addWidget(&editor);
         dialog.exec();
     }

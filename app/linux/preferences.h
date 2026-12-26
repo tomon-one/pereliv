@@ -37,6 +37,7 @@ class Preferences final : public QWidget {
     int page=0, contentWidth=0;
     bool compact=false;
     QPointer<look::Palette> editor;
+    bool folding=false, refreshPending=false;
     QBrush preview;
     QVBoxLayout *paletteBox=nullptr;
     BlikSound audio{};
@@ -549,10 +550,28 @@ class Preferences final : public QWidget {
     }
     void editTheme() {
         const auto active=w.theme["active"].toObject();
-        if (!paletteBox) return;
+        if (!paletteBox || folding) return;
         if (!editor) {
             const bool custom=w.theme["choices"].toArray().toVariantList().indexOf(active.toVariantMap())>=w.theme["own"].toInt();
-            editor=new look::Palette(this,active,custom,[this](QJsonObject changes){w.requestLook(changes);});
+            auto *clip=w.motion ? new QWidget : nullptr;
+            auto *reveal=clip ? new QVariantAnimation(clip) : nullptr;
+            editor=new look::Palette(this,active,custom,[this,clip,reveal](QJsonObject changes){
+                if (folding) return;
+                if (!changes.isEmpty()) w.requestLook(changes);
+                if (!reveal) { editor->close(); return; }
+                folding=true;
+                setFocus(Qt::OtherFocusReason);
+                editor->setAttribute(Qt::WA_TransparentForMouseEvents);
+                reveal->stop();
+                {
+                    // Смена конечной точки сама посылает valueChanged на старой позиции.
+                    QSignalBlocker block(reveal);
+                    reveal->setDuration(180);
+                    reveal->setStartValue(clip->height());
+                    reveal->setEndValue(0);
+                }
+                reveal->start();
+            });
             editor->preview=[this](QJsonArray colors,QString ramp) {
                 if (colors.isEmpty()) {
                     setFocus(Qt::OtherFocusReason);
@@ -569,16 +588,14 @@ class Preferences final : public QWidget {
                 update();
             };
             editor->setAttribute(Qt::WA_DeleteOnClose);
-            if (w.motion) {
-                // Раскрываем область целиком, не сжимая поля и ползунки.
-                auto *clip=new QWidget;
+            if (clip) {
+                // Меняем видимую область, не сжимая поля и ползунки.
                 auto *layout=new QVBoxLayout(clip);
                 layout->setContentsMargins(0,0,0,0);
                 layout->setSizeConstraint(QLayout::SetNoConstraint);
                 layout->addWidget(editor,0,Qt::AlignTop);
                 paletteBox->addWidget(clip);
                 connect(editor,&QObject::destroyed,clip,&QObject::deleteLater);
-                auto *reveal=new QVariantAnimation(clip);
                 reveal->setDuration(240);
                 reveal->setEasingCurve(pageCurve());
                 reveal->setStartValue(0);
@@ -587,14 +604,20 @@ class Preferences final : public QWidget {
                 clip->setMaximumHeight(0);
                 connect(reveal,&QVariantAnimation::valueChanged,clip,[this,clip](QVariant height) {
                     clip->setMaximumHeight(height.toInt());
-                    scroll.ensureWidgetVisible(clip,8,8);
+                    if (!folding) scroll.ensureWidgetVisible(clip,8,8);
                 });
                 connect(reveal,&QVariantAnimation::finished,editor,[this,clip,palette=editor.data()] {
-                    palette->setMinimumHeight(0);
+                    if (editor!=palette) return;
+                    if (folding) {
+                        folding=false;
+                        palette->close();
+                        if (refreshPending) refresh(true);
+                        return;
+                    }
                     clip->setMaximumHeight(QWIDGETSIZE_MAX);
                     scroll.ensureWidgetVisible(clip,8,8);
                 });
-                reveal->start(QAbstractAnimation::DeleteWhenStopped);
+                reveal->start();
                 return;
             }
             paletteBox->addWidget(editor);
@@ -970,6 +993,7 @@ class Preferences final : public QWidget {
         if (animate && w.motion && scroll.widget() && isVisible()) dissolve.begin(scroll,true,ViewChange::Mode::Blend);
         if (preview.style()!=Qt::NoBrush) { preview={}; skin(); update(); }
         editor=nullptr;
+        folding=refreshPending=false;
         paletteBox=nullptr;
         sample.hide();
         sample.setParent(this);
@@ -1061,6 +1085,8 @@ public:
     }
 
     void refresh(bool palette=false) {
+        // Ответ о сохранении темы может прийти до конца сворачивания.
+        if (folding) { refreshPending=true; return; }
         if (palette) skin();
         render(true);
     }
