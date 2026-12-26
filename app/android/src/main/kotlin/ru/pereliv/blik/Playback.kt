@@ -48,6 +48,8 @@ internal object Native {
     external fun journal(flags: Int): String
     external fun notices(): String
     external fun open(folder: String, dir: String, recovered: String?, backup: String?, docs: String?, audible: Boolean): Int
+    external fun supportsAudio(extension: String): Boolean
+    external fun usesFile(path: String): Boolean
     external fun openFile(path: String): Int
     external fun backups(flags: Int = -1): Int
     external fun reminders(setting: Int): Int
@@ -276,13 +278,18 @@ class Playback : Service() {
         images.post {
             try {
                 val file = audioFile(uri)
-                worker.post play@{
-                    if (closed) return@play
-                    if (focus == null && !requestFocus()) {
-                        report("Звук занят другим приложением или звонком")
-                        return@play
-                    }
+                val temporary = file.parentFile == cacheDir
+                fun discardCopy() {
+                    if (temporary && !file.delete()) Log.w("Блик", "Не удалось удалить временный трек")
+                }
+                val posted = worker.post play@{
+                    if (closed) return@play discardCopy()
                     try {
+                        if (focus == null && !requestFocus()) {
+                            discardCopy()
+                            report("Звук занят другим приложением или звонком")
+                            return@play
+                        }
                         val count = Native.openFile(file.path)
                         if (count != workerTracks.size) {
                             workerTracks = List(count) { workerTracks.getOrNull(it) ?: Native.track(it) }
@@ -290,10 +297,13 @@ class Playback : Service() {
                         }
                         execute(Action.POLL, 0)
                     } catch (e: Exception) {
+                        // Ошибка сохранения возможна уже после добавления в очередь.
+                        if (temporary && !Native.usesFile(file.path)) discardCopy()
                         if (!widgetPlaying) releaseFocus()
                         report(e.reason())
                     }
                 }
+                if (!posted) discardCopy()
             } catch (e: Exception) { report("Не удалось открыть трек. ${e.reason()}") }
         }
     }
@@ -323,7 +333,7 @@ class Playback : Service() {
         val extension = name?.let { File(it).extension }.orEmpty().ifEmpty {
             android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(contentResolver.getType(uri)).orEmpty()
         }
-        check(extension.matches(Regex("[A-Za-z0-9]{1,8}"))) { "Неизвестный формат трека" }
+        check(Native.supportsAudio(extension)) { "Неизвестный формат трека" }
         val copy = File.createTempFile("opened-", ".$extension", cacheDir)
         try {
             val input = contentResolver.openInputStream(uri) ?: error("Файл недоступен")

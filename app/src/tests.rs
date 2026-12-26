@@ -1622,3 +1622,36 @@ fn selective_clear_and_settings_preserve_playback() -> Result<()> {
     fs::remove_dir_all(dir)?;
     Ok(())
 }
+
+#[test]
+#[ignore = "Нужны PERELIV_TEST_TRACKS и изолированная тестовая ALSA"]
+fn mobile_can_open_first_external_file_before_music_is_available() -> Result<()> {
+    use std::fs;
+    let _device = fake_device()?;
+    let input = PathBuf::from(std::env::var_os("PERELIV_TEST_TRACKS").unwrap());
+    let dir = std::env::temp_dir().join(format!("mobile-first-{}", fastrand::u64(..)));
+    let folder = dir.join("Music");
+    fs::create_dir(&dir)?;
+    let saved = r#"{"path":"missing.flac","seconds":15,"writeGain":false}"#;
+    fs::write(dir.join("state.json"), saved)?;
+    let open = || Session::start_inner(&folder, Some(Profile::open(&dir)?), Changes::default(), Startup::Mobile);
+    {
+        let mut s = open()?;
+        assert!(s.watch.is_none() && !s.read_errors().is_empty());
+        assert!(!s.apply(Command::Poll)?.playing);
+    }
+    fs::create_dir(&folder)?;
+    let mut s = open()?;
+    assert!(s.library().is_empty() && s.read_errors().is_empty());
+    assert!(s.open_files(&[&dir.join("absent.flac")]).is_err());
+    assert_eq!(fs::read_to_string(dir.join("state.json"))?, saved);
+    s.open_files(&[&input.join("00.flac")])?;
+    assert!(s.library().is_empty() && s.state().playing);
+    assert_eq!(s.queue(), [0]);
+    s.apply(Command::Pause)?;
+    drop(s);
+    let restored = open()?;
+    assert_eq!(restored.tracks()[0].path, input.join("00.flac"));
+    drop(restored);
+    fs::remove_dir_all(dir)
+}

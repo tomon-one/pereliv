@@ -36,7 +36,7 @@ impl Session {
     ) -> Result<(Self, Option<String>)> {
         let (profile, warning) = Profile::desktop(system, beside)?;
         ready(&profile);
-        Ok((Self::start_inner(folder, Some(profile), Changes::default(), true)?, warning))
+        Ok((Self::start_inner(folder, Some(profile), Changes::default(), crate::Startup::Desktop)?, warning))
     }
 }
 

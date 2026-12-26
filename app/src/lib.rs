@@ -212,6 +212,14 @@ impl Drop for Session {
     }
 }
 
+#[derive(PartialEq)]
+enum Startup {
+    Library,
+    Desktop,
+    #[cfg(any(target_os = "android", test))]
+    Mobile,
+}
+
 impl Session {
     pub fn open(folder: &Path) -> Result<Self> {
         Self::start(folder, None, Changes::default())
@@ -222,18 +230,18 @@ impl Session {
     }
 
     fn start(folder: &Path, profile: Option<Profile>, recovery: Changes) -> Result<Self> {
-        Self::start_inner(folder, profile, recovery, false)
+        Self::start_inner(folder, profile, recovery, Startup::Library)
     }
 
-    fn start_inner(folder: &Path, mut profile: Option<Profile>, recovery: Changes, desktop: bool) -> Result<Self> {
-        // На ПК можно открыть файл до появления папки Music. Не помечать кэш
+    fn start_inner(folder: &Path, mut profile: Option<Profile>, recovery: Changes, startup: Startup) -> Result<Self> {
+        // В приложении можно открыть файл до появления папки Music. Не помечать кэш
         // пропавшим из-за недоступного диска.
-        let watch = desktop.then(library::watch).transpose();
+        let watch = (startup == Startup::Desktop).then(library::watch).transpose();
         let problem = watch.as_ref().err().map(|e| format!("Автообновление недоступно. {e}"));
         let watch = watch.unwrap_or(None);
         let (mut scan, readable) = match library::rescan(folder, &[], &[], &recovery, watch.as_ref()) {
             Ok(scan) => (scan, true),
-            Err(error) if desktop => {
+            Err(error) if startup != Startup::Library => {
                 let mut scan = library::Scan::default();
                 scan.issues.push(format!("Не удалось прочитать папку музыки\n{error}"));
                 (scan, false)
@@ -273,7 +281,7 @@ impl Session {
         if let Some(data) = &profile {
             data.note(&format!("Запуск · треков {available} · ошибок {}", scan.issues.len()), false, None);
         }
-        if tracks.is_empty() && !desktop {
+        if tracks.is_empty() && startup == Startup::Library {
             let mut message = String::from("Нет доступных треков");
             for issue in scan.issues {
                 message.push('\n');

@@ -46,7 +46,11 @@ pub extern "system" fn Java_ru_pereliv_blik_Native_open<'a>(
         } else {
             super::Profile::mobile(dir, Path::new(&backup.try_to_string(env)?), Path::new(&documents.try_to_string(env)?))?
         };
-        let mut player = Session::start(folder, Some(profile), changes)?;
+        let mut player = if backup.is_null() || !recovered.is_null() {
+            Session::start(folder, Some(profile), changes)?
+        } else {
+            Session::start_inner(folder, Some(profile), changes, super::Startup::Mobile)?
+        };
         // Громкостью музыки управляет Android. Стенд и демо остаются беззвучными.
         if audible { player.set_volume(1.0); }
         if let Some(message) = warning { player.issues.push(message); }
@@ -54,6 +58,26 @@ pub extern "system" fn Java_ru_pereliv_blik_Native_open<'a>(
         let count = player.tracks().len();
         SESSION.set(Some(player));
         Ok(count as i32)
+    }).resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ru_pereliv_blik_Native_supportsAudio<'a>(
+    mut env: EnvUnowned<'a>, _: JObject<'a>, extension: JString<'a>,
+) -> bool {
+    env.with_env(|env| -> Result<_, Failure> {
+        Ok(super::library::supported(&extension.try_to_string(env)?.to_ascii_lowercase()))
+    }).resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ru_pereliv_blik_Native_usesFile<'a>(
+    mut env: EnvUnowned<'a>, _: JObject<'a>, path: JString<'a>,
+) -> bool {
+    env.with_env(|env| -> Result<_, Failure> {
+        let path = path.try_to_string(env)?;
+        Ok(SESSION.with_borrow(|current| current.as_ref().is_some_and(|s|
+            s.tracks[s.available..].iter().any(|t| t.path == Path::new(&path)))))
     }).resolve::<ThrowRuntimeExAndDefault>()
 }
 

@@ -578,7 +578,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         outState.putBoolean("askingMusic", askingMusic)
         outState.putString("openAudio", openAudio?.toString())
         outState.putString("journalUri", journalUri?.toString())
-        if (restore != null) return
+        if (restore != null || !sourceLoaded) return
         outState.putString("query", query.text.toString())
         outState.putBoolean("adding", adding)
         outState.putBoolean("queue", showingQueue)
@@ -2757,7 +2757,8 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        restore = savedInstanceState
+        // До первой выдачи библиотеки выбор хранится только в настройках.
+        restore = savedInstanceState?.takeIf { it.containsKey("queue") }
         askingMusic = savedInstanceState?.getBoolean("askingMusic") == true
         openAudio = if (savedInstanceState == null) intent.takeIf { it.action == Intent.ACTION_VIEW }?.data
             else savedInstanceState.getString("openAudio")?.let(android.net.Uri::parse)
