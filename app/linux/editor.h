@@ -300,7 +300,7 @@ class TrackEditor final : public PanelDialog {
     // Ответы сети и преобразования приходят на разных потоках. Окно проверяем только на GUI.
     template<class F> Catalog::Done reply(F callback) {
         return [guard = QPointer<TrackEditor>(this), callback](QByteArray data, QString error) {
-            QMetaObject::invokeMethod(qApp, [guard, callback, data, error]() mutable {
+            QMetaObject::invokeMethod(qApp, [guard, callback = callback, data, error]() mutable {
                 if (guard) callback(data, error);
             });
         };

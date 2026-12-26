@@ -569,10 +569,38 @@ class Preferences final : public QWidget {
                 update();
             };
             editor->setAttribute(Qt::WA_DeleteOnClose);
+            if (w.motion) {
+                // Раскрываем область целиком, не сжимая поля и ползунки.
+                auto *clip=new QWidget;
+                auto *layout=new QVBoxLayout(clip);
+                layout->setContentsMargins(0,0,0,0);
+                layout->setSizeConstraint(QLayout::SetNoConstraint);
+                layout->addWidget(editor,0,Qt::AlignTop);
+                paletteBox->addWidget(clip);
+                connect(editor,&QObject::destroyed,clip,&QObject::deleteLater);
+                auto *reveal=new QVariantAnimation(clip);
+                reveal->setDuration(240);
+                reveal->setEasingCurve(pageCurve());
+                reveal->setStartValue(0);
+                editor->setMinimumHeight(editor->sizeHint().height());
+                reveal->setEndValue(editor->minimumHeight());
+                clip->setMaximumHeight(0);
+                connect(reveal,&QVariantAnimation::valueChanged,clip,[this,clip](QVariant height) {
+                    clip->setMaximumHeight(height.toInt());
+                    scroll.ensureWidgetVisible(clip,8,8);
+                });
+                connect(reveal,&QVariantAnimation::finished,editor,[this,clip,palette=editor.data()] {
+                    palette->setMinimumHeight(0);
+                    clip->setMaximumHeight(QWIDGETSIZE_MAX);
+                    scroll.ensureWidgetVisible(clip,8,8);
+                });
+                reveal->start(QAbstractAnimation::DeleteWhenStopped);
+                return;
+            }
             paletteBox->addWidget(editor);
         }
         editor->show();
-        QTimer::singleShot(0,this,[this]{ if (editor) scroll.ensureWidgetVisible(editor,8,8); });
+        QTimer::singleShot(0,editor,[this]{ if (editor) scroll.ensureWidgetVisible(editor,8,8); });
     }
     void sound() {
         row("animation","Перелив","Конец трека звучит вместе с началом следующего",

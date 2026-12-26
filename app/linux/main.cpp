@@ -1265,7 +1265,22 @@ class Window : public QWidget {
         }
         // Сетка и список делят кэш. В скрытой панели нет видимых строк.
         const int cells = grid.isHidden() ? 0 : (area.width()/width+2) * (area.height()/tiles.cellSize.height()+2);
-        tiles.cache.setMaxCost(cells + (wide ? height()/44+1 : 0) + (panel.isHidden() ? 0 : height()/order.height+2) + (drawer ? height()/52+3 : 0) + 1);
+        const int limit = cells + (wide ? height()/44+1 : 0) + (panel.isHidden() ? 0 : height()/order.height+2) + (drawer ? height()/52+3 : 0) + 1;
+        if (tiles.cache.totalCost() > limit) {
+            // После закрытия очереди её строки новее тех, что под ней. Перед
+            // сокращением LRU отмечаем видимые записи, не запрашивая их заново.
+            auto keep = [this](QListView &view, const auto &model, int step, int across) {
+                if (!view.isVisible()) return;
+                const int y = view.verticalScrollBar()->value();
+                const int end = qMin(model.rowCount(), ((y+view.viewport()->height()+step-1)/step)*across);
+                for (int i = y/step*across; i < end; ++i) tiles.cache.object(model.id(i));
+            };
+            keep(grid,tiles,cell.height(),qMax(1,area.width()/width));
+            keep(rows,order,order.height,1);
+            if (wide) for (int id : now.ids) tiles.cache.object(id);
+            tiles.cache.object(current);
+        }
+        tiles.cache.setMaxCost(limit);
     }
 
     void setRows(int height) {
@@ -2312,7 +2327,7 @@ class Window : public QWidget {
                                       Qt::BlockingQueuedConnection);
             auto *changes = write();
             auto error = changes ? QString{} : QString::fromUtf8(pereliv_error());
-            QMetaObject::invokeMethod(&worker, [this, guard, changes, resume, rows, error, success]() mutable {
+            QMetaObject::invokeMethod(&worker, [this, guard, changes, resume, rows = rows, error, success]() mutable {
                 BlikState state{};
                 bool refresh = false;
                 if (!blik_finish_edit(session, changes, resume, rows.data(), rows.size(), &state, &refresh))
@@ -2551,7 +2566,7 @@ class Window : public QWidget {
             auto bytes = file.read(limit + 1);
             if (file.error() != QFileDevice::NoError) return done(file.errorString());
             if (bytes.size() > limit) return done("Файл больше 64 МиБ");
-            QMetaObject::invokeMethod(&worker, [this, bytes, rows, done]() mutable {
+            QMetaObject::invokeMethod(&worker, [this, bytes, rows = rows, done]() mutable {
                 bool refresh = false;
                 const auto message = takeString(blik_import_collection(session, viewOf(bytes), rows.data(), rows.size(), &refresh));
                 requestLook(); // Темы могли сохраниться даже при ошибке списков.
@@ -3097,7 +3112,7 @@ class Window : public QWidget {
                 });
                 return;
             }
-            QMetaObject::invokeMethod(&worker, [this, result, rows]() mutable {
+            QMetaObject::invokeMethod(&worker, [this, result, rows = rows]() mutable {
                 BlikState state{};
                 bool refresh = false;
                 char *summary = blik_finish_drop(session, result, rows.data(), rows.size(), &state, &refresh);

@@ -159,12 +159,14 @@ class Drawer final : public QWidget {
             p.restore();
         }
     };
+    static constexpr int tabGap=4;
+    double tabStep() const { return (sheet.width()-26+tabGap)/3.; }
     void position() {
         const int span=qMin(388,width()-68);
         sheet.setGeometry(width()-qRound((span+12)*slide.currentValue().toDouble()),44,span,height()-56);
         for (int i=0;i<3;++i) {
-            const int x=13+(span-26)*i/3;
-            tabs[i].setGeometry(x,13,13+(span-26)*(i+1)/3-x,30);
+            const int left=qRound(tabStep()*i);
+            tabs[i].setGeometry(13+left,13,qRound(tabStep()*(i+1))-left-tabGap,30);
         }
         content.setGeometry(0,48,span,sheet.height()-48);
         playlists.setGeometry(content.rect().adjusted(8,9,-8,-8));
@@ -198,8 +200,8 @@ class Drawer final : public QWidget {
         p.drawRoundedRect(10,10,sheet.width()-20,36,10,10);
         line.setAlpha(30);
         p.setBrush(line);
-        p.drawRoundedRect(QRectF(13+marker.currentValue().toDouble()*(sheet.width()-26)/3.,13,
-                                  (sheet.width()-26)/3.,30),8,8);
+        p.drawRoundedRect(QRectF(13+marker.currentValue().toDouble()*tabStep(),13,
+                                  tabStep()-tabGap,30),8,8);
     }
     void mousePressEvent(QMouseEvent *e) override {
         if (!sheet.geometry().contains(e->pos())) w.sidebar.click();
