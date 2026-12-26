@@ -42,7 +42,7 @@ jobs:
 
       - name: Проверить движок и сессию
         run: |
-          cargo test --manifest-path engine/Cargo.toml --locked --lib
+          cargo test --manifest-path engine/Cargo.toml --locked --lib --bin pereliv-probe
           cargo test --manifest-path app/Cargo.toml --no-default-features --locked --lib
 
       - name: Собрать окно Qt

@@ -176,19 +176,29 @@ pub fn edit_copy_if(
     write(path, edit, Some(copy), false, None, &expected, &|| true)
 }
 
-fn write(
-    path: &Path, edit: &Edit, copy: Option<&Path>, settle: bool, sound: Option<Fingerprint>,
-    expected: &dyn Fn(&fs::Metadata) -> bool, active: &dyn Fn() -> bool,
-) -> Result<fs::Metadata, TagError> {
-    let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
-    let writer: fn(&Path, &Path, &Edit) -> Result<(), TagError> = match ext.as_str() {
+type Writer = fn(&Path, &Path, &Edit) -> Result<(), TagError>;
+
+fn writer_for(path: &Path) -> Option<Writer> {
+    Some(match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
         "flac" => write_flac,
         "mp3" => id3::write,
         "m4a" | "mp4" | "m4b" => mp4::write,
         "ogg" | "oga" | "opus" => ogg::write,
         "wav" | "aif" | "aiff" | "aifc" => riff::write,
-        _ => return Err(TagError::Unsupported),
-    };
+        _ => return None,
+    })
+}
+
+/// Проверяет поддержку формата, без обращения к файлу.
+pub fn supports_write(path: &Path) -> bool {
+    writer_for(path).is_some()
+}
+
+fn write(
+    path: &Path, edit: &Edit, copy: Option<&Path>, settle: bool, sound: Option<Fingerprint>,
+    expected: &dyn Fn(&fs::Metadata) -> bool, active: &dyn Fn() -> bool,
+) -> Result<fs::Metadata, TagError> {
+    let writer = writer_for(path).ok_or(TagError::Unsupported)?;
     // Копия рядом длиннее короткого имени: у пути на пределе системы она не создаётся, а ошибка была по-английски
     let aside = copy.map(Path::to_owned).or_else(|| {
         ASIDE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|dir| aside_path(dir, path))

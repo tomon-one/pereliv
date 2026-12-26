@@ -91,10 +91,11 @@ impl Sweep {
                 if !stamp.matches(&path) {
                     continue;
                 }
+                let can_write = write && tags::supports_write(&path);
                 let (gain, sound) = if let Some(gain) = known {
                     (gain, None)
                 } else {
-                    match loudness::analyze(&path, write && tags::settled(stamp.modified), &mut analyze_next) {
+                    match loudness::analyze(&path, can_write && tags::settled(stamp.modified), &mut analyze_next) {
                         Ok(Some((m, sound))) => (m.gain_db(), sound),
                         Ok(None) => break,
                         Err(error) => {
@@ -108,7 +109,7 @@ impl Sweep {
                 }
                 let mut update = Update { stamp, gain, write_later: false };
                 // На границе 0,5 дБ учитываем погрешность вычитания десятичных дробей.
-                if write && tagged.is_none_or(|db| (db - gain).abs() > 0.5 + 1e-9) {
+                if can_write && tagged.is_none_or(|db| (db - gain).abs() > 0.5 + 1e-9) {
                     // Движок может применить замер, пока проверяется копия с тегом.
                     if known.is_none() && send.send((index, update)).is_err() {
                         break;

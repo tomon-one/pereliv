@@ -114,7 +114,8 @@ impl Reader {
         Self::open_file(path, false)
     }
 
-    pub(crate) fn open_metadata(path: &Path) -> Result<Reader, ReadError> {
+    /// В отличие от обычного воспроизведения запрашивает и метаданные ZVELL.
+    pub fn open_metadata(path: &Path) -> Result<Reader, ReadError> {
         Self::open_file(path, true)
     }
 

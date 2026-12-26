@@ -919,6 +919,33 @@ fn background_gain_survives_restart_and_file_replacement() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn replay_gain_measures_read_only_formats_once() -> Result<()> {
+    use std::{fs, time::SystemTime};
+    let dir = std::env::temp_dir().join(format!("gain-{}", fastrand::u64(..)));
+    fs::create_dir(&dir)?;
+    let zvell = dir.join("tag.ZvElL");
+    fs::write(&zvell, include_bytes!("../../engine/tests/data/replaygain.zvell"))?;
+    let caf = dir.join("silence.caf");
+    assert!(std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-nostdin", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo:d=0.5",
+            "-threads", "1", "-c:a", "pcm_s16le"])
+        .arg(&caf).status()?.success());
+    for path in [zvell, caf] {
+        fs::File::open(&path)?.set_modified(SystemTime::now() - Duration::from_secs(60))?;
+        let track = library::outside(&path)?;
+        let sweep = leveling::Sweep::start(std::slice::from_ref(&track), &Queue::library(1), None, true).unwrap();
+        let updates: Vec<_> = sweep.results.iter().collect();
+        assert_eq!(updates.len(), 1, "{}", path.display());
+        let (index, update) = updates[0];
+        assert_eq!((index, update.gain, update.write_later), (0, 0.0, false));
+        assert!(update.stamp == track.stamp && track.stamp.matches(&path));
+        fs::remove_file(path)?;
+    }
+    fs::remove_dir(dir)?;
+    Ok(())
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "Нужна изолированная тестовая ALSA"]

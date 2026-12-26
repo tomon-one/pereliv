@@ -155,7 +155,7 @@ fn measure(o: &Options) {
     println!("LUFS | пик дБ | поправка | из тега | разница | время | файл");
     for path in &o.files {
         let started = Instant::now();
-        let tag = pereliv_engine::decode::Reader::open(path).ok().and_then(|r| r.tag_gain_db);
+        let tag = pereliv_engine::decode::Reader::open_metadata(path).ok().and_then(|r| r.tag_gain_db);
         match loudness::measure(path) {
             Ok(m) => {
                 let gain = m.gain_db();
@@ -177,11 +177,19 @@ fn measure(o: &Options) {
 }
 
 fn gain_for(path: &Path) -> Option<(f64, &'static str)> {
-    let reader = pereliv_engine::decode::Reader::open(path).ok()?;
-    match reader.tag_gain_db {
+    let tag = pereliv_engine::decode::Reader::open_metadata(path).ok()?.tag_gain_db;
+    match tag {
         Some(db) => Some((db, "тег")),
         None => Some((loudness::measure(path).ok()?.gain_db(), "замер")),
     }
+}
+
+#[cfg(all(test, feature = "zvell"))]
+#[test]
+fn zvell_gain_comes_from_metadata() {
+    // Один кадр тишины дал бы 0 дБ при замере.
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/replaygain.zvell");
+    assert_eq!(gain_for(&path), Some((-4.25, "тег")));
 }
 
 fn tail_start(path: &Path, tail: Option<f64>) -> f64 {
