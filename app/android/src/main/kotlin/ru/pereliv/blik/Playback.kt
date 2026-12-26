@@ -322,7 +322,8 @@ class Playback : Service() {
         if (direct != null) {
             val file = File(direct).canonicalFile
             if (file.toPath().startsWith(Environment.getExternalStorageDirectory().canonicalFile.toPath())
-                && file.isFile && file.canRead()) return file
+                && file.isFile && file.canRead()
+                && (uri.scheme == "file" || Native.supportsAudio(file.extension))) return file
         }
         check(uri.scheme == "content") { "Файл недоступен" }
         // У стороннего поставщика нет общего пути. Сохраняем отдельную копию для очереди.
@@ -333,15 +334,24 @@ class Playback : Service() {
         val extension = name?.let { File(it).extension }.orEmpty().ifEmpty {
             android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(contentResolver.getType(uri)).orEmpty()
         }
-        check(Native.supportsAudio(extension)) { "Неизвестный формат трека" }
-        val copy = File.createTempFile("opened-", ".$extension", cacheDir)
-        try {
-            val input = contentResolver.openInputStream(uri) ?: error("Файл недоступен")
-            input.use { stream -> copy.outputStream().use { stream.copyTo(it) } }
-            return copy
-        } catch (e: Exception) {
-            copy.delete()
-            throw e
+        val input = contentResolver.openInputStream(uri) ?: error("Файл недоступен")
+        return input.buffered().use { stream ->
+            // Поставщик может отдать ZVELL без расширения и с типом application/octet-stream.
+            val suffix = if (Native.supportsAudio(extension)) extension else {
+                stream.mark(4)
+                val zvell = "ZVLG".all { stream.read() == it.code }
+                stream.reset()
+                check(zvell && Native.supportsAudio("zvell")) { "Неизвестный формат трека" }
+                "zvell"
+            }
+            val copy = File.createTempFile("opened-", ".$suffix", cacheDir)
+            try {
+                copy.outputStream().use { stream.copyTo(it) }
+                copy
+            } catch (e: Exception) {
+                copy.delete()
+                throw e
+            }
         }
     }
 

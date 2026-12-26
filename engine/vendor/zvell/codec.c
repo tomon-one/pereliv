@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: Apache-2.0 */
 #include "zvell.h"
 
 #include <limits.h>
@@ -456,6 +455,17 @@ static int quantize(const double *filter, const uint8_t *codes, plan *p,
 static void fit_lpc(const int32_t *data, unsigned n, plan *plans, unsigned order)
 {
     enum { CHUNK = 64, TAPER = 256 };
+#if defined(__aarch64__) && defined(__ARM_NEON)
+    /* Squared offsets are exact multiples of 1/4096. Mirror for 1-t. */
+    _Static_assert(CHUNK == 64, "LPC weight table");
+    static const double square[CHUNK + 1] = {
+#define SQ(i) ((double)(i) * (i) / (CHUNK * CHUNK))
+#define ROW(i) SQ(i), SQ(i+1), SQ(i+2), SQ(i+3), SQ(i+4), SQ(i+5), SQ(i+6), SQ(i+7)
+        ROW(0), ROW(8), ROW(16), ROW(24), ROW(32), ROW(40), ROW(48), ROW(56), SQ(64)
+#undef ROW
+#undef SQ
+    };
+#endif
     double weight[ZVELL_BLOCK / CHUNK + 2];
     unsigned chunks = (n + CHUNK - 1) / CHUNK;
     double total = 0;
@@ -489,8 +499,12 @@ static void fit_lpc(const int32_t *data, unsigned n, plan *plans, unsigned order
         double before = weight[j - 1] - weight[j];
         double after = weight[j + 1] - weight[j];
         for (unsigned i = 0; i < count; ++i) {
+#if defined(__aarch64__) && defined(__ARM_NEON)
+            double scale = weight[j] + 0.5 * (square[CHUNK - i] * before + square[i] * after);
+#else
             double t = (double)i / CHUNK;
             double scale = weight[j] + 0.5 * ((1 - t) * (1 - t) * before + t * t * after);
+#endif
             window[LPC + i] = data[start + i] * scale;
         }
         if (start < TAPER || start + count + TAPER > n) {
@@ -502,12 +516,24 @@ static void fit_lpc(const int32_t *data, unsigned n, plan *plans, unsigned order
             }
         }
 #if defined(__aarch64__) && defined(__ARM_NEON)
-        /* Keep adjacent lag sums in pairs. Separate the zero lag so
-           the odd element does not break vectorization of the others. */
+        /* Group four samples to reuse overlapping loads across delay pairs.
+           Keep the addition order within each correlation unchanged. */
         float64x2_t sums[LPC / 2];
         for (unsigned j = 0; j < order / 2; ++j)
             sums[j] = vld1q_f64(reversed + 2 * j);
-        for (unsigned i = LPC; i < LPC + count; ++i) {
+        unsigned i = LPC;
+        for (; i + 4 <= LPC + count; i += 4) {
+            for (unsigned k = 0; k < 4; ++k)
+                reversed[order] += window[i + k] * window[i + k];
+            for (unsigned j = 0; j < order / 2; ++j) {
+                sums[j] += vld1q_f64(window + i - order + 2 * j) * window[i];
+                sums[j] += vld1q_f64(window + i - order + 2 * j + 1) * window[i + 1];
+                sums[j] += vld1q_f64(window + i - order + 2 * j + 2) * window[i + 2];
+                sums[j] += vld1q_f64(window + i - order + 2 * j + 3) * window[i + 3];
+            }
+        }
+        for (; i < LPC + count; ++i) {
+            reversed[order] += window[i] * window[i];
             for (unsigned j = 0; j < order / 2; ++j) {
                 float64x2_t x = vld1q_f64(window + i - order + 2 * j);
                 sums[j] += x * window[i];
@@ -515,8 +541,6 @@ static void fit_lpc(const int32_t *data, unsigned n, plan *plans, unsigned order
         }
         for (unsigned j = 0; j < order / 2; ++j)
             vst1q_f64(reversed + 2 * j, sums[j]);
-        for (unsigned i = LPC; i < LPC + count; ++i)
-            reversed[order] += window[i] * window[i];
 #else
         for (unsigned i = LPC; i < LPC + count; ++i)
             for (unsigned lag = 0; lag <= order; ++lag)
@@ -599,12 +623,36 @@ INLINE void subtract_filter(int32_t *restrict delta, const int32_t *data, unsign
     memcpy(delta, data, order * sizeof *delta);
     difference(delta, order);
     if (bits + 1 + p->shift <= 32) {
+#if defined(__AVX2__)
+        /* Reuse each tap across eight AVX2 vectors. For a short tail,
+           repeat the last full batch. Input and output never overlap. */
+        enum { BATCH = 64 };
+        _Static_assert(GROUP >= LPC + BATCH, "one full batch after LPC warmup");
+        for (unsigned i = order; i < n; i += BATCH) {
+            if (n - i < BATCH)
+                i = n - BATCH;
+            uint32_t sums[BATCH] = {0};
+            for (unsigned j = 0; j < order; ++j) {
+                uint32_t c = (uint32_t)p->coefficients[j];
+                for (unsigned k = 0; k < BATCH; ++k)
+                    sums[k] += (uint32_t)data[i - order + j + k] * c;
+            }
+            for (unsigned k = 0; k < BATCH; ++k) {
+                uint32_t prediction = (sums[k] + rounding) >> p->shift;
+                delta[i + k] = wrap((uint32_t)data[i + k] - prediction, bits);
+            }
+        }
+#else
+#if defined(__clang__) && defined(__aarch64__)
+#pragma clang loop vectorize_width(4) interleave_count(4)
+#endif
         for (unsigned i = order; i < n; ++i) {
             uint32_t sum = rounding;
             for (unsigned j = 0; j < order; ++j)
                 sum += (uint32_t)data[i - order + j] * (uint32_t)p->coefficients[j];
             delta[i] = wrap((uint32_t)data[i] - (sum >> p->shift), bits);
         }
+#endif
         return;
     }
     unsigned i = order;
@@ -630,6 +678,10 @@ INLINE void subtract_filter(int32_t *restrict delta, const int32_t *data, unsign
         _mm256_storeu_si256((__m256i *)(delta + i), _mm256_sub_epi32(r, sign));
     }
 #endif
+#if defined(__clang__) && defined(__aarch64__)
+    /* Keep independent 64-bit predictions in flight for 24-bit input. */
+#pragma clang loop vectorize_width(2) interleave_count(4)
+#endif
     for (; i < n; ++i) {
         int64_t sum = 0;
         for (unsigned j = 0; j < order; ++j)
@@ -638,6 +690,50 @@ INLINE void subtract_filter(int32_t *restrict delta, const int32_t *data, unsign
         delta[i] = wrap((uint32_t)data[i] - prediction, bits);
     }
 }
+
+#if defined(__aarch64__) && defined(__ARM_NEON)
+/* Most 16-bit side channels also fit signed halfwords. Pack the history
+   into the idle scratch plane only for prediction, keeping 17-bit errors. */
+static int subtract_narrow(int32_t *restrict out, const int32_t *data, unsigned n,
+                           const plan *p, unsigned char *restrict scratch)
+{
+    enum { BATCH = 32 };
+    _Static_assert(GROUP >= LPC + BATCH, "one full batch after LPC warmup");
+    uint32_t range = 0;
+    for (unsigned i = 0; i < n; ++i) {
+        range |= (uint32_t)data[i] + 32768;
+        int16_t sample = (int16_t)data[i];
+        memcpy(scratch + 2 * i, &sample, sizeof sample);
+    }
+    if (range > 65535)
+        return 0;
+    unsigned order = p->order;
+    memcpy(out, data, order * sizeof *out);
+    difference(out, order);
+    int32x4_t shift = vdupq_n_s32(-(int)p->shift);
+    for (unsigned i = order; i < n; i += BATCH) {
+        if (n - i < BATCH)
+            i = n - BATCH;
+        int32x4_t sums[BATCH / 4] = {0};
+        for (unsigned j = 0; j < order; ++j) {
+            int16_t c = (int16_t)p->coefficients[j];
+            for (unsigned k = 0; k < BATCH / 4; k += 2) {
+                int16x8_t x;
+                memcpy(&x, scratch + 2 * (i - order + j + 4 * k), sizeof x);
+                sums[k] = vmlal_n_s16(sums[k], vget_low_s16(x), c);
+                sums[k + 1] = vmlal_high_n_s16(sums[k + 1], x, c);
+            }
+        }
+        /* Rounding and the final wrap need at most 17 + 15 low bits. */
+        for (unsigned k = 0; k < BATCH / 4; ++k) {
+            int32x4_t x = vld1q_s32(data + i + 4 * k);
+            int32x4_t d = vsubq_s32(x, vrshlq_s32(sums[k], shift));
+            vst1q_s32(out + i + 4 * k, vshrq_n_s32(vshlq_n_s32(d, 15), 15));
+        }
+    }
+    return 1;
+}
+#endif
 
 /* Constant tap counts let the compiler unroll the hot loops on both targets. */
 static void subtract_lpc(int32_t *delta, const int32_t *data, unsigned n,
@@ -858,12 +954,15 @@ static void restore_v1(int32_t *data, unsigned n, const int32_t *coefficients, u
 /* Split groups store fixed-width remainders first, then unary quotients.
    Up to 56 bits fit even in an unaligned 64-bit load. With MAX_LOW bits
    even a quotient of 55 fits in RESIDUAL_BITS after reconstruction. */
-static unsigned group_cost(const int32_t *data, unsigned n, uint8_t *code)
+/* Keep folded residuals in a spare plane for the quotient passes. */
+static unsigned group_cost(const int32_t *data, unsigned n, uint8_t *code,
+                           uint32_t *restrict symbols)
 {
     uint64_t sum = 0;
     uint32_t mask = 0;
     for (unsigned i = 0; i < n; ++i) {
         uint32_t u = fold(data[i]);
+        symbols[i] = u;
         mask |= u;
         sum += u;
     }
@@ -880,9 +979,9 @@ static unsigned group_cost(const int32_t *data, unsigned n, uint8_t *code)
     unsigned quotients[3] = {0};
     int all_split = center <= MAX_LOW && (mask >> first) < UNARY_BITS;
     if (all_split) {
-        /* All three candidates use ordinary unary quotients. Fold once. */
+        /* All three candidates use ordinary unary quotients. */
         for (unsigned i = 0; i < n; ++i) {
-            unsigned q = fold(data[i]) >> first;
+            unsigned q = symbols[i] >> first;
             quotients[0] += q;
             quotients[1] += q >> 1;
             quotients[2] += q >> 2;
@@ -895,7 +994,7 @@ static unsigned group_cost(const int32_t *data, unsigned n, uint8_t *code)
             cost = n * (k + 1) + quotients[k - first];
         } else {
             for (unsigned i = 0; i < n; ++i) {
-                unsigned q = fold(data[i]) >> k;
+                unsigned q = symbols[i] >> k;
                 cost += (split || q < ESCAPE) ? q + 1 + k : ESCAPE + RESIDUAL_BITS;
             }
         }
@@ -907,18 +1006,19 @@ static unsigned group_cost(const int32_t *data, unsigned n, uint8_t *code)
     return (best + 7) / 8;
 }
 
-static void score(plan *trial, const int32_t *delta, unsigned n, plan *best)
+static void score(plan *trial, const int32_t *delta, unsigned n, plan *best, int32_t *scratch)
 {
+    uint32_t *symbols = (uint32_t *)scratch;
     for (unsigned i = 0; i < n; i += GROUP) {
         unsigned count = n - i < GROUP ? n - i : GROUP;
-        unsigned bytes = group_cost(delta + i, count, &trial->code[i / GROUP]);
+        unsigned bytes = group_cost(delta + i, count, &trial->code[i / GROUP], symbols);
         trial->bytes[i / GROUP] = (uint16_t)bytes;
         if (!i && trial->order > MAX_ORDER) {
             /* The first differences before LPC starts can be much larger. */
             unsigned warmup = trial->order;
             uint8_t code;
-            unsigned tail = group_cost(delta + warmup, count - warmup, &code);
-            unsigned separate = 1 + group_cost(delta, warmup, &trial->code[GROUPS]) + tail;
+            unsigned tail = group_cost(delta + warmup, count - warmup, &code, symbols);
+            unsigned separate = 1 + group_cost(delta, warmup, &trial->code[GROUPS], symbols) + tail;
             if (separate < bytes) {
                 trial->bytes[0] = (uint16_t)tail;
                 trial->warmup = warmup;
@@ -947,7 +1047,11 @@ static plan choose_plan(const int32_t *samples, int32_t *residual, int32_t *delt
         /* Rank orders by estimated residual variance, penalizing the header.
            12 approximates 16 ln(2) for the first-order rate correction. */
         plan filters[LPC / 8] = {0};
-        fit_lpc(samples, n, filters, LPC);
+        /* Limit the 24-bit fit to a centered window. Prediction and
+           scoring still cover the entire block, including both edges. */
+        enum { FIT_LIMIT = 3072 };
+        unsigned count = bits == 24 && n > FIT_LIMIT ? FIT_LIMIT : n;
+        fit_lpc(samples + (n - count) / 2, count, filters, LPC);
         plan candidate = {0};
         double best_price = 0;
         for (unsigned j = 0; j < LPC / 8; ++j) {
@@ -962,13 +1066,16 @@ static plan choose_plan(const int32_t *samples, int32_t *residual, int32_t *delt
         }
         if (candidate.order) {
             candidate.cost = filter_cost(&candidate);
-            subtract_lpc(residual, samples, n, &candidate, bits);
+#if defined(__aarch64__) && defined(__ARM_NEON)
+            if (bits != 16 || !subtract_narrow(residual, samples, n, &candidate, (unsigned char *)delta))
+#endif
+                subtract_lpc(residual, samples, n, &candidate, bits);
         } else {
             memcpy(residual, samples, n * sizeof *residual);
             difference(residual, n);
             candidate.order = 1;
         }
-        score(&candidate, residual, n, &best);
+        score(&candidate, residual, n, &best, delta);
         return best;
     }
     memcpy(delta, samples, n * sizeof *delta);
@@ -976,7 +1083,7 @@ static plan choose_plan(const int32_t *samples, int32_t *residual, int32_t *delt
         plan trial = {.order = order};
         if (order)
             difference(delta, n);
-        score(&trial, delta, n, &best);
+        score(&trial, delta, n, &best, residual);
         if (!best.cost)
             break;
     }
@@ -998,9 +1105,44 @@ static unsigned group_end(unsigned start, unsigned n, unsigned warmup, unsigned 
 static double product(const int32_t *a, const int32_t *b, unsigned n)
 {
     int64_t total = 0;
-    for (unsigned i = 0; i < n; ++i)
+    unsigned i = 0;
+#if defined(__AVX2__) && defined(__x86_64__)
+    /* VPMULDQ widens only even lanes. Accumulate both halves in 64 bits. */
+    __m256i sums = _mm256_setzero_si256();
+    for (; i + 8 <= n; i += 8) {
+        __m256i x = _mm256_loadu_si256((const __m256i *)(a + i));
+        __m256i y = _mm256_loadu_si256((const __m256i *)(b + i));
+        __m256i even = _mm256_mul_epi32(x, y);
+        __m256i odd = _mm256_mul_epi32(_mm256_srli_epi64(x, 32), _mm256_srli_epi64(y, 32));
+        sums = _mm256_add_epi64(sums, _mm256_add_epi64(even, odd));
+    }
+    __m128i pair = _mm_add_epi64(_mm256_castsi256_si128(sums), _mm256_extracti128_si256(sums, 1));
+    total = _mm_cvtsi128_si64(pair) + _mm_extract_epi64(pair, 1);
+#endif
+    for (; i < n; ++i)
         total += (int64_t)a[i] * b[i];
     return (double)total;
+}
+
+enum { LOCAL_TAPS = 8 };
+_Static_assert(TAPS == LOCAL_TAPS + 1, "shared correlation width");
+
+/* Accumulate eight delays in one pass. Only the local filter may read
+   history from a previous slice. Callers supply at least eight samples. */
+static void add_corr(double *corr, double weight, const int32_t *x, unsigned n, int history)
+{
+    unsigned start = history ? 0 : LOCAL_TAPS;
+    int64_t taps[LOCAL_TAPS] = {0};
+    for (unsigned i = 0; i < start; ++i)
+        for (unsigned k = 0; k < i; ++k)
+            taps[LOCAL_TAPS - 1 - k] += (int64_t)x[i] * x[i - 1 - k];
+    for (unsigned i = start; i < n; ++i) {
+        const int32_t *prev = x + i - LOCAL_TAPS;
+        for (unsigned k = 0; k < LOCAL_TAPS; ++k)
+            taps[k] += (int64_t)x[i] * prev[k];
+    }
+    for (unsigned k = 0; k < LOCAL_TAPS; ++k)
+        corr[LOCAL_TAPS - k] += taps[k] * weight;
 }
 
 /* Each diagonal of the normal matrix is one weighted autocorrelation. */
@@ -1050,16 +1192,18 @@ INLINE void apply_cross(int32_t *restrict target, const int32_t *ref, unsigned n
         unsigned end = start + GROUP < n - RADIUS ? start + GROUP : n - RADIUS;
         unsigned i = first;
 #if defined(__aarch64__) && defined(__ARM_NEON)
-        if (decode) {
+        {
             /* Two groups of four outputs share the middle samples of
                the nine-tap filter. Align the sign as in restore_lpc. */
             _Static_assert(TAPS == 9, "cross filter width");
             unsigned sign = 31 - bits;
+            /* For encoding, -floor((s+32)/64) = floor((31-s)/64). */
+            uint32_t bias = (decode ? 32u : 31u) << (sign - 6);
             uint32_t w[TAPS];
             for (unsigned j = 0; j < TAPS; ++j)
-                w[j] = (uint32_t)weights[j] << (sign - 6);
+                w[j] = (decode ? (uint32_t)weights[j] : -(uint32_t)weights[j]) << (sign - 6);
             for (; i + 8 <= end; i += 8) {
-                uint32x4_t lo = vdupq_n_u32(1u << (sign - 1)), hi = lo;
+                uint32x4_t lo = vdupq_n_u32(bias), hi = lo;
                 const uint32_t *x = (const uint32_t *)(ref + i - RADIUS);
                 for (unsigned k = 0; k < 8; k += 4) {
                     uint32x4_t a = vld1q_u32(x + k), b = vld1q_u32(x + k + 4), c = vld1q_u32(x + k + 8);
@@ -1103,14 +1247,20 @@ typedef struct {
 } cross_plan;
 
 static unsigned try_cross(const int32_t *data[2], const plan *p[2],
-                          unsigned n, unsigned bits, int32_t *scratch, cross_plan *result)
+                          unsigned n, unsigned bits, int32_t *filtered[2],
+                          int32_t *temp, cross_plan *result)
 {
     if (p[0]->order <= MAX_ORDER || p[1]->order <= MAX_ORDER)
         return 0;
-    /* Normalize by the target energy on each slice. A small contribution
-       from the reference bounds its influence when the target goes quiet. */
+    /* Fit on a subset of slices, then score every group. A small contribution
+       from the reference limits its influence on quiet target slices. */
     double cross[2][TAPS] = {{0}}, corr[2][TAPS] = {{0}};
-    for (unsigned start = LPC, end; start < n; start = end) {
+#if defined(__aarch64__) && defined(__ARM_NEON)
+    enum { STRIDE = 3 };
+#else
+    enum { STRIDE = 2 };
+#endif
+    for (unsigned start = LPC, end; start < n; start = end + (STRIDE - 1) * SLICE) {
         end = group_end(start, n, 0, SLICE);
         unsigned count = end - start;
         if (count < TAPS)
@@ -1121,10 +1271,8 @@ static unsigned try_cross(const int32_t *data[2], const plan *p[2],
         double w1 = 1 / (1 + xx + yy / 256);
         corr[0][0] += w0 * xx;
         corr[1][0] += w1 * yy;
-        for (unsigned lag = 1; lag < TAPS; ++lag) {
-            corr[0][lag] += w0 * product(x, x + lag, count - lag);
-            corr[1][lag] += w1 * product(y, y + lag, count - lag);
-        }
+        add_corr(corr[0], w0, x, count, 0);
+        add_corr(corr[1], w1, y, count, 0);
         for (unsigned j = 0; j < TAPS; ++j) {
             unsigned a = j > RADIUS ? j - RADIUS : 0;
             unsigned b = j < RADIUS ? RADIUS - j : 0;
@@ -1140,14 +1288,15 @@ static unsigned try_cross(const int32_t *data[2], const plan *p[2],
         if (!fit_cross(corr[ref], cross[ref], ref, weights))
             continue;
         /* The Q6 projection estimates the energy saved over normalized
-           slices. With 128 samples per slice, 48 predicts about 69 bits,
+           slices. Scale the threshold with the sampling density,
            leaving some slack below the 80-bit header for group selection. */
         double gain = 0;
         for (unsigned j = 0; j < TAPS; ++j)
             gain += weights[j] * cross[ref][ref ? TAPS - 1 - j : j];
-        if (gain < 48)
+        if (gain < 48 / STRIDE)
             continue;
         unsigned target = 1 - ref;
+        int32_t *scratch = filtered[ref];
         memcpy(scratch, data[target], n * sizeof *scratch);
         apply_cross(scratch, data[ref], n, bits, weights, 255, 0);
         const plan *trial = p[target];
@@ -1159,7 +1308,7 @@ static unsigned try_cross(const int32_t *data[2], const plan *p[2],
             unsigned start = g ? g * GROUP : trial->warmup;
             unsigned end = group_end(start, n, 0, GROUP);
             uint8_t code;
-            unsigned cost = group_cost(scratch + start, end - start, &code);
+            unsigned cost = group_cost(scratch + start, end - start, &code, (uint32_t *)temp);
             if (cost < trial->bytes[g]) {
                 codes[g] = code;
                 mask |= 1u << g;
@@ -1180,7 +1329,7 @@ static unsigned try_cross(const int32_t *data[2], const plan *p[2],
 /* rANS codes the high part of a folded residual. Each row is a 12-bit
    cumulative distribution for a mean of 4.5, 5.5, 6.5 or 7.5. The last
    symbol carries a literal for outliers, including large LPC warmups. */
-enum { LOCAL = 64, LOCAL_TAPS = 8, ANS = 128, ANS_GROUP_V4 = 256, ANS_BITS = 12, LITERAL = 31,
+enum { LOCAL = 64, ANS = 128, ANS_GROUP_V4 = 256, ANS_BITS = 12, LITERAL = 31,
        STATE_BITS = 44, TAP_PREFIX = 2 * STATE_BITS / 8 };
 static const uint16_t cumulative[4][LITERAL + 2] = {
     {0, 600, 1169, 1693, 2165, 2578, 2929, 3219, 3451, 3633, 3771,
@@ -1197,46 +1346,156 @@ static const uint16_t cumulative[4][LITERAL + 2] = {
      4003, 4024, 4040, 4053, 4062, 4070, 4076, 4080, 4083, 4086, 4096}
 };
 
+#if (defined(__aarch64__) && defined(__clang__)) || \
+    (defined(__x86_64__) && (defined(__clang__) || __GNUC__ >= 16))
+#define ZVELL_ANS_TABLE 1
+/* After normalization 0 < x < f * 2^40 and f <= 600. Rounding 2^64/f
+   up adds less than x/2^64 < 1/f to x/f, preserving its integer part.
+   For f=1 the high product with UINT64_MAX gives x-1. Add the missing
+   (4096-1) to the bias. Keep the decoder's CDF as the single source. */
+typedef struct {
+    uint64_t reciprocal;
+    uint16_t bias, scale, freq, shift_bias;
+} ans_step;
+
+/* ANS_BITS - 1 - floor(log2(f)), for the nonzero frequencies below 4096.
+   Use integer constant expressions so GCC can build the table in C11. */
+#define SHIFT_BIAS(f) (ANS_BITS - 1 - ((f) >= 2) - ((f) >= 4) - ((f) >= 8) - ((f) >= 16) \
+                       - ((f) >= 32) - ((f) >= 64) - ((f) >= 128) - ((f) >= 256) \
+                       - ((f) >= 512) - ((f) >= 1024) - ((f) >= 2048))
+#define STEP(lo, f) {UINT64_MAX / (f) + ((f) > 1), (lo) + ((f) == 1 ? (1 << ANS_BITS) - 1 : 0), \
+                     (1 << ANS_BITS) - (f), (f), SHIFT_BIAS(f)}
+#define ENTRY(r, q) STEP(cumulative[r][q], cumulative[r][(q) + 1] - cumulative[r][q])
+#define FOUR(r, q) ENTRY(r, q), ENTRY(r, q+1), ENTRY(r, q+2), ENTRY(r, q+3)
+#define ROW(r) {FOUR(r, 0), FOUR(r, 4), FOUR(r, 8), FOUR(r, 12), FOUR(r, 16), FOUR(r, 20), FOUR(r, 24), FOUR(r, 28)}
+static const ans_step ans_steps[4][LITERAL + 1] = {ROW(0), ROW(1), ROW(2), ROW(3)};
+#undef ENTRY
+#if defined(__aarch64__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+#define ZVELL_ANS_SHORT 128u
+_Static_assert(4 * (RESIDUAL_BITS - 2) <= ZVELL_ANS_SHORT, "scale flag");
+_Static_assert(STATE_BITS == 44 && ANS_BITS == 12, "normalization table");
+/* For k = 8m + r the guaranteed output shift is 8m + d. The
+   extra-byte threshold is f << (40 - k + 8m + d). Its low 33 bits
+   are zero, so store its top 19 bits and d in one word per symbol.
+   The 32 rows repeat for larger k. Only the encoder uses this table. */
+#define EXTRA(f, r) (((r) + SHIFT_BIAS(f)) & ~7u)
+#define BOUND(f, r) (((uint32_t)(f) << (15 + EXTRA(f, r) - (r))) | EXTRA(f, r))
+#define ENTRY(p, q) BOUND(cumulative[(p) & 3][(q) + 1] - cumulative[(p) & 3][q], (p) >> 2)
+#define MODELS(p) ROW(p), ROW(p+1), ROW(p+2), ROW(p+3)
+static const uint32_t ans_bounds[32][LITERAL + 1] = {
+    MODELS(0), MODELS(4), MODELS(8), MODELS(12),
+    MODELS(16), MODELS(20), MODELS(24), MODELS(28)
+};
+#undef MODELS
+#undef ENTRY
+#undef BOUND
+#undef EXTRA
+#endif
+#undef ROW
+#undef FOUR
+#undef STEP
+#undef SHIFT_BIAS
+#endif
+
+#ifdef ZVELL_ANS_TABLE
+INLINE uint64_t ans_next(uint64_t state, const ans_step *step)
+{
+    uint64_t quotient = (uint64_t)((__uint128_t)state * step->reciprocal >> 64);
+    return state + step->bias + quotient * step->scale;
+}
+#endif
+
 static unsigned tap_prefix(unsigned bytes)
 {
     return bytes < TAP_PREFIX ? bytes : TAP_PREFIX;
 }
 
 /* Symbol costs in 1/256 bits, rounded from 256 * (12 - log2(frequency))
-   using the cumulative tables above. The literal also carries 29 raw bits. */
-static const int16_t symbol_cost[4][LITERAL + 1] = {
-    {709, 729, 759, 798, 847, 907, 978, 1060, 1150, 1252, 1367, 1487, 1627, 1759, 1914, 2072,
-     2260, 2478, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072},
-    {782, 797, 818, 846, 880, 921, 970, 1025, 1087, 1158, 1234, 1316, 1410, 1508, 1613, 1719,
-     1841, 1966, 2072, 2222, 2410, 2478, 2560, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072, 3072},
-    {842, 855, 870, 893, 917, 949, 983, 1024, 1068, 1121, 1175, 1234, 1304, 1371, 1454, 1530,
-     1613, 1710, 1804, 1898, 2004, 2097, 2222, 2353, 2478, 2560, 2666, 2816, 2816, 3072, 3072, 2560},
-    {895, 904, 918, 935, 955, 978, 1006, 1036, 1072, 1108, 1152, 1198, 1250, 1301, 1360, 1423,
-     1482, 1560, 1627, 1700, 1792, 1869, 1948, 2048, 2125, 2260, 2304, 2410, 2560, 2666, 2666, 2222},
-};
+   for the four cumulative rows. Name each constant so the packed table
+   below is an integer constant expression even on C11 compilers. */
+#define COSTS(q, a, b, c, d) enum { price0_##q = a, price1_##q = b, price2_##q = c, price3_##q = d }
+COSTS( 0,  709,  782,  842,  895);
+COSTS( 1,  729,  797,  855,  904);
+COSTS( 2,  759,  818,  870,  918);
+COSTS( 3,  798,  846,  893,  935);
+COSTS( 4,  847,  880,  917,  955);
+COSTS( 5,  907,  921,  949,  978);
+COSTS( 6,  978,  970,  983, 1006);
+COSTS( 7, 1060, 1025, 1024, 1036);
+COSTS( 8, 1150, 1087, 1068, 1072);
+COSTS( 9, 1252, 1158, 1121, 1108);
+COSTS(10, 1367, 1234, 1175, 1152);
+COSTS(11, 1487, 1316, 1234, 1198);
+COSTS(12, 1627, 1410, 1304, 1250);
+COSTS(13, 1759, 1508, 1371, 1301);
+COSTS(14, 1914, 1613, 1454, 1360);
+COSTS(15, 2072, 1719, 1530, 1423);
+COSTS(16, 2260, 1841, 1613, 1482);
+COSTS(17, 2478, 1966, 1710, 1560);
+COSTS(18, 3072, 2072, 1804, 1627);
+COSTS(19, 3072, 2222, 1898, 1700);
+COSTS(20, 3072, 2410, 2004, 1792);
+COSTS(21, 3072, 2478, 2097, 1869);
+COSTS(22, 3072, 2560, 2222, 1948);
+COSTS(23, 3072, 3072, 2353, 2048);
+COSTS(24, 3072, 3072, 2478, 2125);
+COSTS(25, 3072, 3072, 2560, 2260);
+COSTS(26, 3072, 3072, 2666, 2304);
+COSTS(27, 3072, 3072, 2816, 2410);
+COSTS(28, 3072, 3072, 2816, 2560);
+COSTS(29, 3072, 3072, 3072, 2666);
+COSTS(30, 3072, 3072, 3072, 2666);
+COSTS(31, 3072, 3072, 2560, 2222);
+#undef COSTS
 
-static unsigned scale_cost(unsigned previous, unsigned current)
-{
-    unsigned delta = (unsigned)abs((int)current - (int)previous);
-    static const uint16_t costs[] = {256, 768, 1024, 2560};
-    return costs[delta < 3 ? delta : 3];
-}
+/* Three adjacent scales share a lookup. When the row wraps from 3 to
+   0 the symbol halves, with each index capped separately at LITERAL.
+   Even a full slice of the most expensive symbols fits in 19 bits. */
+enum { PRICE_BITS = 19, PRICE_MASK = (1 << PRICE_BITS) - 1 };
+_Static_assert(SLICE * ANS_BITS * 256 <= PRICE_MASK, "packed prices");
+_Static_assert(LITERAL == 31, "price table layout");
+#define PACK(a,b,c) ((uint64_t)(a) | (uint64_t)(b) << PRICE_BITS | (uint64_t)(c) << (2 * PRICE_BITS))
+#define ROW0(q,h) PACK(price0_##q, price1_##q, price2_##q)
+#define ROW1(q,h) PACK(price1_##q, price2_##q, price3_##q)
+#define ROW2(q,h) PACK(price2_##q, price3_##q, price0_##h)
+#define ROW3(q,h) PACK(price3_##q, price0_##h, price1_##h)
+#define PRICES(R) { \
+    R(0,0), R(1,0), R(2,1), R(3,1), R(4,2), R(5,2), R(6,3), R(7,3), \
+    R(8,4), R(9,4), R(10,5), R(11,5), R(12,6), R(13,6), R(14,7), R(15,7), \
+    R(16,8), R(17,8), R(18,9), R(19,9), R(20,10), R(21,10), R(22,11), R(23,11), \
+    R(24,12), R(25,12), R(26,13), R(27,13), R(28,14), R(29,14), R(30,15), R(31,15), \
+    R(31,16), R(31,16), R(31,17), R(31,17), R(31,18), R(31,18), R(31,19), R(31,19), \
+    R(31,20), R(31,20), R(31,21), R(31,21), R(31,22), R(31,22), R(31,23), R(31,23), \
+    R(31,24), R(31,24), R(31,25), R(31,25), R(31,26), R(31,26), R(31,27), R(31,27), \
+    R(31,28), R(31,28), R(31,29), R(31,29), R(31,30), R(31,30), R(31,31) }
+static const uint64_t slice_prices[4][2 * LITERAL + 1] = {
+    PRICES(ROW0), PRICES(ROW1), PRICES(ROW2), PRICES(ROW3)
+};
+#undef PRICES
+#undef ROW0
+#undef ROW1
+#undef ROW2
+#undef ROW3
+#undef PACK
 
 /* A locally cheaper scale may require two expensive jumps. Keep the
    cheapest path to each of three neighbouring scales until the block ends. */
 static unsigned choose_scales(const int32_t *data, unsigned n, unsigned warmup,
-                              uint8_t *scales, unsigned budget, unsigned *minimum, unsigned *limit)
+                              uint8_t *scales, unsigned budget, unsigned *minimum, unsigned *limit,
+                              uint32_t *restrict symbols)
 {
     enum { OPTIONS = 3, LIMIT = 4 * (RESIDUAL_BITS - 2) };
     uint8_t previous[ZVELL_BLOCK / SLICE + 1][OPTIONS];
     unsigned cost[2][OPTIONS], best = 0, groups = 0;
     uint64_t uncertainty = 0;
+    /* The trial output is still empty. Reuse its first slice here. */
     for (unsigned start = 0, end; start < n; start = end) {
         end = group_end(start, n, warmup, SLICE);
         uint64_t sum = 0;
         uint32_t peak = 0;
         for (unsigned i = start; i < end; ++i) {
             uint32_t u = fold(data[i]);
+            symbols[i - start] = u;
             sum += u;
             if (peak < u)
                 peak = u;
@@ -1262,51 +1521,62 @@ static unsigned choose_scales(const int32_t *data, unsigned n, unsigned warmup,
         unsigned *current = cost[groups % 2];
         const unsigned *prior = cost[1 - groups % 2];
         best = 0;
-        /* Consecutive scales use at most two shifts. Count once, then
-           merge adjacent buckets for the coarser one. Overflow stays literal. */
-        _Static_assert(OPTIONS <= 5, "two successive shifts");
-        int16_t bins[2 * LITERAL + 1] = {0};
+        _Static_assert(OPTIONS == 3, "three packed costs");
         unsigned base = first >> 2;
-        for (unsigned i = start; i < end; ++i) {
-            unsigned q = fold(data[i]) >> base;
-            ++bins[q < 2 * LITERAL ? q : 2 * LITERAL];
+        const uint64_t *prices = slice_prices[first & 3];
+        uint64_t total = 0;
+        unsigned fine = 0, coarse = 0;
+        /* Only outliers need separate counts for the 29-bit literal
+           payload. The table already includes the symbol itself. */
+        if ((peak >> base) < LITERAL) {
+            for (unsigned i = start; i < end; ++i)
+                total += prices[symbols[i - start] >> base];
+        } else {
+            for (unsigned i = start; i < end; ++i) {
+                unsigned q = symbols[i - start] >> base;
+                total += prices[q < 2 * LITERAL ? q : 2 * LITERAL];
+                fine += q >= LITERAL;
+                coarse += q >= 2 * LITERAL;
+            }
         }
+        if (minimum) {
+            uncertainty += (uint64_t)fine << RESIDUAL_BITS;
+            uncertainty += (uint64_t)(end - start) << (base + 1);
+        }
+        /* Five differences cover all nine transitions. All jumps of
+           at least three scales cost ten bits. */
+        static const uint16_t jump[15] = {
+            2560, 2560, 2560, 2560, 2560, 1024, 768, 256,
+            768, 1024, 2560, 2560, 2560, 2560, 2560
+        };
+        int change = (int)first - (groups ? scales[groups - 1] : 0);
+        if (change < -5)
+            change = -5;
+        if (change > 5)
+            change = 5;
+        const uint16_t *penalty = jump + 7 + change;
         for (unsigned j = 0; j < OPTIONS; ++j) {
             unsigned param = first + j;
             unsigned shift = param >> 2;
-            const int16_t *price = symbol_cost[param & 3];
-            unsigned bits = (end - start) * shift * 256;
-            if (j && !(param & 3)) {
-                for (unsigned q = 0; q < LITERAL; ++q)
-                    bins[q] = bins[2 * q] + bins[2 * q + 1];
-            }
-            /* Sum a full vector of 32 prices. The last bin still holds
-               fine-scale data, so exclude it before pricing literals. */
-            unsigned ordinary = 0;
-            for (unsigned q = 0; q <= LITERAL; ++q) {
-                ordinary += bins[q];
-                bits += bins[q] * price[q];
-            }
-            ordinary -= bins[LITERAL];
-            bits -= bins[LITERAL] * price[LITERAL];
-            /* The finest scale has the most literals. The other
-               symbols need at most base+1 low bits across all options. */
-            if (minimum && !j) {
-                uncertainty += (uint64_t)(end - start - ordinary) << RESIDUAL_BITS;
-                uncertainty += (uint64_t)(end - start) << (base + 1);
-            }
-            bits += (end - start - ordinary) * (price[LITERAL] + (RESIDUAL_BITS - shift) * 256);
-            unsigned cheapest = groups ? UINT_MAX : scale_cost(0, param);
+            unsigned literals = shift == base ? fine : coarse;
+            unsigned bits = (unsigned)(total >> (j * PRICE_BITS)) & PRICE_MASK;
+            bits += ((end - start) * shift + literals * (RESIDUAL_BITS - shift)) * 256;
+            unsigned cheapest = penalty[j];
             unsigned from = 0;
             if (groups) {
-                for (unsigned l = 0; l < OPTIONS; ++l) {
-                    unsigned path = prior[l] + scale_cost(scales[groups - 1] + l, param);
+                cheapest += prior[0];
+                for (int l = 1; l < OPTIONS; ++l) {
+                    unsigned path = prior[l] + penalty[(int)j - l];
                     if (path < cheapest) {
                         cheapest = path;
                         from = l;
                     }
                 }
             }
+#ifdef ZVELL_ANS_SHORT
+            if (!literals)
+                from |= ZVELL_ANS_SHORT;
+#endif
             previous[groups][j] = (uint8_t)from;
             current[j] = bits + cheapest;
             if (current[j] < current[best])
@@ -1336,6 +1606,11 @@ static unsigned choose_scales(const int32_t *data, unsigned n, unsigned warmup,
     for (unsigned i = groups; i; --i) {
         scales[i - 1] += (uint8_t)best;
         best = previous[i - 1][best];
+#ifdef ZVELL_ANS_SHORT
+        /* The flag belongs to the selected scale, never to the stream. */
+        scales[i - 1] |= best & ZVELL_ANS_SHORT;
+        best &= ~ZVELL_ANS_SHORT;
+#endif
     }
     return groups;
 }
@@ -1355,18 +1630,47 @@ static uint8_t *emit_ans(uint8_t *base, unsigned budget, const int32_t *data,
         states[1] |= get64(taps + 3) >> 20;
     }
     int peak = INT_MIN;
+    if (budget <= 13)
+        return NULL;
     uint8_t *out = base + budget;
     unsigned start;
     for (unsigned end = n; end; end = start) {
         start = (end - 1) / SLICE * SLICE;
         if (start < warmup && end > warmup)
             start = warmup;
-        unsigned param = scales[--groups];
+        unsigned param = scales[--groups] & 127;
         unsigned k = param >> 2, row = param & 3;
+#ifdef ZVELL_ANS_TABLE
+        const ans_step *steps = ans_steps[row];
+#else
         const uint16_t *cdf = cumulative[row];
+#endif
         /* Rotate the two states in registers. A short final slice can
            begin the backwards traversal on either lane. */
         uint64_t state = states[(end - 1) & 1], other = states[end & 1];
+#ifdef ZVELL_ANS_SHORT
+        if (scales[groups] & ZVELL_ANS_SHORT) {
+            /* The price pass proved every symbol fits, so k and the
+               normalization row are constant for the entire slice. */
+            const uint32_t *bounds = ans_bounds[param & 31];
+            for (unsigned i = end; i > start; --i) {
+                if (out <= base + 13)
+                    return NULL;
+                uint32_t u = fold(data[i - 1]);
+                unsigned q = u >> k;
+                uint64_t word = __builtin_bswap64(state);
+                memcpy(out - sizeof word, &word, sizeof word);
+                uint32_t bound = bounds[q];
+                unsigned shift = (k & ~7u) + (bound & 255);
+                shift = (state >> 33) >= (bound >> 8) ? shift + 8 : shift;
+                out -= shift / 8;
+                state = ((state >> shift) << k) | (u & ((1u << k) - 1));
+                uint64_t next = ans_next(state, steps + q);
+                state = other;
+                other = next;
+            }
+        } else
+#endif
         for (unsigned i = end; i > start; --i) {
             uint32_t u = fold(data[i - 1]);
             unsigned q = u >> k;
@@ -1375,16 +1679,45 @@ static uint8_t *emit_ans(uint8_t *base, unsigned budget, const int32_t *data,
                 q = LITERAL;
                 raw = RESIDUAL_BITS;
             }
+#ifdef ZVELL_ANS_TABLE
+            unsigned freq = steps[q].freq;
+#else
             unsigned freq = cdf[q + 1] - cdf[q];
+#endif
             uint64_t limit = (uint64_t)freq << (STATE_BITS + 8 - ANS_BITS - raw);
+#if defined(ZVELL_ANS_TABLE) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+            /* The 13-byte header reserves room for a wide store. Drop
+               the guaranteed bytes first. The state is in [2^44, 2^52),
+               so at most one additional byte is needed. */
+            if (out <= base + 13)
+                return NULL;
+            uint64_t word = __builtin_bswap64(state);
+            memcpy(out - sizeof word, &word, sizeof word);
+            unsigned shift = (raw + steps[q].shift_bias) & ~7u;
+#if defined(__aarch64__)
+            /* Compute the full byte count before advancing either state or output. */
+            shift += (state >> shift) >= limit ? 8 : 0;
+            state >>= shift;
+            out -= shift / 8;
+#else
+            state >>= shift;
+            out -= shift / 8 + (state >= limit);
+            state = state >= limit ? state >> 8 : state;
+#endif
+#else
             while (state >= limit) {
                 if (out == base)
                     return NULL;
                 *--out = (uint8_t)state;
                 state >>= 8;
             }
-            state = (state << raw) | (u & ((1u << raw) - 1));
+#endif
+            state = (state << raw) | (u & ((UINT64_C(1) << raw) - 1));
+#ifdef ZVELL_ANS_TABLE
+            uint64_t next = ans_next(state, steps + q);
+#else
             uint64_t next = ((state / freq) << ANS_BITS) + state % freq + cdf[q];
+#endif
             state = other;
             other = next;
         }
@@ -1392,7 +1725,7 @@ static uint8_t *emit_ans(uint8_t *base, unsigned budget, const int32_t *data,
         states[start & 1] = other;
         /* LSB first: 0 repeats, 10s and 110s change by one and two,
            111 carries the absolute seven-bit scale. */
-        int delta = (int)param - (groups ? scales[groups - 1] : 0);
+        int delta = (int)param - (groups ? (scales[groups - 1] & 127) : 0);
         unsigned length, code;
         if (!delta) {
             length = 1;
@@ -1419,7 +1752,7 @@ static uint8_t *emit_ans(uint8_t *base, unsigned budget, const int32_t *data,
             peak = excess;
     }
     /* Two interleaved 52-bit states share 13 bytes. */
-    if (out - base <= 13)
+    if (out <= base + 13)
         return NULL;
     *spill = peak;
     out -= 13;
@@ -1433,7 +1766,7 @@ static uint8_t *pack_ans(uint8_t *base, unsigned budget, const int32_t *data,
                          unsigned n, unsigned warmup, const uint8_t *taps, int *spill)
 {
     uint8_t scales[ZVELL_BLOCK / SLICE + 1];
-    unsigned groups = choose_scales(data, n, warmup, scales, budget, NULL, NULL);
+    unsigned groups = choose_scales(data, n, warmup, scales, budget, NULL, NULL, (uint32_t *)base);
     return groups ? emit_ans(base, budget, data, n, warmup, taps, spill, scales, groups) : NULL;
 }
 
@@ -1450,11 +1783,7 @@ static double fit_local(const int32_t *data, unsigned n, unsigned group, int8_t 
         double scale = 1 / (1 + energy);
         corr[0] += energy * scale;
         /* History crosses slice and group boundaries, but never the LPC warmup. */
-        for (unsigned lag = 1; lag <= LOCAL_TAPS; ++lag) {
-            unsigned skip = group || i ? 0 : lag;
-            const int32_t *first = data + i + skip;
-            corr[lag] += product(first, first - lag, count - skip) * scale;
-        }
+        add_corr(corr, scale, data + i, count, group || i);
     }
     double energy = corr[0], gradient[LOCAL_TAPS];
     for (unsigned j = 0; j < LOCAL_TAPS; ++j)
@@ -1463,29 +1792,27 @@ static double fit_local(const int32_t *data, unsigned n, unsigned group, int8_t 
     /* Each unit step changes the error energy and the unary tap length.
        Linearize n/2 * log2(energy) to price one bit as 2*ln(2)*energy/n. */
     for (unsigned step = 0; step < 40 && energy > 0; ++step) {
-        double best = 0, saving = 0;
-        /* A unit step changes the code length by one or two bits. */
         double unit = 1.38629436 * energy / n;
-        int direction = 0, index = 0;
+        double gains[LOCAL_TAPS];
         for (int j = 0; j < LOCAL_TAPS; ++j) {
-            int sign = gradient[j] < 0 ? -1 : 1;
-            int old = weights[j], next = old + sign;
-            if (abs(next) > 7)
-                continue;
+            int old = weights[j], next = old + (gradient[j] < 0 ? -1 : 1);
             int bits = abs(next) + (next != 0) - abs(old) - (old != 0);
-            double change = (2 * sign * gradient[j] - corr[0]) / 64;
-            double gain = change - bits * unit;
-            if (gain > best) {
-                best = gain;
-                saving = change;
-                index = j;
-                direction = sign;
-            }
+            double change = (2 * fabs(gradient[j]) - corr[0]) / 64;
+            gains[j] = abs(next) > 7 ? 0 : change - bits * unit;
         }
-        if (!direction)
+        /* Reduce independently, then take the first maximum to preserve ties. */
+        double best = 0;
+        for (unsigned j = 0; j < LOCAL_TAPS; ++j)
+            if (gains[j] > best)
+                best = gains[j];
+        if (best <= 0)
             break;
+        int index = 0;
+        while (index < LOCAL_TAPS - 1 && gains[index] != best)
+            ++index;
+        int direction = gradient[index] < 0 ? -1 : 1;
         weights[index] += direction;
-        energy -= saving;
+        energy -= (2 * fabs(gradient[index]) - corr[0]) / 64;
         for (int j = 0; j < LOCAL_TAPS; ++j)
             gradient[j] -= direction * corr[abs(j - index)];
     }
@@ -1502,9 +1829,9 @@ INLINE uint32_t local_prediction(const int32_t *history, const int8_t *weights)
     return sum >> 3;
 }
 
-/* Work backwards so all eight inputs are still original residuals.
-   The first eight after the LPC warmup seed the history. */
-static unsigned subtract_local(int32_t *data, unsigned n, unsigned warmup, unsigned bits,
+/* Keep the original residuals for both the fit and the prediction. */
+static unsigned subtract_local(int32_t *restrict data, const int32_t *source,
+                               unsigned n, unsigned warmup, unsigned bits,
                                uint8_t *params, unsigned required)
 {
     unsigned groups = (n + GROUP - 1) / GROUP;
@@ -1514,7 +1841,7 @@ static unsigned subtract_local(int32_t *data, unsigned n, unsigned warmup, unsig
     for (unsigned g = 0; g < groups; ++g) {
         unsigned start = g ? g * GROUP : warmup;
         unsigned end = group_end(start, n, 0, GROUP);
-        gain += fit_local(data + start, end - start, g, weights[g]);
+        gain += fit_local(source + start, end - start, g, weights[g]);
         for (unsigned j = 0; j < LOCAL_TAPS; ++j) {
             int w = weights[g][j];
             unsigned magnitude = (unsigned)abs(w);
@@ -1528,33 +1855,31 @@ static unsigned subtract_local(int32_t *data, unsigned n, unsigned warmup, unsig
        candidates can still compete on their actual encoded length. */
     if (pos == groups * LOCAL_TAPS || gain < 1.2 * (pos + 8 * required))
         return 0;
-    for (unsigned end = n; end > warmup + LOCAL_TAPS;) {
-        unsigned g = (end - 1) / GROUP;
-        unsigned start = g ? g * GROUP : warmup + LOCAL_TAPS;
+    unsigned start = warmup + LOCAL_TAPS;
+    memcpy(data, source, start * sizeof *data);
+    for (unsigned g = 0; g < groups; ++g) {
+        unsigned end = group_end(start, n, 0, GROUP);
         if (!memcmp(weights[g], (int8_t[LOCAL_TAPS]){0}, sizeof weights[g])) {
-            end = start;
-            continue;
+            memcpy(data + start, source + start, (end - start) * sizeof *data);
+        } else {
+            for (unsigned i = start; i < end; ++i) {
+                uint32_t prediction = local_prediction(source + i - LOCAL_TAPS, weights[g]);
+                data[i] = wrap((uint32_t)source[i] - prediction, bits);
+            }
         }
-        while (end > start) {
-            --end;
-            uint32_t prediction = local_prediction(data + end - LOCAL_TAPS, weights[g]);
-            data[end] = wrap((uint32_t)data[end] - prediction, bits);
-        }
+        start = end;
     }
     return (pos + 7) / 8;
 }
 
 /* Encoder search window only. Packets still support delays up to 1024. */
-enum { LAG_LIMIT = 256, LAG_COUNT = 8, LAG_MIN = 9, LAG_FRAMES = 2048 };
+enum { LAG_LIMIT = 256, LAG_COUNT = 8, LAG_MIN = 9, LAG_FRAMES = 2048, LAG_RMS = 512 };
 typedef struct { unsigned delay; int weight; } lag;
 
-/* Reuse the trial plane. With slice RMS <= 512 before rounding,
-   Cauchy-Schwarz bounds each sum by n * (512.5)^2, below INT32_MAX. */
-static unsigned fit_lags(const int32_t *data, unsigned n, int16_t *x, lag *filter)
+INLINE void normalize_lags(const int32_t *data, int16_t *x, unsigned start, unsigned end)
 {
-    enum { RMS = 512 };
-    for (unsigned i = 0; i < n; i += SLICE) {
-        unsigned count = n - i < SLICE ? n - i : SLICE;
+    for (unsigned i = start; i < end; i += SLICE) {
+        unsigned count = end - i < SLICE ? end - i : SLICE;
         /* Below 2^53 every partial sum is exact in double. Keep the
            original rounding order above that bound. */
         double energy = 1 + product(data + i, data + i, count);
@@ -1563,27 +1888,101 @@ static unsigned fit_lags(const int32_t *data, unsigned n, int16_t *x, lag *filte
             for (unsigned j = i; j < i + count; ++j)
                 energy += (double)data[j] * data[j];
         }
-        double gain = RMS * sqrt(count / energy);
+        double gain = LAG_RMS * sqrt(count / energy);
         for (unsigned j = i; j < i + count; ++j)
             x[j] = (int16_t)nearbyint(data[j] * gain);
     }
-    /* Screen the normalized signal at four points. Only run the full
-       search when a delay reaches one quarter of nominal probe energy. */
-    enum { PROBES = 4, WINDOW = SLICE };
-    _Static_assert(LAG_LIMIT + PROBES * WINDOW <= LAG_FRAMES, "probe window");
-    unsigned delay;
-    for (delay = LAG_MIN; delay <= LAG_LIMIT; ++delay) {
-        int32_t sum = 0;
-        for (unsigned j = 0; j < PROBES; ++j) {
-            unsigned start = LAG_LIMIT + j * ((n - LAG_LIMIT) / PROBES);
-            for (unsigned i = start; i < start + WINDOW; ++i)
-                sum += (int32_t)x[i] * x[i - delay];
+}
+
+/* Reuse the trial plane. With slice RMS <= 512 before rounding,
+   Cauchy-Schwarz bounds each sum by n * (512.5)^2, below INT32_MAX. */
+#if defined(__AVX2__) && defined(__GNUC__)
+/* Keep the vectorized lag search out of the packet writer's hot loop. */
+__attribute__((noinline))
+#endif
+static unsigned fit_lags(const int32_t *data, unsigned n, int16_t *x, lag *filter)
+{
+    /* Each probe reads a window plus LAG_LIMIT samples of history.
+       Round outwards to keep the gain of each original slice intact. */
+    enum { WINDOW = SLICE, SPAN = LAG_LIMIT + WINDOW, BATCH = 16 };
+    _Static_assert(LAG_LIMIT % SLICE == 0 && LAG_FRAMES >= LAG_LIMIT + 2 * SPAN,
+                   "disjoint probe slices");
+    _Static_assert(LAG_MIN + BATCH - 1 <= LAG_LIMIT, "delay batch");
+    unsigned offset = (n - LAG_LIMIT) / 2;
+    unsigned second = offset / SLICE * SLICE;
+    unsigned last = (offset + SPAN + SLICE - 1) / SLICE * SLICE;
+    normalize_lags(data, x, 0, SPAN);
+    normalize_lags(data, x, second, last);
+
+    /* Each lane tests one delay. On ARM probe every fourth sample at
+       every delay, then confirm the strongest one on the whole block. */
+#if defined(__aarch64__) && defined(__ARM_NEON)
+    enum { STEP = 4 };
+#else
+    enum { STEP = 1 };
+#endif
+    int maximum = 0;
+    unsigned delay, best = 0;
+    for (delay = LAG_MIN; delay <= LAG_LIMIT; delay += BATCH) {
+        unsigned top = delay + BATCH - 1;
+        if (top > LAG_LIMIT)
+            top = LAG_LIMIT;
+        int32_t sums[BATCH] = {0};
+#if defined(__AVX2__)
+        /* Each input pair contributes to eight even and eight odd delays.
+           Their order is irrelevant for the maximum below. */
+        _Static_assert(BATCH == 16 && WINDOW % 2 == 0, "paired probes");
+        __m256i even = _mm256_setzero_si256(), odd = even;
+        for (unsigned j = 0; j < 2; ++j) {
+            unsigned start = LAG_LIMIT + j * offset;
+            for (unsigned i = start; i < start + WINDOW; i += 2) {
+                int32_t pair;
+                memcpy(&pair, x + i, sizeof pair);
+                __m256i v = _mm256_set1_epi32(pair);
+                const int16_t *p = x + i - top;
+                even = _mm256_add_epi32(even, _mm256_madd_epi16(v, _mm256_loadu_si256((const __m256i *)p)));
+                odd = _mm256_add_epi32(odd, _mm256_madd_epi16(v, _mm256_loadu_si256((const __m256i *)(p + 1))));
+            }
         }
-        if (abs(sum) >= PROBES * WINDOW * RMS * RMS / 4)
-            break;
+        _mm256_storeu_si256((__m256i *)sums, even);
+        _mm256_storeu_si256((__m256i *)(sums + 8), odd);
+#else
+        for (unsigned j = 0; j < 2; ++j) {
+            unsigned start = LAG_LIMIT + j * offset;
+            for (unsigned i = start; i < start + WINDOW; i += STEP)
+                for (unsigned k = 0; k < BATCH; ++k)
+                    sums[k] += (int32_t)x[i] * x[i - top + k];
+        }
+#endif
+        int peak = 0;
+        for (unsigned k = 0; k < BATCH; ++k)
+            if (abs(sums[k]) > peak)
+                peak = abs(sums[k]);
+        if (STEP == 1) {
+            if (peak >= 2 * WINDOW * LAG_RMS * LAG_RMS / 3)
+                break;
+        } else if (peak > maximum) {
+            unsigned k = 0;
+            while (abs(sums[k]) != peak)
+                ++k;
+            maximum = peak;
+            best = top - k;
+        }
     }
-    if (delay > LAG_LIMIT)
+    /* Require 40% of nominal energy on the sparse probe and 10% on
+       the full block. Sparse peaks alone trigger too many false hits. */
+    if (STEP == 1 ? delay > LAG_LIMIT :
+        maximum < 2 * (WINDOW / STEP) * LAG_RMS * LAG_RMS * 2 / 5)
         return 0;
+    normalize_lags(data, x, SPAN, second);
+    normalize_lags(data, x, last, n);
+    if (STEP > 1) {
+        int32_t check = 0;
+        for (unsigned i = best; i < n; ++i)
+            check += (int32_t)x[i] * x[i - best];
+        if ((unsigned)abs(check) < n * LAG_RMS * LAG_RMS / 10)
+            return 0;
+    }
     int32_t corr[LAG_LIMIT + 1];
     /* Four correlations share one input. Pad the trial plane so the last
        three extra products are zero for the longer delays. */
@@ -1774,7 +2173,8 @@ static uint8_t *pack(uint8_t *out, int32_t *data, unsigned n, const plan *p,
         unsigned minimum = 0;
         int search = !ZVELL_FAST && ZVELL_LAGS != 0 && warmup && n - warmup >= LAG_FRAMES;
         unsigned groups = choose_scales(data, n, warmup, scales, budget,
-                                        search && ZVELL_LAGS >= 2 ? &minimum : NULL, &budget);
+                                        search && ZVELL_LAGS >= 2 ? &minimum : NULL,
+                                        &budget, (uint32_t *)scratch);
         /* Defer the ordinary packet only when its upper bound fits. */
         int defer = minimum != 0;
         uint8_t *encoded = NULL;
@@ -1819,9 +2219,8 @@ static uint8_t *pack(uint8_t *out, int32_t *data, unsigned n, const plan *p,
             unsigned margin = ZVELL_LAGS == 3 ? n / SLICE : 0;
             if (!ZVELL_FAST && warmup && ZVELL_LAGS != 1) {
                 uint8_t params[GROUPS * LOCAL_TAPS * 9 / 8 + 4] = {0};
-                memcpy(filtered, data, n * sizeof *data);
                 unsigned required = margin + (minimum > bytes ? minimum - bytes : 0);
-                unsigned length = subtract_local(filtered, n, warmup, bits, params, required);
+                unsigned length = subtract_local(filtered, data, n, warmup, bits, params, required);
                 if (length && length + margin < bytes) {
                     unsigned limit = bytes - length - margin;
                     encoded = pack_ans(scratch, limit, filtered, n, warmup, taps, spill);
@@ -1942,6 +2341,19 @@ unsigned zvell_packet(int32_t (*residual)[ZVELL_BLOCK], unsigned bits, uint64_t 
     uint8_t *packet = (uint8_t *)(residual + 3);
     int32_t *mid = residual[LEFT], *side = residual[RIGHT];
     int32_t limit = 1 << (bits - 1);
+#if defined(__aarch64__) && defined(__ARM_NEON)
+    /* Bias signed samples into [0, 2*limit). Check all high bits together
+       so the loop can vectorize. Unsigned arithmetic also covers bad PCM. */
+    uint32_t invalid = 0;
+    for (unsigned i = 0; i < n; ++i) {
+        uint32_t l = (uint32_t)left[i], r = (uint32_t)right[i];
+        invalid |= (l + (uint32_t)limit) | (r + (uint32_t)limit);
+        mid[i] = half((int32_t)(l + r));
+        side[i] = (int32_t)(l - r);
+    }
+    if (invalid >= 2u * (uint32_t)limit)
+        return 0;
+#else
     for (unsigned i = 0; i < n; ++i) {
         int32_t l = left[i], r = right[i];
         if (l < -limit || l >= limit || r < -limit || r >= limit)
@@ -1949,6 +2361,7 @@ unsigned zvell_packet(int32_t (*residual)[ZVELL_BLOCK], unsigned bits, uint64_t 
         mid[i] = half(l + r);
         side[i] = l - r;
     }
+#endif
     int32_t *scratch = residual[4];
     plan plans[4];
     unsigned mode = 0, best = UINT_MAX;
@@ -1980,7 +2393,9 @@ unsigned zvell_packet(int32_t (*residual)[ZVELL_BLOCK], unsigned bits, uint64_t 
         plans[RIGHT] = choose_plan(right, residual[RIGHT], scratch, n, bits);
     }
     if (!ZVELL_FAST || n < GROUP) {
-        /* Retain both directions of the cross filter on the selected pair. */
+        /* Only the selected pair can use LPC. Keep both trials in unused
+           planes until the winning groups are known. Short blocks skip LPC. */
+        int32_t *filtered[2] = {scratch, residual[modes[mode][0] == MID ? RIGHT : MID]};
         unsigned last = n >= GROUP ? mode + 1 : 4;
         for (unsigned i = mode; i < last; ++i) {
             unsigned a = modes[i][0], b = modes[i][1];
@@ -1988,7 +2403,10 @@ unsigned zvell_packet(int32_t (*residual)[ZVELL_BLOCK], unsigned bits, uint64_t 
             const plan *p[2] = {&plans[a], &plans[b]};
             cross_plan trial = {0};
             unsigned cost = plans[a].cost + plans[b].cost;
-            cost -= try_cross(data, p, n, bits, scratch, &trial);
+            /* Short blocks skip cross prediction. Otherwise the fifth
+               plane holds the folded group while both trials stay live. */
+            int32_t *temp = residual[b == RIGHT ? SIDE : a == LEFT ? RIGHT : LEFT];
+            cost -= try_cross(data, p, n, bits, filtered, temp, &trial);
             if (cost < best) {
                 mode = i;
                 best = cost;
@@ -2000,8 +2418,14 @@ unsigned zvell_packet(int32_t (*residual)[ZVELL_BLOCK], unsigned bits, uint64_t 
             unsigned target = modes[mode][2 - winner.direction];
             plans[target].cost = best - plans[ref].cost - (TAPS + 1);
             memcpy(plans[target].code, winner.codes, sizeof winner.codes);
-            apply_cross(residual[target], residual[ref], n, bits,
-                        winner.weights, winner.mask, 0);
+            const int32_t *selected = filtered[winner.direction - 1];
+            for (unsigned g = 0; g * GROUP < n; ++g) {
+                if (!(winner.mask & (1u << g)))
+                    continue;
+                unsigned start = g * GROUP;
+                unsigned end = group_end(start, n, 0, GROUP);
+                memcpy(residual[target] + start, selected + start, (end - start) * sizeof *selected);
+            }
         }
     }
     /* The packet reuses the side and scratch planes. Save side in an

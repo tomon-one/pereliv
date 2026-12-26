@@ -920,7 +920,7 @@ fn background_gain_survives_restart_and_file_replacement() -> Result<()> {
 }
 
 #[test]
-fn replay_gain_measures_read_only_formats_once() -> Result<()> {
+fn replay_gain_respects_format_support_and_write_setting() -> Result<()> {
     use std::{fs, time::SystemTime};
     let dir = std::env::temp_dir().join(format!("gain-{}", fastrand::u64(..)));
     fs::create_dir(&dir)?;
@@ -931,17 +931,26 @@ fn replay_gain_measures_read_only_formats_once() -> Result<()> {
         .args(["-v", "error", "-nostdin", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo:d=0.5",
             "-threads", "1", "-c:a", "pcm_s16le"])
         .arg(&caf).status()?.success());
-    for path in [zvell, caf] {
-        fs::File::open(&path)?.set_modified(SystemTime::now() - Duration::from_secs(60))?;
-        let track = library::outside(&path)?;
-        let sweep = leveling::Sweep::start(std::slice::from_ref(&track), &Queue::library(1), None, true).unwrap();
+    let old = SystemTime::now() - Duration::from_secs(60);
+    for (path, write) in [(&zvell, false), (&caf, true)] {
+        fs::File::open(path)?.set_modified(old)?;
+        let track = library::outside(path)?;
+        let sweep = leveling::Sweep::start(std::slice::from_ref(&track), &Queue::library(1), None, write).unwrap();
         let updates: Vec<_> = sweep.results.iter().collect();
         assert_eq!(updates.len(), 1, "{}", path.display());
         let (index, update) = updates[0];
         assert_eq!((index, update.gain, update.write_later), (0, 0.0, false));
-        assert!(update.stamp == track.stamp && track.stamp.matches(&path));
-        fs::remove_file(path)?;
+        assert!(update.stamp == track.stamp && track.stamp.matches(path));
     }
+    let track = library::outside(&zvell)?;
+    assert_eq!(track.tag_gain_db, Some(-4.25));
+    let sweep = leveling::Sweep::start(&[track], &Queue::library(1), None, true).unwrap();
+    let updates: Vec<_> = sweep.results.iter().collect();
+    assert_eq!(updates.len(), 2); // Замер и подтверждение фактической записи.
+    assert!(!updates[1].1.write_later && updates[1].1.stamp.matches(&zvell));
+    assert_eq!(library::outside(&zvell)?.tag_gain_db, Some(0.0));
+    fs::remove_file(caf)?;
+    fs::remove_file(zvell)?;
     fs::remove_dir(dir)?;
     Ok(())
 }

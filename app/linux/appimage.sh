@@ -45,6 +45,7 @@ done
 printf '[Paths]\nPrefix=..\nPlugins=plugins\n' >"$root/usr/bin/qt.conf"
 cp app/linux/icon/ru.pereliv.pereliv-256.png "$root/ru.pereliv.blik.png"
 ln -s ru.pereliv.blik.png "$root/.DirIcon"
+install -Dm644 app/linux/ru.pereliv.zvell.xml "$root/usr/share/mime/packages/ru.pereliv.zvell.xml"
 cat >"$root/ru.pereliv.blik.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application
@@ -53,7 +54,7 @@ Categories=AudioVideo;Audio;Player;
 Exec=pereliv-blik %F
 Icon=ru.pereliv.blik
 Terminal=false
-MimeType=audio/flac;audio/mpeg;audio/ogg;audio/mp4;audio/x-wav;audio/x-aiff;audio/aiff;
+MimeType=audio/flac;audio/mpeg;audio/ogg;audio/mp4;audio/x-wav;audio/x-aiff;audio/aiff;audio/zvell;audio/x-zvell;
 DESKTOP
 {
     cat "$sdk/runtime-pereliv.LICENSE"

@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: Apache-2.0 */
 #ifndef ZVELL_H
 #define ZVELL_H
 
@@ -9,7 +8,7 @@
 extern "C" {
 #endif
 
-#define ZVELL_VERSION "0.7.0-dev.8"
+#define ZVELL_VERSION "0.1.0-beta.1"
 #define ZVELL_FORMAT_VERSION 6
 #define ZVELL_BLOCK 3968
 #define ZVELL_MAX_METADATA (64u * 1024 * 1024)

@@ -86,8 +86,8 @@ pub struct Reader {
     cut: Arc<AtomicBool>,
 }
 
-const MIN_RATE: u32 = 4_000;
-const MAX_RATE: u32 = 768_000;
+pub(crate) const MIN_RATE: u32 = 4_000;
+pub(crate) const MAX_RATE: u32 = 768_000;
 
 // FFmpeg может упаковать в CAF только кадры FLAC. Для декодера восстанавливаем
 // STREAMINFO из описания дорожки и разрядности первого кадра. Размеры блоков
@@ -111,34 +111,37 @@ fn caf_flac_info(rate: u32, channels: usize, bits: u32, frame: &[u8]) -> Result<
 
 impl Reader {
     pub fn open(path: &Path) -> Result<Reader, ReadError> {
-        Self::open_file(path, false)
+        Self::open_from(path, 0, false)
     }
 
     /// В отличие от обычного воспроизведения запрашивает и метаданные ZVELL.
     pub fn open_metadata(path: &Path) -> Result<Reader, ReadError> {
-        Self::open_file(path, true)
+        Self::open_from(path, 0, true)
     }
 
-    fn open_file(path: &Path, _with_metadata: bool) -> Result<Reader, ReadError> {
-        #[cfg(feature = "zvell")]
-        if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("zvell")) {
-            let (decoder, rate, frames, revision) = crate::zvell::Decoder::open(path, _with_metadata)?;
-            let tag_gain_db = revision.as_ref().and_then(track_gain);
-            return Ok(Self {
-                format: None, first_packet: None, decoder: Codec::Zvell(decoder),
-                track_id: 0, time_base: None, rate, channels: 2, frames: Some(frames),
-                tag_gain_db, revision, skip: 0, aim: None, lead: 0, ogg: false, drop: 0,
-                left: None, scratch: Vec::new(), ended: false, mp3: None, rest: None,
-                cut: Arc::new(AtomicBool::new(false)),
-            });
-        }
-        Self::open_from(path, 0)
-    }
-
-    fn open_from(path: &Path, start: u64) -> Result<Reader, ReadError> {
+    fn open_from(path: &Path, start: u64, _with_metadata: bool) -> Result<Reader, ReadError> {
+        use std::io::{Read, Seek};
         let mut file = File::open(path).map_err(ReadError::Open)?;
         if start == 0 {
-            refuse_deep_chapters(&mut file)?;
+            let mut head = [0u8; 10];
+            let read = file.read(&mut head).map_err(ReadError::Open)?;
+            file.rewind().map_err(ReadError::Open)?;
+            // Временная копия редактора и копия MediaStore не имеют расширения трека.
+            #[cfg(feature = "zvell")]
+            if &head[..4] == b"ZVLG" {
+                let (decoder, rate, frames, revision) = crate::zvell::Decoder::open(file, _with_metadata)?;
+                let tag_gain_db = revision.as_ref().and_then(track_gain);
+                return Ok(Self {
+                    format: None, first_packet: None, decoder: Codec::Zvell(decoder),
+                    track_id: 0, time_base: None, rate, channels: 2, frames: Some(frames),
+                    tag_gain_db, revision, skip: 0, aim: None, lead: 0, ogg: false, drop: 0,
+                    left: None, scratch: Vec::new(), ended: false, mp3: None, rest: None,
+                    cut: Arc::new(AtomicBool::new(false)),
+                });
+            }
+            if read == head.len() && &head[..3] == b"ID3" {
+                refuse_deep_chapters(&mut file, &head)?;
+            }
         }
         let cut = Arc::new(AtomicBool::new(false));
         let real = file.metadata().map_err(ReadError::Open)?.len();
@@ -393,7 +396,7 @@ impl Reader {
         if let Some((path, start)) = self.mp3.take()
             && fs::metadata(&path).is_ok_and(|m| m.len() <= MP3_SEARCH_MAX)
             && let Some(at) = fs::read(&path).ok().and_then(|file| mp3_format_change(&file, start as usize))
-            && let Ok(stream) = Reader::open_from(&path, at as u64).and_then(|r| Stream::from_reader(r, self.rate))
+            && let Ok(stream) = Reader::open_from(&path, at as u64, false).and_then(|r| Stream::from_reader(r, self.rate))
         {
             self.mp3 = Some((path, start));
             self.rest = Some(Box::new(stream));
@@ -534,14 +537,8 @@ pub(crate) fn fingerprint_while(path: &Path, active: &dyn Fn() -> bool) -> Resul
 const MAX_CHAPTER_DEPTH: usize = 32;
 
 /// Тег ID3 в начале файла с главами, вложенными друг в друга без меры, — порча, до symphonia не доходит.
-fn refuse_deep_chapters(file: &mut File) -> Result<(), ReadError> {
+fn refuse_deep_chapters(file: &mut File, head: &[u8; 10]) -> Result<(), ReadError> {
     use std::io::{Read, Seek, SeekFrom};
-    let mut head = [0u8; 10];
-    let read = file.read(&mut head).map_err(ReadError::Open)?;
-    file.seek(SeekFrom::Start(0)).map_err(ReadError::Open)?;
-    if read < 10 || &head[..3] != b"ID3" {
-        return Ok(());
-    }
     let len = id3::syncsafe(&head[6..10]);
     let mut tag = Vec::new();
     file.take(len as u64).read_to_end(&mut tag).map_err(ReadError::Open)?;

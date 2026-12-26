@@ -2,7 +2,6 @@
 use std::fs::File;
 use std::io;
 use std::os::fd::IntoRawFd;
-use std::path::Path;
 use std::ptr::{self, NonNull};
 
 use libc::{FILE, c_void};
@@ -12,10 +11,10 @@ use symphonia::default::meta::embedded::flac::{
     FLAC_METADATA_INFO, read_flac_comment_block, read_flac_picture_block,
 };
 
-use crate::decode::ReadError;
+use crate::decode::{MAX_RATE, MIN_RATE, ReadError};
 
 // Верхняя граница проверяется по заголовку подключённой библиотеки в build.rs.
-const BLOCK: usize = 4096;
+const BLOCK: usize = 3968;
 
 #[repr(C)]
 struct Info {
@@ -56,8 +55,8 @@ impl Drop for Decoder {
 }
 
 impl Decoder {
-    pub fn open(path: &Path, with_metadata: bool) -> Result<(Self, u32, u64, Option<MetadataRevision>), ReadError> {
-        let fd = File::open(path).map_err(ReadError::Open)?.into_raw_fd();
+    pub fn open(file: File, with_metadata: bool) -> Result<(Self, u32, u64, Option<MetadataRevision>), ReadError> {
+        let fd = file.into_raw_fd();
         let file = match NonNull::new(unsafe { libc::fdopen(fd, c"rb".as_ptr()) }) {
             Some(file) => file,
             None => {
@@ -76,7 +75,7 @@ impl Decoder {
             return Err(ReadError::Broken("не читается заголовок ZVLG v6".into()));
         };
         decoder.stream = Some(stream);
-        if info.channels != 2 || !matches!(info.bits, 16 | 24) || !(4000..=768000).contains(&info.rate) {
+        if info.channels != 2 || !matches!(info.bits, 16 | 24) || !(MIN_RATE..=MAX_RATE).contains(&info.rate) {
             return Err(ReadError::Unsupported("параметры ZVLG".into()));
         }
         decoder.scale = 1.0 / (1u32 << (info.bits - 1)) as f32;
@@ -120,4 +119,27 @@ fn read_metadata(mut bytes: &[u8]) -> Result<MetadataRevision, ReadError> {
         bytes = &bytes[4 + len..];
     }
     Ok(metadata.build())
+}
+
+/// CRC-32C заголовка и блоков метаданных ZVLG v6, до финальной инверсии.
+pub(crate) fn crc(mut state: u32, bytes: &[u8]) -> u32 {
+    const TABLE: [u32; 256] = {
+        let mut table = [0; 256];
+        let mut i = 0;
+        while i < 256 {
+            let mut value = i as u32;
+            let mut bit = 0;
+            while bit < 8 {
+                value = (value >> 1) ^ if value & 1 == 0 { 0 } else { 0x82f63b78 };
+                bit += 1;
+            }
+            table[i] = value;
+            i += 1;
+        }
+        table
+    };
+    for &byte in bytes {
+        state = (state >> 8) ^ TABLE[(state as u8 ^ byte) as usize];
+    }
+    state
 }

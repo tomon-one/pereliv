@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="audio/x-zvell">
+    <comment>ZVELL audio</comment>
+    <comment xml:lang="ru">Аудиофайл ZVELL</comment>
+    <alias type="audio/zvell"/>
+    <glob pattern="*.zvell"/>
+    <magic priority="60">
+      <match type="string" value="ZVLG" offset="0"/>
+    </magic>
+  </mime-type>
+</mime-info>

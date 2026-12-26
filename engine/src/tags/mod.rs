@@ -1,5 +1,5 @@
 //! Запись тегов: поправка громкости, название, исполнитель, альбом, год, обложка.
-//! FLAC — комментарии и PICTURE, mp3 — `id3.rs`, m4a — `mp4.rs`, Ogg — `ogg.rs`, WAV/AIFF — блок ID3 (`riff.rs`). CAF — только чтение.
+//! FLAC и ZVELL — комментарии и PICTURE, mp3 — `id3.rs`, m4a — `mp4.rs`, Ogg — `ogg.rs`, WAV/AIFF — блок ID3 (`riff.rs`). CAF — только чтение.
 //! Своими руками, не lofty: он переставлял поля FLAC (два ARTIST) и переделывал тег mp3 целиком (ID3v2.3 → 2.4, кадр TIPL).
 //! Пишется во временную копию рядом; копия проверяется (звук совпадает до отсчёта, записанное читается назад) и подменяет оригинал.
 //! Сбой на любом шаге оставляет оригинал нетронутым.
@@ -181,6 +181,8 @@ type Writer = fn(&Path, &Path, &Edit) -> Result<(), TagError>;
 fn writer_for(path: &Path) -> Option<Writer> {
     Some(match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
         "flac" => write_flac,
+        #[cfg(feature = "zvell")]
+        "zvell" => write_zvell,
         "mp3" => id3::write,
         "m4a" | "mp4" | "m4b" => mp4::write,
         "ogg" | "oga" | "opus" => ogg::write,
@@ -436,6 +438,28 @@ fn write_flac(path: &Path, temp: &Path, edit: &Edit) -> Result<(), TagError> {
             break;
         }
     }
+    edit_blocks(&mut blocks, edit)?;
+    let mut out = std::io::BufWriter::new(File::create(temp).map_err(failed)?);
+    out.write_all(b"fLaC").map_err(failed)?;
+    for (i, (kind, body)) in blocks.iter().enumerate() {
+        let header = block_header(*kind, body.len(), i + 1 == blocks.len())?;
+        out.write_all(&header).map_err(failed)?;
+        out.write_all(body).map_err(failed)?;
+    }
+    std::io::copy(&mut src, &mut out).map_err(failed)?;
+    out.into_inner().map_err(failed)?.sync_all().map_err(failed)
+}
+
+fn block_header(kind: u8, size: usize, last: bool) -> Result<[u8; 4], TagError> {
+    if size >= 1 << 24 {
+        return Err(failed("блок метаданных слишком велик"));
+    }
+    let mut header = (size as u32).to_be_bytes();
+    header[0] = kind | if last { 0x80 } else { 0 };
+    Ok(header)
+}
+
+fn edit_blocks(blocks: &mut Vec<(u8, Vec<u8>)>, edit: &Edit) -> Result<(), TagError> {
     let changes: Vec<(&str, &str)> = edit.fields().into_iter().map(|(f, v)| (vorbis_key(f), v)).collect();
     if !changes.is_empty() {
         match blocks.iter_mut().find(|(kind, _)| *kind == 4) {
@@ -467,20 +491,60 @@ fn write_flac(path: &Path, temp: &Path, edit: &Edit) -> Result<(), TagError> {
             blocks.insert(at, (6, flac_picture(jpeg)?));
         }
     }
+    Ok(())
+}
+
+// В ZVLG каждый блок FLAC помечен последним. Длина и CRC охватывают все блоки,
+// а смещение пакетов звука в файле в их контрольную сумму не входит.
+#[cfg(feature = "zvell")]
+fn write_zvell(path: &Path, temp: &Path, edit: &Edit) -> Result<(), TagError> {
+    use crate::zvell::crc;
+    use std::io::{Read, Write};
+    const MAX_METADATA: usize = 64 << 20;
+    let bad = || failed("повреждены метаданные ZVLG v6");
+    let mut src = File::open(path).map_err(failed)?;
+    let mut header = [0; 28];
+    src.read_exact(&mut header).map_err(failed)?;
+    let mut left = u32::from_le_bytes(header[20..24].try_into().unwrap()) as usize;
+    if &header[..5] != b"ZVLG\x06" || left > MAX_METADATA {
+        return Err(bad());
+    }
+    let mut blocks = Vec::new();
+    let mut sum = crc(u32::MAX, &header[..24]);
+    while left != 0 {
+        if left < 4 || blocks.len() >= 1024 { return Err(bad()); }
+        let mut head = [0; 4];
+        src.read_exact(&mut head).map_err(failed)?;
+        let len = (u32::from_be_bytes(head) & 0x00ff_ffff) as usize;
+        if head[0] & 128 == 0 || len > left - 4 { return Err(bad()); }
+        let mut body = vec![0; len];
+        src.read_exact(&mut body).map_err(failed)?;
+        sum = crc(crc(sum, &head), &body);
+        blocks.push((head[0] & 127, body));
+        left -= 4 + len;
+    }
+    if (!sum).to_le_bytes() != header[24..] || blocks.iter().filter(|(k, _)| *k == 4).count() > 1 {
+        return Err(bad());
+    }
+    edit_blocks(&mut blocks, edit)?;
+    let size: usize = blocks.iter().map(|(_, body)| 4 + body.len()).sum();
+    if size > MAX_METADATA || blocks.len() > 1024 {
+        return Err(failed("слишком много метаданных для ZVELL"));
+    }
+    header[20..24].copy_from_slice(&(size as u32).to_le_bytes());
+    sum = crc(u32::MAX, &header[..24]);
+    for (kind, body) in &blocks {
+        sum = crc(crc(sum, &block_header(*kind, body.len(), true)?), body);
+    }
+    header[24..].copy_from_slice(&(!sum).to_le_bytes());
     let mut out = std::io::BufWriter::new(File::create(temp).map_err(failed)?);
-    out.write_all(b"fLaC").map_err(failed)?;
-    let count = blocks.len();
-    for (i, (kind, body)) in blocks.iter().enumerate() {
-        if body.len() >= 1 << 24 {
-            return Err(failed("блок метаданных слишком велик"));
-        }
-        let len = (body.len() as u32).to_be_bytes();
-        let flag = if i + 1 == count { 0x80 } else { 0 };
-        out.write_all(&[kind | flag, len[1], len[2], len[3]]).map_err(failed)?;
-        out.write_all(body).map_err(failed)?;
+    out.write_all(&header).map_err(failed)?;
+    for (kind, body) in blocks {
+        out.write_all(&block_header(kind, body.len(), true)?).map_err(failed)?;
+        out.write_all(&body).map_err(failed)?;
     }
     std::io::copy(&mut src, &mut out).map_err(failed)?;
-    out.into_inner().map_err(failed)?.sync_all().map_err(failed)
+    out.flush().map_err(failed)
 }
 
 /// Какие картинки уходят при замене обложки: все передние (3); передней нет — только первая «другая» (0):
@@ -637,6 +701,45 @@ mod tests {
     use super::*;
     use crate::decode::Reader;
     use std::process::Command;
+
+    #[cfg(feature = "zvell")]
+    #[test]
+    fn zvell_edits_preserve_packets_and_verify_the_android_copy() {
+        let dir = dir("zvell");
+        let path = dir.join("тест.ZvElL");
+        let copy = dir.join("replacement.audio");
+        let original = include_bytes!("../../tests/data/replaygain.zvell");
+        let packets = |data: &[u8]| {
+            let size = u32::from_le_bytes(data[20..24].try_into().unwrap()) as usize;
+            data[28 + size..].to_vec()
+        };
+        fs::write(&path, original).unwrap();
+        let image = jpeg(16);
+        let edit = Edit {
+            title: Some("Свет".into()), artist: Some("Звук".into()),
+            album: Some("Альбом".into()), year: Some("2026".into()),
+            cover: Some(Some(image.clone())), ..Default::default()
+        };
+        edit_copy_if(&path, &copy, &edit, |_| true).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert_eq!(crate::info::read_cover(&copy).unwrap().unwrap().0, image);
+        assert_eq!(read_info(&copy).unwrap().gain_db, Some(-4.25));
+        assert_eq!(packets(&fs::read(&copy).unwrap()), packets(original));
+        fs::rename(&copy, &path).unwrap();
+        edit_tags(&path, &Edit { title: Some(String::new()), cover: Some(None), ..Default::default() }).unwrap();
+        let after = read_info(&path).unwrap();
+        assert_eq!(after.artist.as_deref(), Some("Звук"));
+        assert!(!after.has_cover && after.title.is_none());
+        assert_eq!(packets(&fs::read(&path).unwrap()), packets(original));
+        for at in [24, original.len() - 1] {
+            let mut damaged = *original;
+            damaged[at] ^= 1;
+            fs::write(&path, damaged).unwrap();
+            assert!(edit_tags(&path, &edit).is_err());
+            assert_eq!(fs::read(&path).unwrap(), damaged);
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     /// Главы, вложенные на тысячи уровней: правка тега отказывает ошибкой, а не роняет процесс (стек, память).
     #[test]
