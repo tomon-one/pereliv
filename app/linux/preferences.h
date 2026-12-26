@@ -686,7 +686,14 @@ class Preferences final : public QWidget {
         for (auto &entry : language::locales) languages.append(QString::fromUtf8(entry.nativeName));
         row("globe",uiText("Язык интерфейса"),uiText("Изменения вступят в силу после перезапуска"),
             select(languages,language::preference,[this](int i) {
-                if (!language::save(i)) notify(uiText("Не удалось сохранить язык"));
+                if (!language::save(i)) return notify(uiText("Не удалось сохранить язык"));
+                const auto *selected=language::resolve(i);
+                if (selected==language::active) return;
+                Sheet prompt(&w);
+                prompt.setWindowTitle(uiText("Перезапустить плеер?"));
+                prompt.question(QString(uiText("Новый язык — %1. Если отложить, он применится при следующем запуске."))
+                    .arg(QString::fromUtf8(selected->nativeName)),uiText("Перезапустить"),nullptr,uiText("Позже"));
+                if (prompt.confirmed()) QCoreApplication::exit(restartForLanguage);
             }));
         const auto actions=w.opening.actions();
         row("open-full",uiText("Размер окна при запуске"),{},select({uiText("как при закрытии"),uiText("развёрнутое"),uiText("обычное")},

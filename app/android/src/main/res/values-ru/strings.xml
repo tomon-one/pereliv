@@ -8,7 +8,6 @@
     <string name="widget_nothing">"Ничего не играет"</string>
     <string name="language">"Язык"</string>
     <string name="language_search">"язык русский английский language English"</string>
-    <string name="language_restart">"Новый язык появится после перезапуска плеера"</string>
     <string name="file_collection">"Перелив — коллекция.pereliv"</string>
     <string name="favorite_name">"Избранное"</string>
     <string name="system_default">"Система"</string>

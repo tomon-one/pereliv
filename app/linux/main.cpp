@@ -271,6 +271,8 @@ struct FilePaths {
     }
 };
 
+static constexpr int restartForLanguage = 42;
+
 class Window : public QWidget {
     FrameClock frames;
     QSplitter body;
@@ -4156,7 +4158,7 @@ static void requestExit(int) {
     errno = saved;
 }
 
-int main(int argc, char **argv) {
+static int runPlayer(int argc, char **argv) {
 #ifdef __GLIBC__
     // Полноразмерные кадры переходов живут доли секунды. Не оставлять их в куче после закрытия панели.
     if (!qEnvironmentVariableIsSet("MALLOC_MMAP_THRESHOLD_")) mallopt(M_MMAP_THRESHOLD,512*1024);
@@ -4231,4 +4233,14 @@ int main(int argc, char **argv) {
     const int result = app.exec();
     launcher.window = nullptr;
     return result;
+}
+
+// Сначала деструкторы сохраняют сессию и отпускают блокировки. Тот же процесс
+// сохраняет монтирование AppImage. Не открываем повторно файлы из аргументов.
+int main(int argc, char **argv) {
+    const int result = runPlayer(argc, argv);
+    if (result != restartForLanguage) return result;
+    ::execl("/proc/self/exe", argv[0], static_cast<char *>(nullptr));
+    qWarning("%s: %s", uiText("Не удалось перезапустить плеер"), std::strerror(errno));
+    return 1;
 }

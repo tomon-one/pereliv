@@ -2728,8 +2728,11 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             5 -> {
                 dialog.choice(tab,ui(R.string.language),ui(R.string.language_search),
                     Ui.options(),Ui.selected(this)) { index ->
+                    val previous=Ui.locale.language
                     Ui.select(this,index)
-                    Toast.makeText(this,ui(R.string.language_restart),Toast.LENGTH_LONG).show()
+                    Ui.start(application)
+                    // Пересоздаём только окно. Служба воспроизведения продолжает играть.
+                    if (Ui.locale.language!=previous) recreate()
                 }
                 if (player.displayOptions != null) {
                     option(ui(R.string.p_clear_data), ui(R.string.p_clear_data_keywords), symbol=R.drawable.panel_broom) {

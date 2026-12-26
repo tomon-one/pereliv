@@ -8,7 +8,6 @@
     <string name="widget_nothing">"Nothing playing"</string>
     <string name="language">"Language"</string>
     <string name="language_search">"language English Russian язык русский"</string>
-    <string name="language_restart">"The language will change when you restart the player"</string>
     <string name="file_collection">"Pereliv — collection.pereliv"</string>
     <string name="favorite_name">"Favorites"</string>
     <string name="system_default">"System"</string>

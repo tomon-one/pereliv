@@ -38,10 +38,13 @@ inline int indexOf(const QString &code) {
         if (code==QLatin1String(locales[i].code)) return int(i)+1;
     return 0;
 }
+inline const Locale *resolve(int choice) {
+    const int index=choice ? choice : indexOf(QLocale::system().uiLanguages().value(0).section('-',0,0));
+    return &locales[index ? index-1 : 1];
+}
 inline QByteArray init() {
     preference=indexOf(settings().value("language").toString());
-    const int resolved=preference ? preference : indexOf(QLocale::system().uiLanguages().value(0).section('-',0,0));
-    active=&locales[resolved ? resolved-1 : 1];
+    active=resolve(preference);
     return active->code;
 }
 inline bool save(int index) {
