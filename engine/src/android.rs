@@ -8,31 +8,31 @@ use jni_sys::{JNI_ERR, JNI_OK, JNI_VERSION_1_6, JNIEnv, JavaVM, jint};
 
 unsafe fn application(env: *mut JNIEnv) -> Option<*mut c_void> {
     unsafe {
-        let f = **env;
-        let class = f.FindClass?(env, c"android/app/ActivityThread".as_ptr());
-        if class.is_null() || f.ExceptionCheck?(env) != 0 {
-            f.ExceptionClear?(env);
+        let f = &(**env).v1_6;
+        let class = (f.FindClass)(env, c"android/app/ActivityThread".as_ptr());
+        if class.is_null() || (f.ExceptionCheck)(env) {
+            (f.ExceptionClear)(env);
             return None;
         }
-        let method = f.GetStaticMethodID?(
+        let method = (f.GetStaticMethodID)(
             env,
             class,
             c"currentApplication".as_ptr(),
             c"()Landroid/app/Application;".as_ptr(),
         );
-        if method.is_null() || f.ExceptionCheck?(env) != 0 {
-            f.ExceptionClear?(env);
+        if method.is_null() || (f.ExceptionCheck)(env) {
+            (f.ExceptionClear)(env);
             return None;
         }
-        let app = f.CallStaticObjectMethodA?(env, class, method, null_mut());
-        if app.is_null() || f.ExceptionCheck?(env) != 0 {
-            f.ExceptionClear?(env);
+        let app = (f.CallStaticObjectMethodA)(env, class, method, null_mut());
+        if app.is_null() || (f.ExceptionCheck)(env) {
+            (f.ExceptionClear)(env);
             return None;
         }
         // Глобальная ссылка: контекст живёт, пока живёт процесс
-        let global = f.NewGlobalRef?(env, app);
-        f.DeleteLocalRef?(env, app);
-        f.DeleteLocalRef?(env, class);
+        let global = (f.NewGlobalRef)(env, app);
+        (f.DeleteLocalRef)(env, app);
+        (f.DeleteLocalRef)(env, class);
         (!global.is_null()).then_some(global.cast())
     }
 }
@@ -41,7 +41,7 @@ unsafe fn application(env: *mut JNIEnv) -> Option<*mut c_void> {
 pub unsafe extern "system" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void) -> jint {
     unsafe {
         let mut env: *mut JNIEnv = null_mut();
-        let Some(get_env) = (**vm).GetEnv else { return JNI_ERR };
+        let get_env = (**vm).v1_2.GetEnv;
         if get_env(vm, (&mut env as *mut *mut JNIEnv).cast(), JNI_VERSION_1_6) != JNI_OK || env.is_null() {
             return JNI_ERR;
         }

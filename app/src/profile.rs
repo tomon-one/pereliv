@@ -334,7 +334,9 @@ impl Profile {
                 .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&path)?;
             let info = file.metadata()?;
             if !info.is_file() { return Err(Error::other("Журнал недоступен")); }
-            let mut line = format!("{} {event}", chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now()));
+            let now = time::OffsetDateTime::now_utc();
+            let mut line = format!("{} {:02}:{:02}:{:02}.{:09} UTC {event}", now.date(),
+                now.hour(), now.minute(), now.second(), now.nanosecond());
             if self.state["journalNames"] == true && let Some(name) = private {
                 line.push(' ');
                 line.extend(name.chars().filter(|c| !c.is_control()).take(2048));

@@ -2,7 +2,7 @@
 // проверяется заново перед показом и загрузкой.
 use super::{Session, profile};
 use base64::{Engine, prelude::BASE64_STANDARD};
-use chrono::{DateTime, SecondsFormat, Utc};
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use ring::signature::{ED25519, UnparsedPublicKey};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -79,11 +79,11 @@ impl Release {
 }
 
 fn seconds(value: &Value) -> Option<i64> {
-    Some(DateTime::parse_from_rfc3339(value.as_str()?).ok()?.timestamp())
+    Some(OffsetDateTime::parse(value.as_str()?, &Rfc3339).ok()?.unix_timestamp())
 }
 
 fn iso(seconds: i64) -> Value {
-    DateTime::from_timestamp(seconds, 0).map(|d| d.to_rfc3339_opts(SecondsFormat::Secs, true)).into()
+    OffsetDateTime::from_unix_timestamp(seconds).ok().and_then(|d| d.format(&Rfc3339).ok()).into()
 }
 
 fn interval(last: i64) -> i64 {
@@ -138,7 +138,7 @@ impl Session {
         let old = data["news"].take();
         let mut news = serde_json::from_value::<Release>(old).ok()
             .filter(|n| version(&n.version) > version(VERSION) && n.verify(&key).is_ok());
-        let now = DateTime::<Utc>::from(std::time::SystemTime::now()).timestamp();
+        let now = OffsetDateTime::now_utc().unix_timestamp();
         let mut failure = None;
         let mut write = true;
         match action {
@@ -246,6 +246,15 @@ mod tests {
         for tail in ["v/", "v/file/extra", "v/%2e%2e", "../file", "v/a%2Fb", "v/file#fragment", "v/a?wrong"] {
             assert!(!redirect(&format!("{DOWNLOAD}{tail}")));
         }
+    }
+
+    #[test]
+    fn saved_update_times_remain_compatible() {
+        assert_eq!(seconds(&json!("1970-01-01T07:00:00.945+07:00")), Some(0));
+        assert_eq!(iso(0), json!("1970-01-01T00:00:00Z"));
+        assert_eq!(seconds(&iso(1_800_000_000)), Some(1_800_000_000));
+        assert_eq!(seconds(&json!("bad")), None);
+        assert!(iso(i64::MAX).is_null());
     }
 
     #[test]

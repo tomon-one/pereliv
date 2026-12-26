@@ -37,8 +37,9 @@ pub(crate) fn dates(year: i32, day: i32) -> Vec<String> {
     let now = calendar(year);
     let next = calendar(year+1);
     let date = |y, d: i32| {
-        let start = chrono::NaiveDate::from_ymd_opt(y, 1, 1).unwrap();
-        (start + chrono::Days::new((d-1) as u64)).format("%d.%m.%Y").to_string()
+        let start = time::Date::from_ordinal_date(y, 1).unwrap();
+        let date = start + time::Duration::days(i64::from(d - 1));
+        format!("{:02}.{:02}.{:04}", date.day(), date.month() as u8, date.year())
     };
     (0..NAMES.len()).map(|i| {
         let (y, (start, end)) = if i == 0 && day <= 10 {

@@ -80,7 +80,7 @@ def demoTracks = tasks.register('demoTracks') {
 }
 android {
     namespace = 'ru.pereliv.blik'
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = upgrade ? 'ru.pereliv.pereliv' : 'ru.pereliv.blik'

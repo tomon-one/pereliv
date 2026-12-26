@@ -3,7 +3,7 @@
 ## «Блик» 0.2.1
 
 Исходники обеих платформ находятся в `app/`. Для линковки общего движка
-нужны Rust с Cargo и компилятор C.
+нужны Rust с Cargo и компилятор C. В CI используется Rust 1.101.0.
 
 ### Linux на Qt
 
@@ -31,7 +31,7 @@ CXX=clang++ bash app/linux/build.sh
 
 ### Android на Kotlin
 
-Сборка проверена с JDK 25, Gradle 9.9.4, Android SDK 36 и NDK
+Сборка проверена с JDK 25, Gradle 9.9.4, Android SDK 37 и NDK
 28.2.13676358. Также нужны cargo-ndk и FFmpeg с `anullsrc`, `gradients`,
 FLAC и MJPEG.
 Укажите путь к NDK в `ANDROID_NDK_HOME` и добавьте Rust-цель
