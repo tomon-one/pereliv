@@ -1,4 +1,5 @@
 #pragma once
+#include "language.h"
 #include <QCheckBox>
 #include <QLineEdit>
 #include <QDate>
@@ -114,7 +115,7 @@ class Palette final : public QWidget {
     QWidget line;
     Slider hue, saturation, value;
     QLineEdit hex, name;
-    QPushButton save{"Сохранить тему"}, apply{"Готово"};
+    QPushButton save{uiText("Сохранить тему")}, apply{uiText("Готово")};
     QToolButton plus, minus;
     int index=0;
     bool updating=false;
@@ -143,7 +144,7 @@ class Palette final : public QWidget {
         line.setStyleSheet("#ramp {border-radius:10px;background:"+brush+"}");
         plus.setVisible(colors.size()<5);
         minus.setVisible(colors.size()>1);
-        description.setText(index ? "Цвет градиента" : "Основной цвет");
+        description.setText(index ? uiText("Цвет градиента") : uiText("Основной цвет"));
         if (preview) preview(colors,brush);
     }
     void closeEvent(QCloseEvent *event) override {
@@ -175,7 +176,7 @@ public:
         for (int i=0;i<5;++i) {
             auto *b=new QToolButton(this);
             b->setFixedSize(34,34);
-            b->setAccessibleName(QString("Цвет %1").arg(i+1));
+            b->setAccessibleName(QString(uiText("Цвет %1")).arg(i+1));
             swatches.append(b);
             row->addWidget(b);
             connect(b,&QToolButton::clicked,this,[this,i]{index=i;refresh(true,true);});
@@ -183,7 +184,7 @@ public:
         for (auto *b : {&plus,&minus}) {
             b->setIcon(glyph(b==&plus ? "plus-circle" : "minus-circle",ink,20,devicePixelRatioF()));
             b->setIconSize(QSize(20,20));
-            b->setAccessibleName(b==&plus ? "Добавить цвет" : "Удалить цвет");
+            b->setAccessibleName(b==&plus ? uiText("Добавить цвет") : uiText("Удалить цвет"));
             b->setFixedSize(30,30);
             row->addWidget(b);
         }
@@ -207,9 +208,9 @@ public:
         auto *form=new QFormLayout;
         box->addLayout(form);
         form->setVerticalSpacing(0);
-        form->addRow("Тон",&hue);
-        form->addRow("Насыщенность",&saturation);
-        form->addRow("Яркость",&value);
+        form->addRow(uiText("Тон"),&hue);
+        form->addRow(uiText("Насыщенность"),&saturation);
+        form->addRow(uiText("Яркость"),&value);
         for (auto *bar : {&hue,&saturation,&value}) {
             bar->setRange(0,bar==&hue ? 359 : 255);
             bar->setFixedHeight(20);
@@ -219,12 +220,12 @@ public:
                 refresh(false,true);
             });
         }
-        auto *code=new QLabel("Код цвета");
+        auto *code=new QLabel(uiText("Код цвета"));
         code->setObjectName("sub");
         code->setBuddy(&hex);
         box->addWidget(code);
         box->addWidget(&hex);
-        hex.setAccessibleName("Код цвета");
+        hex.setAccessibleName(uiText("Код цвета"));
         hex.setMinimumHeight(36);
         name.setMinimumHeight(36);
         hex.setMaxLength(7);
@@ -246,13 +247,13 @@ public:
         auto *title=new QHBoxLayout;
         box->addLayout(title);
         if (custom) name.setText(active["name"].toString());
-        name.setPlaceholderText("Название темы");
+        name.setPlaceholderText(uiText("Название темы"));
         title->addWidget(&name);
         title->addWidget(&save);
         auto *buttons=new QDialogButtonBox;
         buttons->setLayoutDirection(Qt::RightToLeft);
         buttons->setSizePolicy(QSizePolicy::Maximum,QSizePolicy::Fixed);
-        buttons->addButton("Отменить",QDialogButtonBox::RejectRole);
+        buttons->addButton(uiText("Отменить"),QDialogButtonBox::RejectRole);
         buttons->addButton(&apply,QDialogButtonBox::AcceptRole);
         box->addWidget(buttons,0,Qt::AlignRight|Qt::AlignAbsolute);
         connect(buttons,&QDialogButtonBox::rejected,this,[submit]{ submit({}); });
@@ -281,7 +282,7 @@ class Dialog final : public QDialog {
         for (int i=0; i<calendar.size(); ++i) {
             const auto entry = calendar[i].toObject();
             auto *action = actions.at(i+1);
-            action->setText(entry["name"].toString()+"\t"+entry["dates"].toString());
+            action->setText(language::themeName(entry["name"].toString())+"\t"+entry["dates"].toString());
             action->setEnabled(entry["available"].toBool());
             action->setChecked(active["name"]==entry["name"]);
         }
@@ -295,7 +296,7 @@ class Dialog final : public QDialog {
 public:
     static void edit(QWidget *parent,QJsonObject active,bool custom,std::function<void(QJsonObject)> submit) {
         QDialog dialog(parent);
-        dialog.setWindowTitle("Своя тема");
+        dialog.setWindowTitle(uiText("Своя тема"));
         QVBoxLayout layout(&dialog);
         Palette editor(&dialog,active,custom,[&](QJsonObject changes){
             if (changes.isEmpty()) { dialog.reject(); return; }
@@ -308,26 +309,26 @@ public:
 public:
     std::function<void(QJsonObject)> submit;
     Dialog(QWidget *parent, const Surface &bg) : QDialog(parent), surface(bg) {
-        setWindowTitle("Настройки · Облик");
+        setWindowTitle(uiText("Настройки · Облик"));
         setAttribute(Qt::WA_DeleteOnClose);
         setAttribute(Qt::WA_OpaquePaintEvent);
         auto *form = new QFormLayout(this);
         form->setContentsMargins(34,18,34,32);
         form->setVerticalSpacing(14);
         seasons = new QPushButton;
-        form->addRow(new QLabel("<b>Облик</b>"),seasons);
+        form->addRow(new QLabel(uiText("<b>Облик</b>")),seasons);
         connect(seasons,&QPushButton::clicked,this,[this] {
             auto *menu = new QMenu(this);
             menu->setAttribute(Qt::WA_DeleteOnClose);
             collection = menu;
             auto *intro = new QWidgetAction(menu);
-            auto *label = new QLabel("Коллекция · открой плеер в любой из указанных дней.\nОбе даты включены, время местное. Тема останется навсегда.");
+            auto *label = new QLabel(uiText("Коллекция · открой плеер в любой из указанных дней.\nОбе даты включены, время местное. Тема останется навсегда."));
             label->setMargin(10);
             intro->setDefaultWidget(label);
             menu->addAction(intro);
             for (auto v : calendar) {
                 const auto name = v.toObject()["name"].toString();
-                auto *action = menu->addAction(name);
+                auto *action = menu->addAction(language::themeName(name));
                 action->setCheckable(true);
                 connect(action,&QAction::triggered,this,[this,name] { change("choose",name); });
             }
@@ -341,48 +342,48 @@ public:
             c->setIconSize(directionSize);
             form->addRow(title,c);
             connect(c,&QComboBox::activated,this,[=](int i) {
-                change(key,keys.isEmpty() ? c->currentText() : keys.at(i));
+                change(key,keys.isEmpty() ? c->currentData().toString() : keys.at(i));
             });
             return c;
         };
-        shade = combo("Тема",{"Система","Светлая","Тёмная"},shades,"shade");
-        choice = combo("Палитра",{},{}, "choose");
+        shade = combo(uiText("Тема"),{uiText("Система"),uiText("Светлая"),uiText("Тёмная")},shades,"shade");
+        choice = combo(uiText("Палитра"),{},{}, "choose");
         auto *actions = new QHBoxLayout;
-        auto *custom = new QPushButton("Своя тема…");
-        remove = new QPushButton("Удалить");
+        auto *custom = new QPushButton(uiText("Своя тема…"));
+        remove = new QPushButton(uiText("Удалить"));
         actions->addWidget(custom);
         actions->addWidget(remove);
         form->addRow("",actions);
         connect(custom,&QPushButton::clicked,this,[this]{ edit(this,active,remove->isEnabled(),submit); });
         connect(remove,&QPushButton::clicked,this,[this] {
             auto name = active["name"].toString();
-            if (QMessageBox::question(this,"Облик","Удалить тему «"+name+"»?") == QMessageBox::Yes)
+            if (QMessageBox::question(this,uiText("Облик"),QString(uiText("Удалить тему «%1»?")).arg(name)) == QMessageBox::Yes)
                 change("remove",name);
         });
-        tint = combo("Цвет темы на фоне",{"нет","слегка","заметно","сильно"},tints,"tint");
+        tint = combo(uiText("Цвет темы на фоне"),{uiText("нет"),uiText("слегка"),uiText("заметно"),uiText("сильно")},tints,"tint");
         auto check = [&](QString title, QString key) {
             auto *box = new QCheckBox(title);
             form->addRow(box);
             connect(box,&QCheckBox::clicked,this,[=](bool on) { change(key,on); });
             return box;
         };
-        runs = check("Градиент фона","runs");
-        slope = combo("Направление",{"снизу вверх","сверху вниз","слева направо","справа налево",
-            "из угла вверх","из угла вниз","из середины"},slopes,"slope");
-        blur = check("Размытие стекла","blur");
+        runs = check(uiText("Градиент фона"),"runs");
+        slope = combo(uiText("Направление"),{uiText("снизу вверх"),uiText("сверху вниз"),uiText("слева направо"),uiText("справа налево"),
+            uiText("из угла вверх"),uiText("из угла вниз"),uiText("из середины")},slopes,"slope");
+        blur = check(uiText("Размытие стекла"),"blur");
         auto *opacity = new QHBoxLayout;
         veil = new QSlider(Qt::Horizontal);
-        veil->setAccessibleName("Непрозрачность стекла");
+        veil->setAccessibleName(uiText("Непрозрачность стекла"));
         veil->setRange(85,100);
         veil->setTracking(false);
         amount = new QLabel;
         opacity->addWidget(veil);
         opacity->addWidget(amount);
-        form->addRow("Непрозрачность",opacity);
+        form->addRow(uiText("Непрозрачность"),opacity);
         connect(veil,&QSlider::sliderMoved,this,[this](int n) { amount->setText(QString::number(n)+" %"); });
         connect(veil,&QSlider::valueChanged,this,[this](int n) { change("veil",n/100.); });
-        motion = check("Анимации","motion");
-        auto *done = new QPushButton("Готово");
+        motion = check(uiText("Анимации"),"motion");
+        auto *done = new QPushButton(uiText("Готово"));
         form->addRow("",done);
         connect(done,&QPushButton::clicked,this,&QDialog::accept);
         resize(480,sizeHint().height());
@@ -395,7 +396,7 @@ public:
         const auto &picture = surface.current.scene;
         seasons->setIcon(picture.isNull() ? QIcon() : QIcon(picture.copy(768,0,128,128)));
         seasons->setIconSize(QSize(30,30));
-        seasons->setText(QString("Сезонные темы · %1 из %2")
+        seasons->setText(QString(uiText("Сезонные темы · %1 из %2"))
             .arg(data["own"].toInt()-data["builtins"].toInt()).arg(calendar.size()));
         auto choices = data["choices"].toArray();
         if (choice->property("palettes").toJsonArray()!=choices) {
@@ -403,9 +404,11 @@ public:
             choice->clear();
             for (int i=0; i<choices.size(); ++i) {
                 auto item = choices.at(i).toObject();
-                choice->addItem(sample(item["colors"].toArray(),5,devicePixelRatioF(),palette().windowText().color()),item["name"].toString());
-                choice->setItemData(i,i<data["builtins"].toInt() ? "Готовая" :
-                    i<data["own"].toInt() ? "Сезонная" : "Своя",Qt::ToolTipRole);
+                const auto label=item["name"].toString();
+                choice->addItem(sample(item["colors"].toArray(),5,devicePixelRatioF(),palette().windowText().color()),
+                                i<data["own"].toInt() ? language::themeName(label) : label,label);
+                choice->setItemData(i,i<data["builtins"].toInt() ? uiText("Готовая") :
+                    i<data["own"].toInt() ? uiText("Сезонная") : uiText("Своя"),Qt::ToolTipRole);
             }
         }
         if (active!=data["active"].toObject()) {
@@ -416,8 +419,8 @@ public:
         }
         updateCalendar();
         // В 0.1.1 можно применить палитру без добавления в список своих тем.
-        choice->setPlaceholderText(active["name"].toString());
-        choice->setCurrentIndex(choice->findText(active["name"].toString()));
+        choice->setPlaceholderText(language::themeName(active["name"].toString()));
+        choice->setCurrentIndex(choice->findData(active["name"].toString()));
         remove->setEnabled(choice->currentIndex()>=data["own"].toInt());
         tint->setCurrentIndex(data["tint"].toInt());
         slope->setCurrentIndex(data["slope"].toInt());

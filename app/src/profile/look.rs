@@ -252,7 +252,7 @@ pub(crate) fn appearance(dir: &Path, patch: &Value, year: i32, day: i32) -> Resu
     let own = choices.len();
     let mut themes: Vec<_> = data["themes"].as_array().into_iter().flatten().take(13).filter_map(theme).collect();
     if let Some(name) = patch["remove"].as_str() {
-        let i = themes.iter().position(|v| v["name"] == name).ok_or_else(|| Error::other("Тема не найдена"))?;
+        let i = themes.iter().position(|v| v["name"] == name).ok_or_else(|| Error::other(crate::i18n::tr("Тема не найдена")))?;
         themes.remove(i);
         if data["palette"]["name"] == name { data["palette"] = choices[0].clone(); }
         data["themes"] = json!(themes);
@@ -260,7 +260,7 @@ pub(crate) fn appearance(dir: &Path, patch: &Value, year: i32, day: i32) -> Resu
     }
     if let Some(colors) = patch.get("palette") {
         let next = theme(&json!({"name":"своя","colors":colors}))
-            .ok_or_else(|| Error::other("Нужен хотя бы один цвет"))?;
+            .ok_or_else(|| Error::other(crate::i18n::tr("Нужен хотя бы один цвет")))?;
         if data["palette"] != next { data["palette"] = next; dirty = true; }
     }
     if patch["custom"].is_object() {
@@ -268,19 +268,19 @@ pub(crate) fn appearance(dir: &Path, patch: &Value, year: i32, day: i32) -> Resu
         let name = v["name"].as_str().unwrap_or("").trim();
         let same = |item: &Value| item["name"].as_str().is_some_and(|s| s.to_lowercase() == name.to_lowercase());
         if name.is_empty() || ["закат","своя"].iter().chain(BUILTIN).chain(NAMES).any(|s| s.to_lowercase() == name.to_lowercase()) {
-            return Err(Error::other("Укажи другое название темы"));
+            return Err(Error::other(crate::i18n::tr("Укажи другое название темы")));
         }
-        let value = theme(v).ok_or_else(|| Error::other("Нужен хотя бы один цвет"))?;
+        let value = theme(v).ok_or_else(|| Error::other(crate::i18n::tr("Нужен хотя бы один цвет")))?;
         if let Some(slot) = themes.iter_mut().find(|t| same(t)) { *slot = value.clone(); }
         else if themes.len() < 13 { themes.push(value.clone()); }
-        else { return Err(Error::other("Уже сохранено 13 тем. Удали одну из них")); }
+        else { return Err(Error::other(crate::i18n::tr("Уже сохранено 13 тем. Удали одну из них"))); }
         data["themes"] = json!(themes);
         data["palette"] = value;
         dirty = true;
     }
     choices.extend(themes);
     if let Some(name) = patch["choose"].as_str() {
-        let selected = choices.iter().find(|v| v["name"] == name).ok_or_else(|| Error::other("Тема недоступна"))?;
+        let selected = choices.iter().find(|v| v["name"] == name).ok_or_else(|| Error::other(crate::i18n::tr("Тема недоступна")))?;
         if &data["palette"] != selected { data["palette"] = selected.clone(); dirty = true; }
     }
     for key in ["shade","tint","runs","slope","veil","blur","motion","wheel","tips"] {
@@ -293,7 +293,7 @@ pub(crate) fn appearance(dir: &Path, patch: &Value, year: i32, day: i32) -> Resu
             "veil" => v.as_f64().is_some_and(|n| (0.85..=1.).contains(&n)),
             _ => v.is_boolean(),
         };
-        if !valid { return Err(Error::other("Неверное значение настройки")); }
+        if !valid { return Err(Error::other(crate::i18n::tr("Неверное значение настройки"))); }
         data[key] = v.clone();
         dirty = true;
     }
@@ -318,7 +318,7 @@ pub(crate) fn appearance(dir: &Path, patch: &Value, year: i32, day: i32) -> Resu
 
 impl Session {
     pub(crate) fn look(&self, patch: &str, year: i32, day: i32) -> Result<String> {
-        let dir = &self.profile.as_ref().ok_or_else(|| Error::other("Профиль не открыт"))?.dir;
+        let dir = &self.profile.as_ref().ok_or_else(|| Error::other(crate::i18n::tr("Профиль не открыт")))?.dir;
         Ok(appearance(dir,&serde_json::from_str(patch)?,year,day)?.to_string())
     }
 }

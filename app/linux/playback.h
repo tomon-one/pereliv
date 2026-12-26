@@ -1,4 +1,5 @@
 #pragma once
+#include "language.h"
 #include <QApplication>
 #include <QDialog>
 #include <QKeyEvent>
@@ -942,7 +943,7 @@ public:
     ~Wave() override { delete strip; }
     Wave() : QSlider(Qt::Horizontal) {
         setFixedHeight(12);
-        setAccessibleName("Позиция");
+        setAccessibleName(uiText("Позиция"));
         knob.setDuration(180);
         knob.setStartValue(0.);
         knob.setEndValue(5.);

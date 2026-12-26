@@ -22,6 +22,7 @@ typedef struct {
     const char *data;
     size_t len;
 } BlikText;
+void blik_set_language(BlikText code);
 typedef struct {
     BlikText title, artist, album, album_artist, genre, path;
     uint64_t cover_key;
@@ -117,8 +118,8 @@ bool blik_search(const Blik *, BlikText query, void *context, void (*ready)(void
 bool blik_play_found(Blik *, size_t id, const int *ids, size_t count, BlikState *out);
 BlikText blik_sorting(const Blik *, bool lists, bool *down);
 char *blik_list_cover(const Blik *, size_t list);
-uint8_t *blik_export_collection(const Blik *, size_t *len);
-char *blik_import_collection(Blik *, BlikText data, BlikCachedRow *sorted, size_t count, bool *refresh);
+uint8_t *blik_export_collection(const Blik *, size_t *len, BlikText playlist, BlikText destination);
+char *blik_import_collection(Blik *, BlikText data, BlikText origin, BlikCachedRow *sorted, size_t count, bool *refresh);
 bool blik_collection(Blik *, BlikText op, int list, int row, BlikText text, BlikText jpeg,
                      BlikCachedRow *sorted, size_t count, bool *refresh);
 BlikText blik_list_name(const Blik *, size_t list);

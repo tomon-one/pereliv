@@ -1,4 +1,5 @@
 #pragma once
+#include "language.h"
 #include "upload.h"
 #include "mpris.h"
 #include <QCoreApplication>
@@ -58,7 +59,7 @@ class Discord final : public QObject {
         QSaveFile file(profile.filePath(name));
         if (!file.open(QIODevice::WriteOnly) || !file.setPermissions(QFile::ReadOwner | QFile::WriteOwner)
             || file.write(bytes) != bytes.size() || !file.commit())
-            return "Не удалось записать " + name + " · " + file.errorString();
+            return uiText("Не удалось записать ") + name + " · " + file.errorString();
         return {};
     }
 
@@ -80,7 +81,7 @@ class Discord final : public QObject {
                 fetch->deleteLater();
                 fetch = nullptr;
                 const auto hash = QJsonDocument::fromJson(data).object()["icon"].toString();
-                if (!error.isEmpty()) return report("Значок Discord · " + error);
+                if (!error.isEmpty()) return report(uiText("Значок Discord · ") + error);
                 if (hash.isEmpty() || hash.size() > 128) return;
                 for (auto c : hash) if (!c.isLetterOrNumber() && c != '_') return;
                 icon = base + hash + ".png?size=512";
@@ -107,7 +108,7 @@ class Discord final : public QObject {
     }
 
     void cacheLink(const QString &path, const QByteArray &url) {
-        if (!QDir().mkpath(folder())) return report("Не удалось создать кэш обложек Discord");
+        if (!QDir().mkpath(folder())) return report(uiText("Не удалось создать кэш обложек Discord"));
         const auto failure = save(path, url);
         if (!failure.isEmpty()) report(failure);
     }
@@ -140,10 +141,10 @@ class Discord final : public QObject {
             upload = nullptr;
             if (!host) {
                 attempted = true;
-                if (!result.isEmpty()) return report("Обложка Discord · " + result);
+                if (!result.isEmpty()) return report(uiText("Обложка Discord · ") + result);
                 if (automatic) waitTracks = 10;
-                return report(automatic ? "Хранилища обложек недоступны. Повтор через 10 треков"
-                                        : "Не удалось загрузить обложку в " + QString(selected()->name));
+                return report(automatic ? uiText("Хранилища обложек недоступны. Повтор через 10 треков")
+                                        : uiText("Не удалось загрузить обложку в ") + QString(selected()->name));
             }
             if (!active()) return;
             artwork = result;
@@ -193,7 +194,7 @@ class Discord final : public QObject {
             }
             if (!error.isEmpty()) {
                 searchAfter = clock.elapsed() + 60000;
-                report("Обложка Discord · " + error);
+                report(uiText("Обложка Discord · ") + error);
             } else cacheLink(path, url);
             if (url.isEmpty()) {
                 shareCover();
@@ -213,7 +214,7 @@ class Discord final : public QObject {
 
     QJsonObject activity() const {
         auto line = artist;
-        if (!state.playing) line = artist.isEmpty() ? "⏸ На паузе" : "⏸ На паузе · " + artist;
+        if (!state.playing) line = artist.isEmpty() ? uiText("⏸ На паузе") : uiText("⏸ На паузе · ") + artist;
         QJsonObject card{{"type", 2}, {"details", clipped(title).leftJustified(2)},
                          {"state", line.isEmpty() ? QString("—") : clipped(line)}};
         if (state.playing && state.duration > 0 && state.position <= state.duration)
@@ -228,10 +229,10 @@ class Discord final : public QObject {
             if (!album.isEmpty()) assets["large_text"] = clipped(album);
             if (favorite && prefs["heart"].toBool(true)) {
                 assets["small_image"] = "heart";
-                assets["small_text"] = "В избранном";
+                assets["small_text"] = uiText("В избранном");
             } else if (image != icon && !icon.isEmpty() && prefs["appIcon"].toBool(true)) {
                 assets["small_image"] = icon;
-                assets["small_text"] = "Перелив";
+                assets["small_text"] = uiText("Перелив");
             }
             card["assets"] = assets;
         }
@@ -356,7 +357,7 @@ class Discord final : public QObject {
     void failed(bool timeout) {
         pending.clear();
         if (retried) {
-            report(timeout ? "Discord не подтвердил карточку" : "Discord отклонил карточку");
+            report(timeout ? uiText("Discord не подтвердил карточку") : uiText("Discord отклонил карточку"));
             if (timeout) lost();
             return;
         }
@@ -455,7 +456,7 @@ public:
                 if (file.open(QIODevice::ReadOnly) && file.size() <= maxFrame) doc = QJsonDocument::fromJson(file.readAll());
                 if (!doc.isObject()) {
                     unreadable = true;
-                    report("Не удалось прочитать discord.json. Показ трека отключён");
+                    report(uiText("Не удалось прочитать discord.json. Показ трека отключён"));
                 } else {
                     prefs = doc.object();
                     // У «Искры» было одно разрешение. Разделяем его только при чтении старого файла.
@@ -478,7 +479,7 @@ public:
 
     void configure(QJsonObject changes) {
         asking = false;
-        if (unreadable) return report("Настройки Discord не сохранены. Проверь discord.json");
+        if (unreadable) return report(uiText("Настройки Discord не сохранены. Проверь discord.json"));
         if (!online) return;
         auto next = prefs;
         next["catalogImages"] = catalogImages();

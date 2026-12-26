@@ -20,7 +20,7 @@ class Preferences final : public QWidget {
             p.drawRoundedRect(QRectF(rect()).adjusted(.5,.5,-.5,-.5),14,14);
         }
     } sample;
-    QLabel sampleCaption{"ОБРАЗЕЦ"};
+    QLabel sampleCaption{uiText("ОБРАЗЕЦ")};
     QLineEdit search;
     QLabel message;
     QToolButton leave, quit, find;
@@ -31,8 +31,8 @@ class Preferences final : public QWidget {
     Titles track;
     Slider progress;
     QList<Knob *> transport;
-    QStringList names{"Облик","Коллекция","Воспроизведение","Библиотека","Интерфейс",
-                      "Сеть","Данные плеера"};
+    QStringList names{uiText("Облик"),uiText("Коллекция"),uiText("Воспроизведение"),uiText("Библиотека"),uiText("Интерфейс"),
+                      uiText("Сеть"),uiText("Данные плеера")};
     QList<QToolButton *> buttons;
     int page=0, contentWidth=0;
     bool compact=false;
@@ -403,7 +403,7 @@ class Preferences final : public QWidget {
         text->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
         line->addWidget(bar);
         line->addWidget(text);
-        auto show=[text,unit](int n){ text->setText(!n && unit==" с" ? "выкл." : QString::number(n)+unit); };
+        auto show=[text,unit](int n){ text->setText(!n && unit==uiText(" с") ? uiText("выкл.") : QString::number(n)+unit); };
         show(value);
         connect(bar,&QSlider::sliderMoved,text,show);
         connect(bar,&QSlider::valueChanged,text,show);
@@ -452,7 +452,7 @@ class Preferences final : public QWidget {
         auto *tones=new QWidget;
         auto *line=new QHBoxLayout(tones);
         line->setContentsMargins(0,0,0,0); line->setSpacing(0);
-        const QStringList labels{"Система","Светлая","Тёмная"};
+        const QStringList labels{uiText("Система"),uiText("Светлая"),uiText("Тёмная")};
         for (int i=0;i<3;++i) {
             auto *b=button(labels[i],"tone");
             b->setCheckable(true);
@@ -461,25 +461,28 @@ class Preferences final : public QWidget {
             connect(b,&QToolButton::clicked,this,[this,i]{ w.requestLook({{"shade",look::shades[i]}}); });
             line->addWidget(b);
         }
-        row("contrast","Тема",{},tones);
+        row("contrast",uiText("Тема"),{},tones);
         const auto active=w.theme["active"].toObject();
         auto colors=active["colors"].toArray();
         const auto name=active["name"].toString();
-        if (sectionMatch || matches("Цвет палитра своя "+name)) {
-            auto *selected=button(name,"option");
+        const auto choices=w.theme["choices"].toArray();
+        const auto index=std::find(choices.constBegin(),choices.constEnd(),QJsonValue(active))-choices.constBegin();
+        const auto display=index<w.theme["own"].toInt() ? language::themeName(name) : name;
+        if (sectionMatch || matches(uiText("Цвет палитра своя ")+display)) {
+            auto *selected=button(display,"option");
             connect(selected,&QToolButton::clicked,this,[this]{ editTheme(); });
-            row("palette","Цвет",{},selected);
+            row("palette",uiText("Цвет"),{},selected);
             auto *grid=new QGridLayout;
             grid->setContentsMargins(10,0,10,0);
             grid->setSpacing(0);
             const int count=qBound(2,(contentWidth-28)/90,8);
-            const auto choices=w.theme["choices"].toArray();
             int cell=0;
             for (int i=0;i<=choices.size();++i) {
                 if (i>=w.theme["builtins"].toInt() && i<w.theme["own"].toInt()) continue;
                 const bool add=i==choices.size();
                 const auto data=add ? QJsonObject{} : choices[i].toObject();
-                auto *b=button(add ? "своя" : data["name"].toString(),"palette");
+                const auto label=data["name"].toString();
+                auto *b=button(add ? uiText("своя") : i<w.theme["own"].toInt() ? language::themeName(label) : label,"palette");
                 const bool on=!add && active==data;
                 b->setCheckable(on);
                 b->setChecked(on);
@@ -516,17 +519,17 @@ class Preferences final : public QWidget {
             paletteBox->setContentsMargins(10,0,10,0);
             box->addLayout(paletteBox);
             for (int i=w.theme["own"].toInt();i<choices.size();++i) if (choices[i].toObject()==active) {
-                auto *remove=button("Удалить");
+                auto *remove=button(uiText("Удалить"));
                 connect(remove,&QToolButton::clicked,this,[this,name]{
-                    if (w.confirmRemoval("Удалить тему?",name,"Удалить")) w.requestLook({{"remove",name}});
+                    if (w.confirmRemoval(uiText("Удалить тему?"),name,uiText("Удалить"))) w.requestLook({{"remove",name}});
                 });
-                row("brush","Своя тема",name,remove);
+                row("brush",uiText("Своя тема"),name,remove);
             }
         }
-        row("bucket","Цвет темы на фоне",{},select({"нет","слегка","заметно","сильно"},w.theme["tint"].toInt(),
+        row("bucket",uiText("Цвет темы на фоне"),{},select({uiText("нет"),uiText("слегка"),uiText("заметно"),uiText("сильно")},w.theme["tint"].toInt(),
             [this](int i){ w.requestLook({{"tint",look::tints[i]}}); }));
         if (w.theme["tint"].toInt()) {
-            row("gradient","Градиент фона",{},toggle(w.theme["runs"].toBool(),[this](bool on){ w.requestLook({{"runs",on}}); }));
+            row("gradient",uiText("Градиент фона"),{},toggle(w.theme["runs"].toBool(),[this](bool on){ w.requestLook({{"runs",on}}); }));
             if (w.theme["runs"].toBool()) {
                 if (active["seedAt"].toInt()*2>=colors.size()) {
                     QJsonArray reversed;
@@ -537,15 +540,15 @@ class Preferences final : public QWidget {
                 auto mix=[](int a,int b){ return qRound(.7*a+.3*b); };
                 colors.prepend(qint64(qRgb(mix(base.red(),start.red()),mix(base.green(),start.green()),
                                             mix(base.blue(),start.blue()))));
-                row("arrow-out","Направление градиента",{},select(
-                    {"снизу вверх","сверху вниз","слева направо","справа налево","из угла вверх","из угла вниз","из середины"},
+                row("arrow-out",uiText("Направление градиента"),{},select(
+                    {uiText("снизу вверх"),uiText("сверху вниз"),uiText("слева направо"),uiText("справа налево"),uiText("из угла вверх"),uiText("из угла вниз"),uiText("из середины")},
                     w.theme["slope"].toInt(),[this](int i){ w.requestLook({{"slope",look::slopes[i]}}); },colors));
             }
         }
-        row("blur","Размытие стекла","Размывает фон за панелями. Может замедлять прокрутку",
+        row("blur",uiText("Размытие стекла"),uiText("Размывает фон за панелями. Может замедлять прокрутку"),
             toggle(w.theme["blur"].toBool(),[this](bool on){w.requestLook({{"blur",on}});}));
         if (w.theme["blur"].toBool())
-            row("drop","Непрозрачность стекла",{},scale(85,100,qRound(w.theme["veil"].toDouble()*100)," %",
+            row("drop",uiText("Непрозрачность стекла"),{},scale(85,100,qRound(w.theme["veil"].toDouble()*100)," %",
                 [this](int n){ w.requestLook({{"veil",n/100.}}); }));
     }
     void editTheme() {
@@ -626,16 +629,16 @@ class Preferences final : public QWidget {
         QTimer::singleShot(0,editor,[this]{ if (editor) scroll.ensureWidgetVisible(editor,8,8); });
     }
     void sound() {
-        row("animation","Перелив","Конец трека звучит вместе с началом следующего",
-            scale(0,12,qRound(audio.blendMs/1000.)," с",[this](int n){ audio.blendMs=n*1000; w.saveSound(audio); }));
-        row("levels","Нормализация громкости","Тихие и громкие треки звучат примерно на одном уровне",
+        row("animation",uiText("Перелив треков"),uiText("Конец трека звучит вместе с началом следующего"),
+            scale(0,12,qRound(audio.blendMs/1000.),uiText(" с"),[this](int n){ audio.blendMs=n*1000; w.saveSound(audio); }));
+        row("levels",uiText("Нормализация громкости"),uiText("Тихие и громкие треки звучат примерно на одном уровне"),
             toggle(audio.leveling,[this](bool on){ audio.leveling=on; w.saveSound(audio); }));
-        row("levels","Сохранять ReplayGain в файлах","Другие плееры смогут использовать теги ReplayGain",
+        row("levels",uiText("Сохранять ReplayGain в файлах"),uiText("Другие плееры смогут использовать теги ReplayGain"),
             toggle(audio.writeGain,[this](bool on){ audio.writeGain=on; w.saveSound(audio); }));
-        row("fast-forward","Шаг перемотки","Для клавиш ← и →",
-            scale(1,30,w.seek.singleStep()/1000," с",[this](int n){ w.saveStep(n); }));
-        row("skip-previous","Кнопка «Назад»","После этого времени кнопка возвращает к началу трека",
-            scale(0,10,qRound(audio.backMs/1000.)," с",[this](int n){ audio.backMs=n*1000; w.saveSound(audio); }));
+        row("fast-forward",uiText("Шаг перемотки"),uiText("Для клавиш ← и →"),
+            scale(1,30,w.seek.singleStep()/1000,uiText(" с"),[this](int n){ w.saveStep(n); }));
+        row("skip-previous",uiText("Кнопка «Назад»"),uiText("После этого времени кнопка возвращает к началу трека"),
+            scale(0,10,qRound(audio.backMs/1000.),uiText(" с"),[this](int n){ audio.backMs=n*1000; w.saveSound(audio); }));
     }
     void readLibrary() {
         if (readingLibrary || !w.library.isEnabled()) return;
@@ -656,64 +659,70 @@ class Preferences final : public QWidget {
     }
     void library() {
         if (summary.isEmpty()) readLibrary();
-        auto *refresh=button("Обновить");
+        auto *refresh=button(uiText("Обновить"));
         connect(refresh,&QToolButton::clicked,this,[this]{ w.refreshLibrary(false); });
-        if (issues) action("alert",QString("Ошибок чтения: %1").arg(issues),
-                                      w.library,"Открыть список файлов и причины ошибок");
+        if (issues) action("alert",QString(uiText("Ошибок чтения: %1")).arg(issues),
+                                      w.library,uiText("Открыть список файлов и причины ошибок"));
         refresh->setEnabled(w.library.isEnabled());
         connect(&w.library,&QAction::enabledChanged,refresh,&QWidget::setEnabled);
-        libraryDetails=row("library","В библиотеке",summary.isEmpty() ? QString("Треков — %1").arg(w.tiles.count) : summary,refresh);
-        row("line-spacing","Высота строки в «Прослушивании»","В компактных строках название и исполнитель стоят рядом",
+        libraryDetails=row("library",uiText("В библиотеке"),summary.isEmpty() ? QString(uiText("Треков — %1")).arg(w.tiles.count) : summary,refresh);
+        row("line-spacing",uiText("Высота строки в «Прослушивании»"),uiText("В компактных строках название и исполнитель стоят рядом"),
             scale(36,60,w.order.height,{},[this](int n){ w.setRows(n); w.saveLayout("rowHeight",n); }));
-        row("grid","Столбцы сетки",{},select({"автоматически","2","3","4","5","6","7","8"},qMax(0,w.columns-1),
+        row("grid",uiText("Столбцы сетки"),{},select({uiText("автоматически"),"2","3","4","5","6","7","8"},qMax(0,w.columns-1),
             [this](int i){ int n=i ? i+1 : 0; w.setColumns(n); w.saveLayout("columns",n); }));
-        option("file-move","Перемещать файлы при перетаскивании",w.moveDropped,w.moveDropped.toolTip());
-        row("trash","Удаление файлов","При удалении из меню трека",select({"в корзину","навсегда"},w.eraseNow,
+        option("file-move",uiText("Перемещать файлы при перетаскивании"),w.moveDropped,w.moveDropped.toolTip());
+        row("trash",uiText("Удаление файлов"),uiText("При удалении из меню трека"),select({uiText("в корзину"),uiText("навсегда")},w.eraseNow,
             [this](int i){ w.saveFileOptions(w.showFolder,i==1); }));
-        row("folder-open","Пункт «Показать в папке»","В меню трека",
+        row("folder-open",uiText("Пункт «Показать в папке»"),uiText("В меню трека"),
             toggle(w.showFolder,[this](bool on){ w.saveFileOptions(on,w.eraseNow); }));
         auto *tags=button({});
         w.icon(*tags,"chevron",w.muted,18);
         connect(tags,&QToolButton::clicked,this,[this]{ w.refreshLibrary(true); });
-        row("refresh","Перечитать теги всех файлов","После изменений в другой программе",tags);
-        action("rename","Переименовать файлы по тегам…",w.batch,"«Исполнитель - Название»");
+        row("refresh",uiText("Перечитать теги всех файлов"),uiText("После изменений в другой программе"),tags);
+        action("rename",uiText("Переименовать файлы по тегам…"),w.batch,uiText("«Исполнитель - Название»"));
     }
     void interface() {
+        QStringList languages{uiText("Система")};
+        for (auto &entry : language::locales) languages.append(QString::fromUtf8(entry.nativeName));
+        row("globe",uiText("Язык интерфейса"),uiText("Изменения вступят в силу после перезапуска"),
+            select(languages,language::preference,[this](int i) {
+                if (!language::save(i)) notify(uiText("Не удалось сохранить язык"));
+            }));
         const auto actions=w.opening.actions();
-        row("open-full","Размер окна при запуске",{},select({"как при закрытии","развёрнутое","обычное"},
+        row("open-full",uiText("Размер окна при запуске"),{},select({uiText("как при закрытии"),uiText("развёрнутое"),uiText("обычное")},
             actions.indexOf(w.opening.checkedAction()),[actions](int i){ actions[i]->trigger(); }));
-        option("terminal","Автозапуск плеера",w.autostart,w.autostart.toolTip());
-        action("keyboard","Горячие клавиши",w.keys);
-        option("bulb","Подсказки при наведении",w.tips);
-        row("animation","Анимации","Переходы, эффекты кнопок и анимация полосы воспроизведения",
+        option("terminal",uiText("Автозапуск плеера"),w.autostart,w.autostart.toolTip());
+        action("keyboard",uiText("Горячие клавиши"),w.keys);
+        option("bulb",uiText("Подсказки при наведении"),w.tips);
+        row("animation",uiText("Анимации"),uiText("Переходы, эффекты кнопок и анимация полосы воспроизведения"),
             toggle(w.motion,[this](bool on){ w.requestLook({{"motion",on}}); }));
-        option("mouse","Автопрокрутка колёсиком",w.wheel,"Скорость зависит от расстояния курсора до точки нажатия");
+        option("mouse",uiText("Автопрокрутка колёсиком"),w.wheel,uiText("Скорость зависит от расстояния курсора до точки нажатия"));
     }
     void network() {
-        row("globe","Доступ к интернету","Для онлайн-поиска, каталогов, обновлений и Discord",
+        row("globe",uiText("Доступ к интернету"),uiText("Для онлайн-поиска, каталогов, обновлений и Discord"),
             toggle(w.online,[this](bool on){ w.saveNetwork(on,apple,shops,proxy); }));
-        auto *edit=button("Задать");
+        auto *edit=button(uiText("Задать"));
         edit->setEnabled(w.online);
         connect(edit,&QToolButton::clicked,this,[this]{
-            auto address=w.textPrompt("HTTP-прокси","Адрес и порт",proxy,"Сохранить",true);
+            auto address=w.textPrompt(uiText("HTTP-прокси"),uiText("Адрес и порт"),proxy,uiText("Сохранить"),true);
             if (address) w.saveNetwork(w.online,apple,shops,*address);
         });
-        row("globe","HTTP-прокси",!w.online ? "Интернет отключён" : proxy.isEmpty() ? "Системный прокси" : proxy,edit);
+        row("globe",uiText("HTTP-прокси"),!w.online ? uiText("Интернет отключён") : proxy.isEmpty() ? uiText("Системный прокси") : proxy,edit);
         auto *ask=toggle(w.online && apple,[this](bool on){ w.saveNetwork(w.online,on,shops,proxy); });
         ask->setEnabled(w.online);
-        row("globe-search","Поиск в Apple Music","Для поиска тегов и обложек передаются исполнитель и название",ask);
+        row("globe-search",uiText("Поиск в Apple Music"),uiText("Для поиска тегов и обложек передаются исполнитель и название"),ask);
         auto *buy=toggle(w.online && shops,[this](bool on){ w.saveNetwork(w.online,apple,on,proxy); });
         buy->setEnabled(w.online);
-        row("store","Показывать, где купить трек","В меню трека",buy);
+        row("store",uiText("Показывать, где купить трек"),uiText("В меню трека"),buy);
     }
 
     bool confirmUpload(bool automatic) {
         Sheet prompt(&w);
-        prompt.setWindowTitle("Публиковать обложки?");
+        prompt.setWindowTitle(uiText("Публиковать обложки?"));
         prompt.question(
-            "Уменьшенная копия станет доступна всем по ссылке."+
-            (automatic ? QString(" При автовыборе копия может попасть в несколько сервисов.") : QString{}),
-            "Публиковать");
+            uiText("Уменьшенная копия станет доступна всем по ссылке.")+
+            (automatic ? QString(uiText(" При автовыборе копия может попасть в несколько сервисов.")) : QString{}),
+            uiText("Публиковать"));
         return prompt.confirmed();
     }
     void discordCard() {
@@ -723,11 +732,11 @@ class Preferences final : public QWidget {
             b->setProperty("discordFlag",key);
             row(icon,label,desc,b);
         };
-        flag("chat","Показывать текущий трек","show","В карточке активности Discord");
-        flag("clock","Скрывать карточку на паузе","hideOnPause","Через 10 секунд");
-        flag("badge","Значок плеера на карточке","appIcon");
-        flag("heart","Отмечать избранное сердцем","heart");
-        flag("globe-search","Обложки из Deezer","catalogImages","Для поиска передаются исполнитель и название трека");
+        flag("chat",uiText("Показывать текущий трек"),"show",uiText("В карточке активности Discord"));
+        flag("clock",uiText("Скрывать карточку на паузе"),"hideOnPause",uiText("Через 10 секунд"));
+        flag("badge",uiText("Значок плеера на карточке"),"appIcon");
+        flag("heart",uiText("Отмечать избранное сердцем"),"heart");
+        flag("globe-search",uiText("Обложки из Deezer"),"catalogImages",uiText("Для поиска передаются исполнитель и название трека"));
         const auto key=data["host"].toString();
         const bool automatic=data["autoHost"].toBool();
         const bool saved=data["hasId"].toBool();
@@ -743,16 +752,16 @@ class Preferences final : public QWidget {
             w.setDiscord(changes);
         });
         share->setProperty("discordFlag","covers");
-        row("cloud-up","Публиковать обложки из файлов","Копия будет доступна всем по ссылке",share);
+        row("cloud-up",uiText("Публиковать обложки из файлов"),uiText("Копия будет доступна всем по ссылке"),share);
         if (data["covers"].toBool()) {
             const auto *selected=hostNamed(key);
-            QStringList names{selected ? "Автоматически · "+QString(selected->name) : "Автоматически"};
+            QStringList names{selected ? uiText("Автоматически · ")+QString(selected->name) : uiText("Автоматически")};
             int current=0;
             for (const auto &host : hosts) {
                 names.append(host.name);
                 if (!automatic && key==host.key) current=names.size()-1;
             }
-            row("globe","Сервис загрузки обложек",{},select(names,current,[this,automatic,saved](int i) {
+            row("globe",uiText("Сервис загрузки обложек"),{},select(names,current,[this,automatic,saved](int i) {
                 if (!i && !automatic && !confirmUpload(true)) { render(); return; }
                 QJsonObject changes{{"autoHost",!i}};
                 if (i) changes["host"]=QString(hosts[i-1].key);
@@ -764,46 +773,46 @@ class Preferences final : public QWidget {
                 w.setDiscord(changes);
             }));
             if (automatic || key=="imgur") {
-                auto *edit=button(saved ? "Изменить" : "Задать");
+                auto *edit=button(saved ? uiText("Изменить") : uiText("Задать"));
                 connect(edit,&QToolButton::clicked,this,[this] {
                     if (auto id=clientId()) w.setDiscord({{"imgurKey",*id}});
                 });
-                row("lock","Client ID Imgur",saved ? "Сохранён" : "Без ключа сервис пропускается",edit);
+                row("lock","Client ID Imgur",saved ? uiText("Сохранён") : uiText("Без ключа сервис пропускается"),edit);
                 if (saved) {
-                    auto *forget=button("Удалить");
+                    auto *forget=button(uiText("Удалить"));
                     connect(forget,&QToolButton::clicked,this,[this,automatic] {
-                        if (!w.confirmRemoval("Удалить Client ID Imgur?",automatic ? "Imgur будет пропускаться." :
-                                "Публикация обложек отключится.","Удалить")) return;
+                        if (!w.confirmRemoval(uiText("Удалить Client ID Imgur?"),automatic ? uiText("Imgur будет пропускаться.") :
+                                uiText("Публикация обложек отключится."),uiText("Удалить"))) return;
                         QJsonObject changes{{"imgurKey",QString{}}};
                         if (!automatic) changes["covers"]=false;
                         w.setDiscord(changes);
                     });
-                    row("trash","Сохранённый ключ Imgur",{},forget);
+                    row("trash",uiText("Сохранённый ключ Imgur"),{},forget);
                 }
             }
         }
-        auto *image=button("Изменить");
+        auto *image=button(uiText("Изменить"));
         const auto url=data["customImage"].toString();
         connect(image,&QToolButton::clicked,this,[this,url] {
-            auto value=w.textPrompt("Изображение для треков без обложки","Адрес HTTPS или пусто для значка плеера",url,"Сохранить",true);
+            auto value=w.textPrompt(uiText("Изображение для треков без обложки"),uiText("Адрес HTTPS или пусто для значка плеера"),url,uiText("Сохранить"),true);
             if (!value) return;
-            if (!value->isEmpty() && !Discord::validImage(*value)) return notify("Укажи адрес HTTPS без логина и пароля");
+            if (!value->isEmpty() && !Discord::validImage(*value)) return notify(uiText("Укажи адрес HTTPS без логина и пароля"));
             w.setDiscord({{"customImage",*value}});
         });
-        row("image","Изображение для треков без обложки",url.isEmpty() ? "Значок плеера" : "По ссылке",image);
+        row("image",uiText("Изображение для треков без обложки"),url.isEmpty() ? uiText("Значок плеера") : uiText("По ссылке"),image);
     }
     std::optional<QString> clientId() {
-        auto id=w.textPrompt("Imgur","Client ID",{},"Сохранить",false,true);
-        if (id && !validClientId(id->toUtf8())) { notify("Проверь Client ID Imgur"); return {}; }
+        auto id=w.textPrompt("Imgur","Client ID",{},uiText("Сохранить"),false,true);
+        if (id && !validClientId(id->toUtf8())) { notify(uiText("Проверь Client ID Imgur")); return {}; }
         return id;
     }
 
     void collection() {
         const auto entries=w.theme["seasons"].toArray();
         const int got=w.theme["own"].toInt()-w.theme["builtins"].toInt();
-        if (sectionMatch || matches("Собрано тем сезон")) {
-            row("sparkles",QString("Собрано тем: %1/%2").arg(got).arg(entries.size()),
-                "Тема открывается в свой сезон и остаётся доступной");
+        if (sectionMatch || matches(uiText("Собрано тем сезон"))) {
+            row("sparkles",QString(uiText("Собрано тем: %1/%2")).arg(got).arg(entries.size()),
+                uiText("Тема открывается в свой сезон и остаётся доступной"));
             auto *line=new QProgressBar;
             line->setFixedHeight(4);
             line->setTextVisible(false);
@@ -830,11 +839,12 @@ class Preferences final : public QWidget {
                 const auto entry=entries[i].toObject();
                 if (entry["available"].toBool()!=owned) continue;
                 const auto name=entry["name"].toString();
-                if (!sectionMatch && !matches(name+" "+entry["dates"].toString())) continue;
-                if (first && !owned) heading("ПРЕДСТОЯЩИЕ ТЕМЫ");
+                const auto display=language::themeName(name);
+                if (!sectionMatch && !matches(display+" "+entry["dates"].toString())) continue;
+                if (first && !owned) heading(uiText("ПРЕДСТОЯЩИЕ ТЕМЫ"));
                 first=false;
                 const bool on=w.theme["active"].toObject()["name"]==name;
-                auto *b=button(owned && !on ? "Применить  " : "","season");
+                auto *b=button(owned && !on ? uiText("Применить  ") : "","season");
                 b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
                 b->setLayoutDirection(Qt::RightToLeft);
                 b->setIconSize({28,28});
@@ -854,19 +864,19 @@ class Preferences final : public QWidget {
                 b->setIcon(pix);
                 b->setEnabled(owned && !on);
                 connect(b,&QToolButton::clicked,this,[this,name]{ w.requestLook({{"choose",name}}); });
-                QString prefix=on ? "Активна · сезон " : owned ? "Сезон " : "Откроется ";
-                row(icons.value(i,"sparkles"),name,prefix+entry["dates"].toString(),b);
+                QString prefix=on ? uiText("Активна · сезон ") : owned ? uiText("Сезон ") : uiText("Откроется ");
+                row(icons.value(i,"sparkles"),display,prefix+entry["dates"].toString(),b);
                 if (!owned && box->count()) {
                     if (auto *item=box->itemAt(box->count()-1)->widget()) item->setObjectName("future");
                 }
             }
         }
-        if (sectionMatch || matches("Перенос экспортировать коллекцию темы избранное и плейлисты в одном файле") ||
-            matches("Перенос импортировать коллекцию дополняет текущую коллекцию данными из файла")) {
-            heading("ПЕРЕНОС");
-            sectionMatch=sectionMatch || matches("Перенос");
-            action("luggage","Экспортировать коллекцию",w.saveCopy,"Темы, избранное и плейлисты в одном файле");
-            action("download","Импортировать коллекцию",w.readCopy,"Дополняет текущую коллекцию данными из файла");
+        if (sectionMatch || matches(uiText("Перенос экспортировать коллекцию темы избранное и плейлисты в одном файле")) ||
+            matches(uiText("Перенос импортировать коллекцию дополняет текущую коллекцию данными из файла"))) {
+            heading(uiText("ПЕРЕНОС"));
+            sectionMatch=sectionMatch || matches(uiText("Перенос"));
+            action("luggage",uiText("Экспортировать коллекцию"),w.saveCopy,uiText("Темы, избранное и плейлисты в одном файле"));
+            action("download",uiText("Импортировать коллекцию"),w.readCopy,uiText("Дополняет текущую коллекцию данными из файла"));
         }
     }
 
@@ -912,37 +922,37 @@ class Preferences final : public QWidget {
         });
     }
     void storage() {
-        if (w.online) action("update","Обновления плеера",w.releases,"Проверка обновлений и загрузка");
-        auto *open=button("Открыть");
+        if (w.online) action("update",uiText("Обновления плеера"),w.releases,uiText("Проверка обновлений и загрузка"));
+        auto *open=button(uiText("Открыть"));
         open->setEnabled(!w.profileFolder.isEmpty());
         connect(open,&QToolButton::clicked,this,[this]{
             if (!QDesktopServices::openUrl(QUrl::fromLocalFile(w.profileFolder)))
-                notify("Не удалось открыть папку с данными");
+                notify(uiText("Не удалось открыть папку с данными"));
         });
-        folderDetails=row("folder","Папка с данными плеера",w.profileFolder+
+        folderDetails=row("folder",uiText("Папка с данными плеера"),w.profileFolder+
             (profileSize.isEmpty() ? QString{} : " · "+profileSize),open);
         if (folderDetails) countFiles();
         const bool beside=w.profileFolder==QFile::decodeName(w.beside)+"/данные";
         option("luggage",w.portable.text(),w.portable,
-               beside!=w.portable.isChecked() ? "Папка сменится после перезапуска" : "Папка «данные» рядом с плеером");
-        if (w.journal.isEnabled() && (page==6 || sectionMatch || matches("журнал подробность журнала названия файлов и запросы"))) journalSettings();
+               beside!=w.portable.isChecked() ? uiText("Папка сменится после перезапуска") : uiText("Папка «данные» рядом с плеером"));
+        if (w.journal.isEnabled() && (page==6 || sectionMatch || matches(uiText("журнал подробность журнала названия файлов и запросы")))) journalSettings();
         const int flags=logInfo["flags"].toInt(-1);
-        action("receipt","Журнал плеера",w.journal,flags<0 ? QString{} : "Размер · "+bytes(logInfo["size"].toInteger()),"Открыть");
+        action("receipt",uiText("Журнал плеера"),w.journal,flags<0 ? QString{} : uiText("Размер · ")+bytes(logInfo["size"].toInteger()),uiText("Открыть"));
         if (flags>=0) {
-            row("tune","Подробность журнала",{},select({"кратко","подробно"},flags&1,
+            row("tune",uiText("Подробность журнала"),{},select({uiText("кратко"),uiText("подробно")},flags&1,
                 [this](int n){ journalSettings((logInfo["flags"].toInt()&2)|n); }));
-            row("badge","Названия файлов и запросы","Записывать имена файлов и адреса запросов",
+            row("badge",uiText("Названия файлов и запросы"),uiText("Записывать имена файлов и адреса запросов"),
                 toggle(flags&2,[this](bool on){ journalSettings((logInfo["flags"].toInt()&1)|(on ? 2 : 0)); }));
         }
-        action("broom","Очистить данные…",w.clearData,"Кэш обложек, замеры громкости, свой порядок, избранное и плейлисты");
-        action("reset","Сбросить все настройки…",w.reset);
-        if (!sectionMatch && !matches("О программе Перелив версия лицензии и исходники")) return;
-        auto *version=new QLabel("Перелив · Блик 0.2.1<br><i>Собрано задолго до рассвета</i><br><br>© 2026 Tomon · GPL 3.0 или новее");
+        action("broom",uiText("Очистить данные…"),w.clearData,uiText("Кэш обложек, замеры громкости, свой порядок, избранное и плейлисты"));
+        action("reset",uiText("Сбросить все настройки…"),w.reset);
+        if (!sectionMatch && !matches(uiText("О программе Перелив версия лицензии и исходники"))) return;
+        auto *version=new QLabel(uiText("Перелив · Блик 0.2.1<br><i>Собрано задолго до рассвета</i><br><br>© 2026 Tomon · GPL 3.0 или новее"));
         version->setObjectName("sub");
         version->setAlignment(Qt::AlignCenter);
         box->addSpacing(12);
         box->addWidget(version);
-        auto *licenses=button("Лицензии и исходники");
+        auto *licenses=button(uiText("Лицензии и исходники"));
         connect(licenses,&QToolButton::clicked,w.about,&QAction::trigger);
         box->addWidget(licenses,0,Qt::AlignHCenter);
         box->addSpacing(8);
@@ -962,7 +972,7 @@ class Preferences final : public QWidget {
     }
 
     void addCard(int i,QString name,bool tall) {
-        sectionMatch=matches(i==7 ? "Сеть Discord дискорд" : name);
+        sectionMatch=matches(i==7 ? uiText("Сеть Discord дискорд") : name);
         auto *card=new QWidget;
         card->setObjectName("card");
         card->setAttribute(Qt::WA_StyledBackground);
@@ -1025,7 +1035,7 @@ class Preferences final : public QWidget {
             addCard(i,names[i],tall);
             if (i==5 && w.online && loaded) addCard(7,"Discord",tall);
         }
-        if (!list->count()) list->addWidget(new QLabel("Ничего не найдено"));
+        if (!list->count()) list->addWidget(new QLabel(uiText("Ничего не найдено")));
         list->addStretch();
         transparent(scroll,pageBody);
         scroll.verticalScrollBar()->setValue(offset);
@@ -1081,7 +1091,7 @@ public:
         w.icon(*transport[4],w.repeat==2 ? "repeat-one" : "repeat",w.muted,18);
         transport[0]->light(w.mix.isChecked());
         transport[4]->light(w.repeat!=0);
-        transport[2]->setToolTip(w.playing ? "Пауза" : "Играть");
+        transport[2]->setToolTip(w.playing ? uiText("Пауза") : uiText("Играть"));
     }
 
     void refresh(bool palette=false) {
@@ -1120,17 +1130,17 @@ public:
         setAttribute(Qt::WA_OpaquePaintEvent);
         setFocusPolicy(Qt::StrongFocus);
         leave.setParent(&side);
-        leave.setText("  Настройки");
+        leave.setText(uiText("  Настройки"));
         leave.setObjectName("back");
         leave.setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         connect(&leave,&QToolButton::clicked,this,[this]{back();});
         search.setParent(&side);
-        search.setPlaceholderText("  Поиск");
+        search.setPlaceholderText(uiText("  Поиск"));
         search.setClearButtonEnabled(true);
         search.addAction(QIcon(glyph("search",w.muted,18,devicePixelRatioF())),QLineEdit::LeadingPosition);
         connect(&search,&QLineEdit::textChanged,this,[this]{ scroll.verticalScrollBar()->setValue(0); render(); });
         find.setParent(&side);
-        find.setAccessibleName("Поиск по настройкам");
+        find.setAccessibleName(uiText("Поиск по настройкам"));
         find.setCheckable(true);
         connect(&find,&QToolButton::toggled,this,[this](bool on) {
             if (!compact) return;
@@ -1164,7 +1174,7 @@ public:
         dissolve.duration(150);
         quit.setParent(this);
         quit.setObjectName("exit");
-        quit.setText("Закрыть плеер");
+        quit.setText(uiText("Закрыть плеер"));
         connect(&quit,&QToolButton::clicked,&w,&QWidget::close);
         message.setParent(this);
         message.setTextFormat(Qt::PlainText);

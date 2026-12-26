@@ -1,4 +1,5 @@
 #pragma once
+#include "language.h"
 #include "catalog.h"
 #include <QApplication>
 #include <QBuffer>
@@ -186,7 +187,7 @@ class TrackEditor final : public PanelDialog {
     QIcon original;
     Artwork picture;
     QLabel message;
-    QPushButton restore{"Вернуть обложку"}, remove{"Убрать обложку"};
+    QPushButton restore{uiText("Вернуть обложку")}, remove{uiText("Убрать обложку")};
     bool embedded=false;
     void showPicture(const QImage &image) {
         picture.name=fields[0].text();
@@ -268,7 +269,7 @@ class TrackEditor final : public PanelDialog {
     QLineEdit fields[5];
     QVariantAnimation searching, settleSearch;
     QPointF searchOffset;
-    QPushButton search, apply{"Применить"}, buy{"Где купить"};
+    QPushButton search, apply{uiText("Применить")}, buy{uiText("Где купить")};
     SmoothView<QListWidget> results;
     class FieldChoice final : public QCheckBox {
         bool hitButton(const QPoint &at) const override { return rect().contains(at); }
@@ -291,7 +292,7 @@ class TrackEditor final : public PanelDialog {
     QJsonArray rows;
     QJsonObject choice;
     const QStringList keys{"title", "artist", "album", "year"};
-    const QStringList names{"Название", "Исполнитель", "Альбом", "Год", "Имя файла"};
+    const QStringList names{uiText("Название"), uiText("Исполнитель"), uiText("Альбом"), uiText("Год"), uiText("Имя файла")};
     int query = 0, selection = 0;
     bool saving = false;
     const bool animateSearch;
@@ -332,7 +333,7 @@ class TrackEditor final : public PanelDialog {
 
     void prepare(const QByteArray &image, const QString &file = {}) {
         setEnabled(false);
-        message.setText("Подготовка обложки…");
+        message.setText(uiText("Подготовка обложки…"));
         auto done = reply([this, file](QByteArray data, QString error) {
             setEnabled(true);
             message.setText(error);
@@ -370,7 +371,7 @@ class TrackEditor final : public PanelDialog {
         take[4].setVisible(row["cover"].isString());
         apply.setVisible(any || row["cover"].isString());
         buy.setVisible(row["page"].isString());
-        message.setText(any ? "" : "Теги совпадают");
+        message.setText(any ? "" : uiText("Теги совпадают"));
     }
 
     void find() {
@@ -378,7 +379,7 @@ class TrackEditor final : public PanelDialog {
         results.clear();
         search.setEnabled(false);
         if (animateSearch) searching.start();
-        message.setText("Поиск в каталогах…");
+        message.setText(uiText("Поиск в каталогах…"));
         auto done = reply([this, id = ++query](QByteArray data, QString error) {
             if (animateSearch) {
                 searching.stop();
@@ -388,8 +389,8 @@ class TrackEditor final : public PanelDialog {
             if (!error.isEmpty()) return message.setText(error);
             const auto result = QJsonDocument::fromJson(data).object();
             rows = result["rows"].toArray();
-            if (rows.isEmpty()) return message.setText("В каталогах трек не нашёлся");
-            message.setText(result["remixes"].toBool() ? "В каталогах только ремиксы и переделки" : "");
+            if (rows.isEmpty()) return message.setText(uiText("В каталогах трек не нашёлся"));
+            message.setText(result["remixes"].toBool() ? uiText("В каталогах только ремиксы и переделки") : "");
             QHash<QString, QList<int>> thumbs;
             for (int i = 0; i < rows.size(); ++i) {
                 const auto row = rows.at(i).toObject();
@@ -426,7 +427,7 @@ public:
     TrackEditor(QWidget *parent, const QPalette &pal, Catalog *net, QThreadPool &pool, const QByteArray &snapshot,
                 const QIcon &icon, bool apple, bool tips,bool motion,int seconds,double veil,const QString &accent)
         : PanelDialog(parent), catalog(net), pool(pool), original(icon), animateSearch(motion), tips(tips) {
-        setWindowTitle("Изменить трек");
+        setWindowTitle(uiText("Изменить трек"));
         setAttribute(Qt::WA_DeleteOnClose);
         if (net) connect(this, &QObject::destroyed, net, &QObject::deleteLater);
         const auto info = QJsonDocument::fromJson(snapshot).object();
@@ -474,7 +475,7 @@ public:
         auto *close=new QToolButton;
         close->setFixedSize(32,32);
         close->setIcon(glyph("close",pal.placeholderText().color(),18,devicePixelRatioF()));
-        close->setAccessibleName("Закрыть");
+        close->setAccessibleName(uiText("Закрыть"));
         connect(close,&QToolButton::clicked,this,&TrackEditor::reject);
         header->addWidget(close);
         header->addSpacing(5);
@@ -485,11 +486,11 @@ public:
         name->setTextFormat(Qt::PlainText);
         name->setText(name->fontMetrics().elidedText(title,Qt::ElideRight,qMax(90,qMin(parent->width()-270,400))));
         labels->addWidget(name);
-        auto *caption=new QLabel("Изменить трек");
+        auto *caption=new QLabel(uiText("Изменить трек"));
         caption->setObjectName("editorHint");
         labels->addWidget(caption);
         header->addLayout(labels,1);
-        auto *saveButton=buttons.addButton("Сохранить",QDialogButtonBox::AcceptRole);
+        auto *saveButton=buttons.addButton(uiText("Сохранить"),QDialogButtonBox::AcceptRole);
         saveButton->setObjectName("save");
         saveButton->setFixedHeight(24);
         header->addWidget(&buttons);
@@ -501,8 +502,8 @@ public:
         auto *tabs=new QTabBar;
         tabs->setExpanding(false);
         tabs->setDrawBase(false);
-        tabs->addTab("Теги");
-        tabs->addTab("Файл");
+        tabs->addTab(uiText("Теги"));
+        tabs->addTab(uiText("Файл"));
         box->addWidget(tabs);
         auto *pages=new QStackedWidget;
         box->addWidget(pages,1);
@@ -545,7 +546,7 @@ public:
         auto *actions=new QVBoxLayout;
         actions->setSpacing(3);
         art->addLayout(actions);
-        auto *pick=new QPushButton("Выбрать обложку…");
+        auto *pick=new QPushButton(uiText("Выбрать обложку…"));
         pick->setIcon(glyph("image",pal.windowText().color(),18,devicePixelRatioF()));
         pick->setIconSize(QSize(18,18));
         for (auto *button : {pick,&remove,&restore}) actions->addWidget(button,0,Qt::AlignLeft);
@@ -556,7 +557,7 @@ public:
         art->addStretch();
         embedded=info["embedded"].toBool();
         connect(pick, &QPushButton::clicked, this, [this] {
-            auto *file = new QFileDialog(this, "Выбрать обложку", {}, "Обложки (*.jpg *.jpeg *.png *.webp)");
+            auto *file = new QFileDialog(this, uiText("Выбрать обложку"), {}, uiText("Обложки (*.jpg *.jpeg *.png *.webp)"));
             file->setAttribute(Qt::WA_DeleteOnClose);
             file->setFileMode(QFileDialog::ExistingFile);
             connect(file, &QFileDialog::fileSelected, this, [this](const QString &path) { prepare({}, path); });
@@ -592,7 +593,7 @@ public:
         file->setContentsMargins(8,10,8,12);
         file->setSpacing(0);
         file->addWidget(field(4));
-        auto *suggest=new QPushButton("По тегам");
+        auto *suggest=new QPushButton(uiText("По тегам"));
         suggest->setFlat(true);
         suggest->setIcon(glyph("wand",pal.windowText().color(),18,devicePixelRatioF()));
         suggest->setIconSize(QSize(18,18));
@@ -616,10 +617,10 @@ public:
             key->setFixedWidth(110);
             facts->addRow(key,label);
         };
-        fact("Папка",path.absolutePath()+"/");
-        fact("Формат",path.suffix().toUpper());
-        fact("Размер",info["size_label"].toString());
-        if (seconds>0) fact("Длительность",QString::asprintf("%d:%02d",seconds/60,seconds%60));
+        fact(uiText("Папка"),path.absolutePath()+"/");
+        fact(uiText("Формат"),path.suffix().toUpper());
+        fact(uiText("Размер"),info["size_label"].toString());
+        if (seconds>0) fact(uiText("Длительность"),QString::asprintf("%d:%02d",seconds/60,seconds%60));
         file->addStretch();
         connect(suggest, &QPushButton::clicked, this, [this] {
             fields[4].setText(QString::fromUtf8(takeString(blik_name_by_tags(
@@ -632,7 +633,7 @@ public:
         columns->addWidget(divider);
         auto *right=new QVBoxLayout;
         columns->addLayout(right,1);
-        search.setText("Найти оригинал в каталогах");
+        search.setText(uiText("Найти оригинал в каталогах"));
         search.setEnabled(net);
         search.setObjectName("pick");
         search.setIconSize(QSize(20,20));
@@ -640,9 +641,9 @@ public:
         pick->setFixedHeight(24);
         right->setSpacing(8);
         right->addWidget(&search,0,Qt::AlignLeft);
-        auto *hint=new QLabel(!net ? "Интернет отключён в настройках" :
-            apple ? "Apple Music и Deezer: название, альбом, год и обложка оригинала." :
-                    "Deezer: название, альбом, год и обложка оригинала.");
+        auto *hint=new QLabel(!net ? uiText("Интернет отключён в настройках") :
+            apple ? uiText("Apple Music и Deezer: название, альбом, год и обложка оригинала.") :
+                    uiText("Deezer: название, альбом, год и обложка оригинала."));
         hint->setObjectName("editorHint");
         hint->setWordWrap(true);
         right->addWidget(hint);
@@ -697,7 +698,7 @@ public:
                 check.setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
                 right->addWidget(&check);
             }
-            take[4].setText("Взять обложку");
+            take[4].setText(uiText("Взять обложку"));
             right->addWidget(&apply);
             right->addWidget(&buy);
             clearChoice();
@@ -709,7 +710,7 @@ public:
                 auto row = rows.at(results.row(item)).toObject();
                 const auto album = row["album_id"].toInteger();
                 if (album <= 0) return choose(row);
-                message.setText("Загрузка года выпуска…");
+                message.setText(uiText("Загрузка года выпуска…"));
                 detail(album, {}, false, reply([this, id = selection, row](QByteArray year, QString) mutable {
                     if (id != selection) return;
                     if (!year.isEmpty()) row["year"] = QString::fromUtf8(year);
@@ -718,16 +719,16 @@ public:
             });
             connect(&buy, &QPushButton::clicked, this, [this] {
                 if (!QDesktopServices::openUrl(QUrl(choice["page"].toString(), QUrl::StrictMode)))
-                    message.setText("Не удалось открыть страницу трека");
+                    message.setText(uiText("Не удалось открыть страницу трека"));
             });
             connect(&apply, &QPushButton::clicked, this, [this] {
                 if (!take[4].isChecked()) return applyFields();
                 setEnabled(false);
-                message.setText("Загрузка обложки…");
+                message.setText(uiText("Загрузка обложки…"));
                 detail(0, choice["cover"].toString(), true, reply([this](QByteArray data, QString error) {
                     if (error.isEmpty()) return prepare(data);
                     setEnabled(true);
-                    message.setText("Обложка из каталога — " + error);
+                    message.setText(uiText("Обложка из каталога — ") + error);
                 }));
             });
         }
@@ -743,7 +744,7 @@ public:
             if (jpeg.isNull() && values == tags) return accept();
             saving = true;
             setEnabled(false);
-            message.setText("Сохранение…");
+            message.setText(uiText("Сохранение…"));
             save(QJsonDocument(values).toJson(QJsonDocument::Compact));
         });
         tabs->setFocus();

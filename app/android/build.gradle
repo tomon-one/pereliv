@@ -84,7 +84,7 @@ android {
 
     defaultConfig {
         applicationId = upgrade ? 'ru.pereliv.pereliv' : 'ru.pereliv.blik'
-        manifestPlaceholders = [playerLabel: upgrade ? 'Перелив' : 'Перелив · Блик']
+        manifestPlaceholders = [playerLabel: upgrade ? '@string/app_name' : '@string/app_name_test']
         minSdk = 26
         targetSdk = 36
         versionName = upgrade ? 'pr-Блик.0.2.1' : '0.2.1-test'

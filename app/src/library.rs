@@ -17,12 +17,13 @@ pub(super) struct Stamp {
 }
 
 fn size_label(bytes: u64) -> String {
-    match bytes {
-        0..1024 => format!("{bytes} Б"),
-        1024..1_048_576 => format!("{} КБ", (bytes + 512) / 1024),
-        1_048_576..1_073_741_824 => format!("{:.1} МБ", bytes as f64 / 1_048_576.).replace('.', ","),
-        _ => format!("{:.1} ГБ", bytes as f64 / 1_073_741_824.).replace('.', ","),
-    }
+    let value = match bytes {
+        0..1024 => crate::i18n::bytes(bytes),
+        1024..1_048_576 => crate::i18n::kb((bytes + 512) / 1024),
+        1_048_576..1_073_741_824 => crate::i18n::mb(bytes as f64 / 1_048_576.),
+        _ => crate::i18n::gb(bytes as f64 / 1_073_741_824.),
+    };
+    if pereliv_engine::i18n::language() == "ru" && bytes >= 1_048_576 { value.replace('.', ",") } else { value }
 }
 
 impl Stamp {
@@ -81,10 +82,10 @@ struct Cached {
 pub(super) fn read_info(path: &Path) -> Result<info::TrackInfo> {
     info::read_info(path).map_err(|error| {
         let reason = match error {
-            ReadError::Open(e) if e.kind() == ErrorKind::PermissionDenied => "нет доступа к файлу",
-            ReadError::Open(_) => "не удалось открыть файл",
-            ReadError::Broken(_) => "файл повреждён",
-            ReadError::Unsupported(_) => "формат не распознан или не поддерживается",
+            ReadError::Open(e) if e.kind() == ErrorKind::PermissionDenied => crate::i18n::tr("нет доступа к файлу"),
+            ReadError::Open(_) => crate::i18n::tr("не удалось открыть файл"),
+            ReadError::Broken(_) => crate::i18n::tr("файл повреждён"),
+            ReadError::Unsupported(_) => crate::i18n::tr("формат не распознан или не поддерживается"),
         };
         Error::other(format!("{}: {reason}", path.display()))
     })
@@ -162,7 +163,7 @@ fn cache(dir: &Path, writable: &mut bool) -> Result<HashMap<PathBuf, Cached>> {
         let path = std::mem::take(&mut row.path);
         if path.as_os_str().is_empty() || by_path.insert(path, row).is_some() {
             *writable = false;
-            eprintln!("library.json: повреждён или повторяется путь");
+            eprintln!("{}", crate::i18n::tr("library.json: повреждён или повторяется путь"));
         }
     }
     Ok(by_path)
@@ -171,7 +172,7 @@ fn cache(dir: &Path, writable: &mut bool) -> Result<HashMap<PathBuf, Cached>> {
 pub(super) fn clear_gains(dir: &Path) -> Result<()> {
     let mut writable = true;
     let mut rows = read_rows(dir, &mut writable)?;
-    if !writable { return Err(Error::other("Повреждён кэш библиотеки")); }
+    if !writable { return Err(Error::other(crate::i18n::tr("Повреждён кэш библиотеки"))); }
     let mut dirty = false;
     for row in &mut rows {
         dirty |= row.own_gain_db.take().is_some() || row.gain_file.is_some() || row.write_later;
@@ -186,11 +187,11 @@ pub(super) fn save_gains(dir: &Path, gains: &HashMap<PathBuf, (Stamp, Update)>) 
     let mut writable = true;
     let mut rows = read_rows(dir, &mut writable)?;
     if !writable || rows.is_empty() {
-        return Err(Error::other("Не удалось прочитать library.json для записи замеров"));
+        return Err(Error::other(crate::i18n::tr("Не удалось прочитать library.json для записи замеров")));
     }
     let mut seen = HashSet::with_capacity(rows.len());
     if rows.iter().any(|row| row.path.as_os_str().is_empty() || !seen.insert(&row.path)) {
-        return Err(Error::other("library.json: повреждён или повторяется путь"));
+        return Err(Error::other(crate::i18n::tr("library.json: повреждён или повторяется путь")));
     }
     drop(seen);
     let mut dirty = false;
@@ -263,17 +264,18 @@ impl super::Session {
 }
 
 fn summary(count: usize, ms: u64, bytes: u64) -> String {
-    let noun = match (count % 10, count % 100) {
-        (_, 11..=14) => "треков",
-        (1, _) => "трек",
-        (2..=4, _) => "трека",
+    let noun = match (pereliv_engine::i18n::language(), count % 10, count % 100) {
+        ("en", _, _) => if count == 1 { "track" } else { "tracks" },
+        (_, _, 11..=14) => "треков",
+        (_, 1, _) => "трек",
+        (_, 2..=4, _) => "трека",
         _ => "треков",
     };
     let minutes = ms.saturating_add(30_000) / 60_000;
     let duration = if minutes < 60 {
-        format!("{minutes} мин")
+        crate::i18n::minutes(minutes)
     } else {
-        format!("{} ч {} мин", minutes / 60, minutes % 60)
+        crate::i18n::hours(minutes / 60, minutes % 60)
     };
     format!("{count} {noun} · {duration} · {}", size_label(bytes))
 }
@@ -318,7 +320,7 @@ pub(super) fn rescan(folder: &Path, previous: &[Track], retry: &[PathBuf], chang
     while let Some(dir) = pending.pop() {
         // Подписка до чтения папки, без отдельного обхода и дескрипторов на каждый трек.
         if let Some(fd) = watch && let Err(e) = observe(fd, &dir) {
-            issues.push(format!("Нет автообновления для {}. {e}", dir.display()));
+            issues.push(crate::i18n::watch_failed(&e, dir.display()));
         }
         let entries = match fs::read_dir(&dir) {
             Ok(entries) => entries,
@@ -338,7 +340,7 @@ pub(super) fn rescan(folder: &Path, previous: &[Track], retry: &[PathBuf], chang
             };
             let path = entry.path();
             let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
-                issues.push(format!("{}: неверная кодировка пути", path.display()));
+                issues.push(crate::i18n::encoding(path.display()));
                 continue;
             };
             let kind = match entry.file_type() {
@@ -364,7 +366,7 @@ pub(super) fn rescan(folder: &Path, previous: &[Track], retry: &[PathBuf], chang
                 continue;
             }
             if matches!(ext.as_str(), "ape" | "wv" | "wma") {
-                issues.push(format!("{}: формат {} не поддерживается", path.display(), ext.to_uppercase()));
+                issues.push(crate::i18n::unsupported(path.display(), ext.to_uppercase()));
                 continue;
             }
             if !supported(&ext) { continue; }
@@ -448,7 +450,7 @@ pub(super) fn rescan(folder: &Path, previous: &[Track], retry: &[PathBuf], chang
     }
     if let Some(path) = &changes.removed {
         moved.remove(path);
-        if files.contains_key(path) { return Err(Error::other("Файл всё ещё в библиотеке")); }
+        if files.contains_key(path) { return Err(Error::other(crate::i18n::tr("Файл всё ещё в библиотеке"))); }
     }
     Ok(Scan { fresh, edited: None, removed: changes.removed.clone(), files, moved, replaced, audio_changed, pictures, issues, failed })
 }
@@ -462,7 +464,7 @@ pub(super) fn outside(path: &Path) -> Result<Track> {
     let stat = fs::symlink_metadata(path)?;
     let ext = path.extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
     if !stat.is_file() || !supported(&ext) {
-        return Err(Error::other("Нужен обычный аудиофайл"));
+        return Err(Error::other(crate::i18n::tr("Нужен обычный аудиофайл")));
     }
     let stamp = Stamp::from_metadata(&stat)?;
     let mut row = Cached { path: path.to_owned(), ..Default::default() };

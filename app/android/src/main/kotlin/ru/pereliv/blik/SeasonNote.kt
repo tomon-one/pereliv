@@ -88,18 +88,18 @@ class SeasonNote : BroadcastReceiver() {
 
         private fun show(context: Context, notes: NotificationManager, id: Int) {
             val (title, text) = when (id) {
-                0 -> "🎅 Хо-хо-хо" to "Новый год на носу, не время ли получить подарки?"
-                1 -> "💌 Кому-то пришла открытка" to "Загляни в Перелив, там что-то с сердечками"
-                2 -> "🥞 Блины готовы" to "Масленица пришла, в Переливе тепло и солнечно"
-                3 -> "🌷 С 8 Марта!" to "Мимоза уже распустилась. Загляни в Перелив"
-                4 -> "🎉 Это не шутка" to "Ну, почти. Загляни в Перелив и проверь сам"
-                5 -> "🥚 Кто-то спрятал яйца" to "Одно из них ждёт тебя в Переливе"
-                6 -> "☕ 256-й день года" to "Кофе налит, тема скомпилирована. Осталось запустить"
-                7 -> "🎃 Кошелёк или жизнь?" to "Тыквы уже ждут тебя. Сладостей не надо, хватит заглянуть"
-                8 -> "👔 С Мужским днём!" to "Два праздника в один день. Один из них в Переливе"
-                else -> error("Неизвестный сезон")
+                0 -> ui(R.string.p_reminder_new_year_title) to ui(R.string.p_reminder_new_year_body)
+                1 -> ui(R.string.p_reminder_valentines_title) to ui(R.string.p_reminder_valentines_body)
+                2 -> ui(R.string.p_reminder_maslenitsa_title) to ui(R.string.p_reminder_maslenitsa_body)
+                3 -> ui(R.string.p_reminder_march_8_title) to ui(R.string.p_reminder_march_8_body)
+                4 -> ui(R.string.p_reminder_april_fools_title) to ui(R.string.p_reminder_april_fools_body)
+                5 -> ui(R.string.p_reminder_easter_title) to ui(R.string.p_reminder_easter_body)
+                6 -> ui(R.string.p_reminder_programmer_title) to ui(R.string.p_reminder_programmer_body)
+                7 -> ui(R.string.p_reminder_halloween_title) to ui(R.string.p_reminder_halloween_body)
+                8 -> ui(R.string.p_reminder_mens_day_title) to ui(R.string.p_reminder_mens_day_body)
+                else -> error(ui(R.string.p_unknown_season))
             }
-            notes.createNotificationChannel(NotificationChannel(CHANNEL, "Сезонные темы", NotificationManager.IMPORTANCE_LOW))
+            notes.createNotificationChannel(NotificationChannel(CHANNEL, ui(R.string.p_seasonal_themes), NotificationManager.IMPORTANCE_LOW))
             val open = PendingIntent.getActivity(context, NOTE, context.playerIntent(),
                 PendingIntent.FLAG_IMMUTABLE)
             notes.notify(NOTE, Notification.Builder(context, CHANNEL)

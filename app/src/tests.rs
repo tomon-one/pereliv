@@ -1691,3 +1691,39 @@ fn mobile_can_open_first_external_file_before_music_is_available() -> Result<()>
     drop(restored);
     fs::remove_dir_all(dir)
 }
+
+#[test]
+#[ignore = "Нужны PERELIV_TEST_TRACKS и изолированная тестовая ALSA"]
+fn m3u_round_trip_uses_library_paths_and_keeps_the_queue() -> Result<()> {
+    use std::fs;
+    let _device = fake_device()?;
+    let dir = std::env::temp_dir().join(format!("pereliv-m3u-{}", fastrand::u64(..)));
+    let music = dir.join("Музыка");
+    let profile = dir.join("profile");
+    let lists = dir.join("lists");
+    for folder in [&music, &lists, &profile] { fs::create_dir_all(folder)?; }
+    let track = PathBuf::from(std::env::var_os("PERELIV_TEST_TRACKS").unwrap()).join("01.flac");
+    for name in ["Снег и лёд.flac", "#1.flac", "03.flac"] { fs::copy(&track, music.join(name))?; }
+    let open = || Session::open_profile(&music, &profile);
+    let mut player = open()?;
+    let before = player.queue().to_vec();
+    let input = format!("\u{feff}#EXTM3U\r\n#EXTINF:2,Test\r\n../Музыка/Снег и лёд.flac\r\nfile://{}/%231.flac\n/storage/emulated/0/Music/03.flac\n./03.flac\nhttps://example.org/03.flac\nmissing.flac\n", music.display());
+    let from = lists.join("Зима.M3U");
+    let (result, _) = player.import_file(input.as_bytes(), from.to_str().unwrap())?;
+    assert!(result.contains("добавлено 3, пропущено 2, повторов 1"), "{result}");
+    assert_eq!(player.queue(), before);
+    let to = music.join("Зима.m3u8");
+    let bytes = player.export_file("Зима", to.to_str().unwrap())?;
+    assert_eq!(std::str::from_utf8(&bytes).unwrap(), "#EXTM3U\n./Снег и лёд.flac\n./#1.flac\n./03.flac\n");
+    player.import_file(&bytes, to.to_str().unwrap())?;
+    for bad in [&b"#EXTM3U\n"[..], b"file://remote/03.flac", b"\xFF", b"no.flac", b"03.flac\0"] {
+        assert!(player.import_file(bad, "empty.m3u").is_err());
+    }
+    drop(player);
+    let player = open()?;
+    assert_eq!(player.playlists().len(), 3);
+    assert_eq!(player.export_file("Зима (2)", to.to_str().unwrap())?, bytes);
+    drop(player);
+    fs::remove_dir_all(dir)?;
+    Ok(())
+}

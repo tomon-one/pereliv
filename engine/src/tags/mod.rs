@@ -4,6 +4,7 @@
 //! Пишется во временную копию рядом; копия проверяется (звук совпадает до отсчёта, записанное читается назад) и подменяет оригинал.
 //! Сбой на любом шаге оставляет оригинал нетронутым.
 
+use crate::i18n::tr;
 use std::fs::{self, File};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -101,10 +102,10 @@ pub enum TagError {
 impl std::fmt::Display for TagError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            TagError::Unsupported => write!(f, "в такой файл теги не пишутся"),
-            TagError::ReadOnly => write!(f, "файл защищён от записи"),
-            TagError::Busy => write!(f, "файл только что менялся — запись позже"),
-            TagError::Failed(e) => write!(f, "теги не записались (файл не тронут): {e}"),
+            TagError::Unsupported => f.write_str(tr("в такой файл теги не пишутся")),
+            TagError::ReadOnly => f.write_str(tr("файл защищён от записи")),
+            TagError::Busy => f.write_str(tr("файл только что менялся — запись позже")),
+            TagError::Failed(e) => write!(f, "{}: {e}", tr("теги не записались (файл не тронут)")),
         }
     }
 }
@@ -206,7 +207,7 @@ fn write(
         ASIDE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|dir| aside_path(dir, path))
     });
     if aside.is_none() && temp_path(path).as_os_str().len() >= PATH_MOST {
-        return Err(failed("путь к файлу слишком длинный: копии рядом не поместиться, сократите имена папок"));
+        return Err(failed(tr("путь к файлу слишком длинный: копии рядом не поместиться, сократите имена папок")));
     }
     // Для отдельной копии MediaStore исходник не заменяется. Читаем тот же
     // обычный файл, который проверил редактор, без повторного обхода пути.
@@ -226,7 +227,7 @@ fn write(
     // короткое имя DOS 8.3 второй ссылкой — у файлов с диска Windows это не ссылка
     let dos_name = meta.nlink() == 2 && mount_kind(path).as_deref() == Some("fuseblk");
     if meta.nlink() > 1 && !dos_name {
-        return Err(failed("у файла есть вторая жёсткая ссылка"));
+        return Err(failed(tr("у файла есть вторая жёсткая ссылка")));
     }
     // Чужой файл: читать можно, а подмена через rename сделала бы его своим
     let me = fs::metadata("/proc/self").map(|m| m.uid()).ok();
@@ -242,7 +243,7 @@ fn write(
         None => sound_of(path, active)?,
     };
     if sound.0 == 0 {
-        return Err(failed("в файле нет звука"));
+        return Err(failed(tr("в файле нет звука")));
     }
     let temp = match &aside {
         Some(file) => file.clone(),
@@ -273,16 +274,16 @@ fn write(
         }
         // Группа файла остаётся прежней (tomon:wheel не становится tomon:tomon)
         if copy.metadata().map_err(failed)?.gid() != meta.gid() {
-            std::os::unix::fs::chown(&temp, None, Some(meta.gid())).map_err(|_| failed("не удалось сохранить группу файла"))?;
+            std::os::unix::fs::chown(&temp, None, Some(meta.gid())).map_err(|_| failed(tr("не удалось сохранить группу файла")))?;
         }
         #[cfg(target_os = "linux")]
         copy_attributes(&File::open(path).map_err(failed)?, &copy)
-            .map_err(|e| failed(format!("не удалось сохранить атрибуты файла: {e}")))?;
+            .map_err(|e| failed(format!("{}: {e}", tr("не удалось сохранить атрибуты файла"))))?;
         copy.set_permissions(meta.permissions()).map_err(failed)?;
         // До подмены копия на диске, после — запись о подмене: обрыв питания не оставит неполный файл
         copy.sync_all().map_err(failed)?;
         // Сверяем прямо перед заменой. При копировании могут сохранить размер и дату.
-        let now = fs::symlink_metadata(path).map_err(|_| failed("файл убрали во время записи"))?;
+        let now = fs::symlink_metadata(path).map_err(|_| failed(tr("файл убрали во время записи")))?;
         if !active() || now.dev() != meta.dev() || now.ino() != meta.ino()
             || now.ctime() != meta.ctime() || now.ctime_nsec() != meta.ctime_nsec()
             || now.modified().ok() != meta.modified().ok() || now.len() != meta.len() {
@@ -381,11 +382,11 @@ fn temp_path(path: &Path) -> PathBuf {
 fn room(n: usize) -> Result<Vec<u8>, TagError> {
     if let Some(free) = available_memory() {
         if (n as u64).saturating_mul(2).saturating_add(64 << 20) > free {
-            return Err(failed("файл слишком велик для записи тега: не хватит памяти"));
+            return Err(failed(tr("файл слишком велик для записи тега: не хватит памяти")));
         }
     }
     let mut v = Vec::new();
-    v.try_reserve_exact(n).map_err(|_| failed("не хватило памяти"))?;
+    v.try_reserve_exact(n).map_err(|_| failed(tr("не хватило памяти")))?;
     Ok(v)
 }
 
@@ -423,7 +424,7 @@ fn write_flac(path: &Path, temp: &Path, edit: &Edit) -> Result<(), TagError> {
     let mut magic = [0u8; 4];
     src.read_exact(&mut magic).map_err(failed)?;
     if &magic != b"fLaC" {
-        return Err(failed("не FLAC"));
+        return Err(failed(tr("не FLAC")));
     }
     let mut blocks: Vec<(u8, Vec<u8>)> = Vec::new();
     loop {
@@ -452,7 +453,7 @@ fn write_flac(path: &Path, temp: &Path, edit: &Edit) -> Result<(), TagError> {
 
 fn block_header(kind: u8, size: usize, last: bool) -> Result<[u8; 4], TagError> {
     if size >= 1 << 24 {
-        return Err(failed("блок метаданных слишком велик"));
+        return Err(failed(tr("блок метаданных слишком велик")));
     }
     let mut header = (size as u32).to_be_bytes();
     header[0] = kind | if last { 0x80 } else { 0 };
@@ -464,7 +465,7 @@ fn edit_blocks(blocks: &mut Vec<(u8, Vec<u8>)>, edit: &Edit) -> Result<(), TagEr
     if !changes.is_empty() {
         match blocks.iter_mut().find(|(kind, _)| *kind == 4) {
             Some((_, body)) => {
-                *body = with_comments(body, &changes).ok_or_else(|| failed("испорчен блок комментариев"))?
+                *body = with_comments(body, &changes).ok_or_else(|| failed(tr("испорчен блок комментариев")))?
             }
             None => {
                 let vendor = b"Pereliv";
@@ -472,7 +473,7 @@ fn edit_blocks(blocks: &mut Vec<(u8, Vec<u8>)>, edit: &Edit) -> Result<(), TagEr
                 body.extend_from_slice(&(vendor.len() as u32).to_le_bytes());
                 body.extend_from_slice(vendor);
                 body.extend_from_slice(&0u32.to_le_bytes());
-                let body = with_comments(&body, &changes).ok_or_else(|| failed("блок комментариев"))?;
+                let body = with_comments(&body, &changes).ok_or_else(|| failed(tr("блок комментариев")))?;
                 blocks.insert(1.min(blocks.len()), (4, body));
             }
         }
@@ -501,7 +502,7 @@ fn write_zvell(path: &Path, temp: &Path, edit: &Edit) -> Result<(), TagError> {
     use crate::zvell::crc;
     use std::io::{Read, Write};
     const MAX_METADATA: usize = 64 << 20;
-    let bad = || failed("повреждены метаданные ZVLG v6");
+    let bad = || failed(tr("повреждены метаданные ZVLG v6"));
     let mut src = File::open(path).map_err(failed)?;
     let mut header = [0; 28];
     src.read_exact(&mut header).map_err(failed)?;
@@ -529,7 +530,7 @@ fn write_zvell(path: &Path, temp: &Path, edit: &Edit) -> Result<(), TagError> {
     edit_blocks(&mut blocks, edit)?;
     let size: usize = blocks.iter().map(|(_, body)| 4 + body.len()).sum();
     if size > MAX_METADATA || blocks.len() > 1024 {
-        return Err(failed("слишком много метаданных для ZVELL"));
+        return Err(failed(tr("слишком много метаданных для ZVELL")));
     }
     header[20..24].copy_from_slice(&(size as u32).to_le_bytes());
     sum = crc(u32::MAX, &header[..24]);
@@ -585,7 +586,7 @@ fn picture_size(bytes: &[u8]) -> Result<(u32, u32), TagError> {
         .with_guessed_format()
         .map_err(failed)?
         .into_dimensions()
-        .map_err(|e| failed(format!("обложка не читается: {e}")))
+        .map_err(|e| failed(format!("{}: {e}", tr("обложка не читается"))))
 }
 
 fn base64_kind(value: &[u8]) -> Option<u32> {
@@ -682,16 +683,16 @@ fn check(temp: &Path, edit: &Edit, sound: (u64, u64), active: &dyn Fn() -> bool)
             },
         };
         if !ok {
-            return Err(failed(format!("{field:?}: читается не то, что записано")));
+            return Err(failed(format!("{field:?}: {}", tr("читается не то, что записано"))));
         }
     }
     if let Some(cover) = &edit.cover
         && info.has_cover != cover.is_some()
     {
-        return Err(failed("обложка не записалась"));
+        return Err(failed(tr("обложка не записалась")));
     }
     if sound_of(temp, active)? != sound {
-        return Err(failed("после записи звук не совпал с оригиналом"));
+        return Err(failed(tr("после записи звук не совпал с оригиналом")));
     }
     Ok(())
 }

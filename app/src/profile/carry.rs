@@ -38,7 +38,7 @@ fn pack(data: &impl Serialize, key: &[u8]) -> Result<Vec<u8>> {
 }
 
 fn unpack(bytes: &[u8], key: &[u8]) -> Result<Value> {
-    let bad = || Error::other("Файл коллекции повреждён или имеет другой формат");
+    let bad = || Error::other(crate::i18n::tr("Файл коллекции повреждён или имеет другой формат"));
     let (body, signature) = std::str::from_utf8(bytes).map_err(|_| bad())?.trim().split_once('.').ok_or_else(bad)?;
     if signature.len() != 64 || mark(body.as_bytes(), key) != signature { return Err(bad()); }
     let decoded = BASE64_URL_SAFE.decode(body).map_err(|_| bad())?;
@@ -62,7 +62,7 @@ pub(super) fn collected(dir: &Path) -> Result<Vec<String>> {
         let id = fs::read_to_string("/etc/machine-id").map_err(|_| error)?;
         unpack(&bytes, &[VAULT, id.trim().as_bytes()].concat())
     });
-    let names = value.map_err(|_| Error::other("Повреждён collection.dat"))?;
+    let names = value.map_err(|_| Error::other(crate::i18n::tr("Повреждён collection.dat")))?;
     Ok(serde_json::from_value(names)?)
 }
 
@@ -113,7 +113,7 @@ fn rows(value: &Value) -> &[Value] {
 
 impl Session {
     pub fn export_collection<'a>(&'a self) -> Result<Vec<u8>> {
-        let data = self.profile.as_ref().ok_or_else(|| Error::other("Профиль не открыт"))?;
+        let data = self.profile.as_ref().ok_or_else(|| Error::other(crate::i18n::tr("Профиль не открыт")))?;
         let lists = &data.lists;
         let look = read(&data.dir, "look.json", json!({}))?;
         let own: Vec<_> = rows(&lists["own"]).iter().filter_map(|row| {
@@ -159,12 +159,12 @@ struct Added {
 
 impl Added {
     fn message(&self) -> String {
-        let counts = [("Сезонных тем", self.seasons), ("Своих тем", self.themes),
-            ("Плейлистов", self.lists), ("Треков в списках", self.tracks),
-            ("Мест в своём порядке", self.own), ("Пропущено записей", self.skipped)];
+        let counts = [(crate::i18n::tr("Сезонных тем"), self.seasons), (crate::i18n::tr("Своих тем"), self.themes),
+            (crate::i18n::tr("Плейлистов"), self.lists), (crate::i18n::tr("Треков в списках"), self.tracks),
+            (crate::i18n::tr("Мест в своём порядке"), self.own), (crate::i18n::tr("Пропущено записей"), self.skipped)];
         let parts: Vec<_> = counts.into_iter().filter(|(_, n)| *n > 0)
             .map(|(label, n)| format!("{label} — {n}")).collect();
-        if parts.is_empty() { "Всё уже есть в коллекции".into() } else { parts.join("\n") }
+        if parts.is_empty() { crate::i18n::tr("Всё уже есть в коллекции").into() } else { parts.join("\n") }
     }
 
     fn many<'a>(&mut self, value: &'a Value) -> &'a [Value] {
@@ -177,7 +177,7 @@ impl Added {
         let mut seasons = existing.unwrap_or_default();
         let mut look = read(dir, "look.json", json!({}))?;
         if look["themes"].is_null() { look["themes"] = json!([]); }
-        let themes = look["themes"].as_array_mut().ok_or_else(|| Error::other("Повреждены темы в look.json"))?;
+        let themes = look["themes"].as_array_mut().ok_or_else(|| Error::other(crate::i18n::tr("Повреждены темы в look.json")))?;
         let mut names: HashSet<_> = themes.iter().filter_map(|t| theme(t)?["name"].as_str().map(str::to_lowercase)).collect();
         for row in self.many(&file["themes"]) {
             let Some(item) = theme(row) else { self.skipped += 1; continue };
@@ -197,7 +197,7 @@ impl Added {
             save_collection(dir, &seasons)?;
         }
         if self.themes > 0 && let Err(e) = save(dir, "look.json", &look) {
-            if self.seasons > 0 { return Err(Error::other(format!("Сохранены только сезонные темы. {e}"))); }
+            if self.seasons > 0 { return Err(Error::other(crate::i18n::seasons_saved(&e))); }
             return Err(e);
         }
         Ok(())
@@ -208,16 +208,16 @@ fn collection(bytes: &[u8]) -> Result<Value> {
     let file = unpack(bytes, CARRY)?;
     match file["v"].as_u64() {
         Some(1) => (),
-        Some(2..) => return Err(Error::other("Коллекция из более новой версии. Обновите «Перелив»")),
-        _ => return Err(Error::other("Неизвестная версия файла коллекции")),
+        Some(2..) => return Err(Error::other(crate::i18n::tr("Коллекция из более новой версии. Обновите «Перелив»"))),
+        _ => return Err(Error::other(crate::i18n::tr("Неизвестная версия файла коллекции"))),
     }
-    if !file["lists"].is_object() { return Err(Error::other("Нет списков в файле коллекции")); }
+    if !file["lists"].is_object() { return Err(Error::other(crate::i18n::tr("Нет списков в файле коллекции"))); }
     Ok(file)
 }
 
 fn preserve(dir: &Path, name: &str) -> Result<()> {
     let path = dir.join(name);
-    if !path.symlink_metadata()?.is_file() { return Err(Error::other(format!("Неверный файл {name}"))); }
+    if !path.symlink_metadata()?.is_file() { return Err(Error::other(crate::i18n::invalid_file(name))); }
     super::keep_broken(dir, name, &fs::read(path)?)
 }
 
@@ -234,7 +234,7 @@ impl Profile {
                 let read_copy = || -> Result<Value> {
                     let stat = fs::symlink_metadata(path)?;
                     if !stat.is_file() || stat.len() > 64 * 1024 * 1024 {
-                        return Err(Error::other("Нужен файл коллекции до 64 МиБ"));
+                        return Err(Error::other(crate::i18n::tr("Нужен файл коллекции до 64 МиБ")));
                     }
                     collection(&fs::read(path)?)
                 };
@@ -249,7 +249,7 @@ impl Profile {
                         break;
                     }
                     Err(e) if e.kind() == ErrorKind::NotFound => (),
-                    Err(e) => warning = Some(format!("Не удалось прочитать копию {}. {e}", path.display())),
+                    Err(e) => warning = Some(crate::i18n::backup_failed(&e, path.display())),
                 }
             }
         }
@@ -328,7 +328,7 @@ impl Profile {
             }
         };
         if !local["own"].is_null() && !local["own"].is_array() {
-            return Err(Error::other("Повреждён свой порядок в lists.json"));
+            return Err(Error::other(crate::i18n::tr("Повреждён свой порядок в lists.json")));
         }
         if rows(&local["own"]).is_empty() {
             let mut seen = HashSet::new();
@@ -346,7 +346,7 @@ impl Profile {
         let mut names = HashMap::new();
         let mut groups = vec![("Избранное", vec![added.many(&incoming["favorites"])])];
         for list in rows(&local["playlists"]) {
-            let name = list["name"].as_str().ok_or_else(|| Error::other("Повреждены плейлисты"))?;
+            let name = list["name"].as_str().ok_or_else(|| Error::other(crate::i18n::tr("Повреждены плейлисты")))?;
             names.entry(name).or_insert(groups.len());
             groups.push((name, Vec::new()));
         }
@@ -409,7 +409,7 @@ impl Profile {
                 lists["playlists"].as_array_mut().unwrap().push(list);
             } else {
                 let dest = if i == 0 { &mut lists["favorites"] } else { &mut lists["playlists"][i-1]["paths"] };
-                dest.as_array_mut().ok_or_else(|| Error::other("Повреждён список"))?.extend(append);
+                dest.as_array_mut().ok_or_else(|| Error::other(crate::i18n::tr("Повреждён список")))?.extend(append);
             }
         }
         for (path, key) in extra { lists["tags"][path] = json!(key); }
@@ -425,7 +425,7 @@ impl Session {
     pub fn import_collection(&mut self, bytes: &[u8]) -> Result<(String, Option<Vec<usize>>)> {
         let file = collection(bytes)?;
         self.poll()?;
-        let data = self.profile.as_mut().ok_or_else(|| Error::other("Профиль не открыт"))?;
+        let data = self.profile.as_mut().ok_or_else(|| Error::other(crate::i18n::tr("Профиль не открыт")))?;
         let mut added = Added::default();
         added.themes(&data.dir, &file, Some(collected(&data.dir)?))?;
         if ["favorites", "playlists", "own"].iter().all(|key| {
@@ -435,7 +435,7 @@ impl Session {
         let index = Index::new(&self.tracks[..self.playable], self.available);
         if let Err(e) = data.merge(&file["lists"], &self.tracks, &index, &mut added) {
             if added.seasons + added.themes > 0 {
-                return Err(Error::other(format!("Темы сохранены, списки не перенесены. {e}")));
+                return Err(Error::other(crate::i18n::lists_failed(&e)));
             }
             return Err(e);
         }

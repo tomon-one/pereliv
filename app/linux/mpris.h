@@ -1,4 +1,5 @@
 #pragma once
+#include "language.h"
 #include "session.h"
 #include <QGuiApplication>
 #include <QDBusConnection>
@@ -89,7 +90,7 @@ class Mpris final : public QObject {
     uint64_t artKey = 0;
     std::unique_ptr<QTemporaryFile> art;
     const QVariantMap identity{
-        {"Identity", "Перелив"}, {"DesktopEntry", QGuiApplication::desktopFileName()},
+        {"Identity", uiText("Перелив")}, {"DesktopEntry", QGuiApplication::desktopFileName()},
         {"CanQuit", false}, {"CanRaise", false}, {"HasTrackList", false},
         {"SupportedUriSchemes", QStringList{"file"}},
         {"SupportedMimeTypes", QStringList{"audio/flac", "audio/x-flac", "audio/mpeg", "audio/mp4",

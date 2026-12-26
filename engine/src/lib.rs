@@ -12,6 +12,7 @@ mod opus;
 mod android;
 pub mod feed;
 pub mod info;
+pub mod i18n;
 pub mod loudness;
 pub mod mix;
 pub mod player;

@@ -48,7 +48,7 @@ internal class Catalog(private val host: Activity, private val player: Playback,
     }
 
     private fun progress(message: String) {
-        show(panelDialog(host,theme).setMessage(message).setNegativeButton("Отмена") { _, _ -> cancel() })
+        show(panelDialog(host,theme).setMessage(message).setNegativeButton(ui(R.string.p_cancel)) { _, _ -> cancel() })
     }
 
     private fun fail(message: String) {
@@ -58,7 +58,7 @@ internal class Catalog(private val host: Activity, private val player: Playback,
 
     private fun session(call: () -> String, ready: (String) -> Unit) {
         player.catalog(call) { result ->
-            if (!canceled) result.fold(ready) { fail(it.message?.removePrefix("Rust error: ") ?: "Ошибка поиска") }
+            if (!canceled) result.fold(ready) { fail(it.message?.removePrefix("Rust error: ") ?: ui(R.string.p_search_failed)) }
         }
     }
 
@@ -83,14 +83,14 @@ internal class Catalog(private val host: Activity, private val player: Playback,
         try {
             host.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         } catch (_: SecurityException) {
-            fail("Открытие ссылки запрещено системой")
+            fail(ui(R.string.p_the_system_blocked_the_link))
         } catch (_: ActivityNotFoundException) {
-            fail("Нет приложения для открытия ссылки")
+            fail(ui(R.string.p_no_app_can_open_this_link))
         }
     }
 
     fun search(artist: String, title: String, fields: List<EditText>? = null, picture: ((ByteArray) -> Unit)? = null) {
-        progress("Поиск в каталогах…")
+        progress(ui(R.string.p_searching_catalogs))
         val shop = fields == null
         session({ Native.catalogSearch(artist, title, shop) }) { raw ->
             val requests = JSONArray(raw)
@@ -111,7 +111,7 @@ internal class Catalog(private val host: Activity, private val player: Playback,
 
     private fun choose(result: JSONObject, fields: List<EditText>, picture: (ByteArray) -> Unit) {
         val rows = result.getJSONArray("rows")
-        if (rows.length() == 0) return fail("В каталогах трек не нашёлся")
+        if (rows.length() == 0) return fail(ui(R.string.p_no_matching_tracks_in_the_catalogs))
         val urls = Array(rows.length()) { rows.getJSONObject(it).opt("thumb") as? String ?: "" }
         val pictures = mutableMapOf<String, Bitmap>()
         val dp=host.resources.displayMetrics.density
@@ -169,14 +169,14 @@ internal class Catalog(private val host: Activity, private val player: Playback,
                 return view
             }
         }
-        val hint = if (result.getBoolean("remixes")) "В каталогах только ремиксы и переделки" else "Варианты из каталогов"
+        val hint = if (result.getBoolean("remixes")) ui(R.string.p_only_remixes_and_covers_found) else ui(R.string.p_catalog_matches)
         show(panelDialog(host,theme).setTitle(hint).setAdapter(adapter) { _, i ->
             dialog = null
             http.disconnect()
             val row = rows.getJSONObject(i)
             val album = row.optLong("album_id")
             if (album > 0) {
-                progress("Загрузка года выпуска…")
+                progress(ui(R.string.p_loading_release_year))
                 session({ Native.catalogDetail(album, "") }) { request ->
                     fetch(JSONObject(request)) { data ->
                         Native.albumYear(data)?.let { row.put("year", it) }
@@ -214,7 +214,7 @@ internal class Catalog(private val host: Activity, private val player: Playback,
         val changes = keys.indices.filter { !row.isNull(keys[it]) && fields[it].text.toString().trim() != row.getString(keys[it]) }
         val hasCover = !row.isNull("cover")
         val labels = Array(changes.size + if (hasCover) 1 else 0) { i ->
-            if (i == changes.size) "Взять обложку"
+            if (i == changes.size) ui(R.string.p_use_cover)
             else {
                 val at = changes[i]
                 "${fields[at].contentDescription} — ${row.getString(keys[at])}"
@@ -222,25 +222,25 @@ internal class Catalog(private val host: Activity, private val player: Playback,
         }
         val selected = BooleanArray(labels.size) { it < changes.size }
         val options = panelDialog(host,theme).setTitle(row.getString("source"))
-            .setNegativeButton("Отмена", null)
-        if (labels.isEmpty()) options.setMessage("Теги совпадают")
+            .setNegativeButton(ui(R.string.p_cancel), null)
+        if (labels.isEmpty()) options.setMessage(ui(R.string.p_tags_already_match))
         else options.setMultiChoiceItems(labels, selected) { _, i, on -> selected[i] = on }
-            .setPositiveButton("Применить") { _, _ ->
+            .setPositiveButton(ui(R.string.p_apply)) { _, _ ->
                 fun applyTags() {
                     changes.forEachIndexed { i, at -> if (selected[i]) fields[at].setText(row.getString(keys[at])) }
                     cancel()
                 }
                 if (hasCover && selected.last()) {
-                    progress("Загрузка обложки…")
+                    progress(ui(R.string.p_loading_cover))
                     session({ Native.catalogDetail(0, row.getString("cover")) }) { request ->
                         fetch(JSONObject(request), image = true) { jpeg ->
-                            if (jpeg.isEmpty()) fail("Не удалось загрузить обложку")
+                            if (jpeg.isEmpty()) fail(ui(R.string.p_couldnt_download_the_cover))
                             else { picture(jpeg); applyTags() }
                         }
                     }
                 } else applyTags()
             }
-        if (!row.isNull("page") && player.showShops) options.setNeutralButton("Где купить") { _, _ -> open(row.getString("page")) }
+        if (!row.isNull("page") && player.showShops) options.setNeutralButton(ui(R.string.p_where_to_buy)) { _, _ -> open(row.getString("page")) }
         show(options)
     }
 }
@@ -273,12 +273,12 @@ internal class HttpsRequests {
             val status = client.responseCode
             if (hops > 0 && status in listOf(301, 302, 303, 307, 308)) {
                 val url = URL(client.url, client.getHeaderField("Location") ?: throw IOException()).toString()
-                if (!Native.releaseRedirect(url)) throw IOException("Недопустимый адрес обновления")
+                if (!Native.releaseRedirect(url)) throw IOException(ui(R.string.p_invalid_update_url))
                 client.disconnect()
                 return read(request.put("url", url), limit, hops - 1, stale)
             }
             if (status == 404 && hops >= 0) throw MissingRelease()
-            if (status != 200) throw IOException("Ошибка HTTP $status")
+            if (status != 200) throw IOException(ui(R.string.p_http_error, status))
             val length = client.contentLengthLong
             if (length > limit) throw IOException()
             client.inputStream.use { input ->

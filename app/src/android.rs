@@ -9,6 +9,16 @@ use std::path::Path;
 
 // Служба вызывает все методы на одном HandlerThread. При его остановке
 // освобождается и Player, указатели через Java не передаются.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ru_pereliv_blik_Native_setLanguage<'a>(
+    mut env: EnvUnowned<'a>, _: JObject<'a>, code: JString<'a>,
+) {
+    env.with_env(|env| -> Result<_, Failure> {
+        pereliv_engine::i18n::set_language(&code.try_to_string(env)?);
+        Ok(())
+    }).resolve::<ThrowRuntimeExAndDefault>()
+}
+
 thread_local! {
     static SESSION: RefCell<Option<Session>> = const { RefCell::new(None) };
 }
@@ -25,7 +35,7 @@ enum Failure {
 
 fn session<T>(run: impl FnOnce(&mut Session) -> io::Result<T>) -> io::Result<T> {
     SESSION.with_borrow_mut(|current| {
-        run(current.as_mut().ok_or_else(|| io::Error::other("Плеер ещё не открыт"))?)
+        run(current.as_mut().ok_or_else(|| io::Error::other(crate::i18n::tr("Плеер ещё не открыт")))?)
     })
 }
 
@@ -100,7 +110,7 @@ pub extern "system" fn Java_ru_pereliv_blik_Native_layout<'a>(
 ) -> JIntArray<'a> {
     env.with_env(|env| -> Result<_, Failure> {
         let view = session(|s| s.profile.as_ref().map(|p| p.layout())
-            .ok_or_else(|| io::Error::other("Профиль не открыт")))?;
+            .ok_or_else(|| io::Error::other(crate::i18n::tr("Профиль не открыт"))))?;
         let values = [view.row, view.columns, view.clock, view.listening as i32];
         let array = env.new_int_array(values.len())?;
         array.set_region(env, 0, &values)?;
@@ -114,7 +124,7 @@ pub extern "system" fn Java_ru_pereliv_blik_Native_setLayout<'a>(
 ) {
     env.with_env(|env| -> Result<_, Failure> {
         let key = key.try_to_string(env)?;
-        Ok(session(|s| s.profile.as_mut().ok_or_else(|| io::Error::other("Профиль не открыт"))?
+        Ok(session(|s| s.profile.as_mut().ok_or_else(|| io::Error::other(crate::i18n::tr("Профиль не открыт")))?
             .set_layout(&key, value))?)
     }).resolve::<ThrowRuntimeExAndDefault>()
 }
@@ -192,7 +202,7 @@ pub extern "system" fn Java_ru_pereliv_blik_Native_editor<'a>(
 ) -> JString<'a> {
     env.with_env(|env| -> Result<_, Failure> {
         let snapshot = session(|player| {
-            let track = player.library().get(index as usize).ok_or_else(|| io::Error::other("Нет такого трека"))?;
+            let track = player.library().get(index as usize).ok_or_else(|| io::Error::other(crate::i18n::tr("Нет такого трека")))?;
             if file_only {
                 Ok(serde_json::json!({"path": track.path, "stamp": track.stamp}).to_string())
             } else {
@@ -242,7 +252,7 @@ pub extern "system" fn Java_ru_pereliv_blik_Native_rename<'a>(
     env.with_env(|env| -> Result<_, Failure> {
         let rows: Vec<Rename> = serde_json::from_str(&snapshot.try_to_string(env)?)?;
         let selected = env.convert_byte_array(&selected)?;
-        if rows.len() != selected.len() { return Err(io::Error::other("Список файлов изменился").into()); }
+        if rows.len() != selected.len() { return Err(io::Error::other(crate::i18n::tr("Список файлов изменился")).into()); }
         let result = Rename::apply(rows.into_iter().zip(selected).filter_map(|(r, on)| (on == 1).then_some(r)));
         Ok(env.new_string(serde_json::to_string(&result)?)?)
     }).resolve::<ThrowRuntimeExAndDefault>()
@@ -266,7 +276,7 @@ pub extern "system" fn Java_ru_pereliv_blik_Native_stamp<'a>(
 ) -> JString<'a> {
     env.with_env(|env| -> Result<_, Failure> {
         let stat = std::fs::symlink_metadata(path.try_to_string(env)?)?;
-        if !stat.is_file() { return Err(io::Error::other("Нужен обычный файл").into()); }
+        if !stat.is_file() { return Err(io::Error::other(crate::i18n::tr("Нужен обычный файл")).into()); }
         Ok(env.new_string(serde_json::to_string(&super::library::Stamp::from_metadata(&stat)?)?)?)
     }).resolve::<ThrowRuntimeExAndDefault>()
 }
@@ -383,7 +393,7 @@ pub extern "system" fn Java_ru_pereliv_blik_Native_track<'a>(
     env.with_env(|env| -> Result<_, Failure> {
         let (title, artist, path, embedded, key, seconds) = session(|player| {
             let item = player.tracks().get(index as usize)
-                .ok_or_else(|| io::Error::other("Нет такого трека"))?;
+                .ok_or_else(|| io::Error::other(crate::i18n::tr("Нет такого трека")))?;
             let source = item.artwork();
             let path = source.as_ref().map(|s| s.path.to_string_lossy().into_owned());
             let embedded = source.as_ref().is_some_and(|s| s.embedded);
@@ -508,7 +518,7 @@ pub extern "system" fn Java_ru_pereliv_blik_Native_reminders<'a>(
     mut env: EnvUnowned<'a>, _: JObject<'a>, setting: i32,
 ) -> i32 {
     env.with_env(|_| -> Result<_, Failure> {
-        Ok(session(|s| s.profile.as_ref().ok_or_else(|| io::Error::other("Профиль не открыт"))?.reminders(setting))?)
+        Ok(session(|s| s.profile.as_ref().ok_or_else(|| io::Error::other(crate::i18n::tr("Профиль не открыт")))?.reminders(setting))?)
     }).resolve::<ThrowRuntimeExAndDefault>()
 }
 
@@ -517,7 +527,7 @@ pub extern "system" fn Java_ru_pereliv_blik_Native_nextSeason<'a>(
     mut env: EnvUnowned<'a>, _: JObject<'a>, missing: i32, year: i32, day: i32,
 ) -> JIntArray<'a> {
     env.with_env(|env| -> Result<_, Failure> {
-        let next = super::seasons::next(missing, year, day).ok_or_else(|| io::Error::other("Нет сезонных тем"))?;
+        let next = super::seasons::next(missing, year, day).ok_or_else(|| io::Error::other(crate::i18n::tr("Нет сезонных тем")))?;
         let array = env.new_int_array(next.len())?;
         array.set_region(env, 0, &next)?;
         Ok(array)
@@ -529,27 +539,29 @@ pub extern "system" fn Java_ru_pereliv_blik_Native_backups<'a>(
     mut env: EnvUnowned<'a>, _: JObject<'a>, flags: i32,
 ) -> i32 {
     env.with_env(|_| -> Result<_, Failure> {
-        Ok(session(|s| s.profile.as_ref().ok_or_else(|| io::Error::other("Профиль не открыт"))?.backups(flags))?)
+        Ok(session(|s| s.profile.as_ref().ok_or_else(|| io::Error::other(crate::i18n::tr("Профиль не открыт")))?.backups(flags))?)
     }).resolve::<ThrowRuntimeExAndDefault>()
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ru_pereliv_blik_Native_exportCollection<'a>(
-    mut env: EnvUnowned<'a>, _: JObject<'a>,
+    mut env: EnvUnowned<'a>, _: JObject<'a>, playlist: JString<'a>,
 ) -> JByteArray<'a> {
     env.with_env(|env| -> Result<_, Failure> {
-        let bytes = session(|player| player.export_collection())?;
+        let name = playlist.try_to_string(env)?;
+        let bytes = session(|player| player.export_file(&name, ""))?;
         Ok(env.byte_array_from_slice(&bytes)?)
     }).resolve::<ThrowRuntimeExAndDefault>()
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ru_pereliv_blik_Native_importCollection<'a>(
-    mut env: EnvUnowned<'a>, _: JObject<'a>, path: JString<'a>,
+    mut env: EnvUnowned<'a>, _: JObject<'a>, path: JString<'a>, origin: JString<'a>,
 ) -> JObject<'a> {
     env.with_env(|env| -> Result<_, Failure> {
         let bytes = std::fs::read(path.try_to_string(env)?)?;
-        let (message, order) = session(|player| player.import_collection(&bytes))?;
+        let origin = origin.try_to_string(env)?;
+        let (message, order) = session(|player| player.import_file(&bytes, &origin))?;
         let indices: Vec<_> = order.unwrap_or_default().into_iter().map(|id| id as i32).collect();
         let array = env.new_int_array(indices.len())?;
         array.set_region(env, 0, &indices)?;
@@ -676,7 +688,7 @@ pub extern "system" fn Java_ru_pereliv_blik_Native_command<'a>(
             "PLAY_WIDGET" => Command::PlayWidget { at: target as usize, key: value },
             "PLAY_QUEUED" => Command::PlayQueued(value as usize),
             "POLL" => Command::Poll,
-            _ => return Err(io::Error::other("Неизвестная команда").into()),
+            _ => return Err(io::Error::other(crate::i18n::tr("Неизвестная команда")).into()),
         };
         let mut ids = Vec::new();
         if !results.is_null() {

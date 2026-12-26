@@ -28,7 +28,7 @@ impl Track {
         // Название для показа может быть именем файла, а в тегах поле пустое.
         let info = library::read_info(&self.path)?;
         if !self.stamp.matches(&self.path) {
-            return Err(Error::other("Файл изменился. Обнови библиотеку"));
+            return Err(Error::other(crate::i18n::tr("Файл изменился. Обнови библиотеку")));
         }
         Ok(Editor {
             path: self.path.clone(), stamp: self.stamp,
@@ -59,7 +59,7 @@ impl Editor {
         let mut edit = tags::Edit { title, artist, album, year, ..Default::default() };
         if let Some(year) = &edit.year && !year.is_empty()
             && (year.len() != 4 || !year.bytes().all(|b| b.is_ascii_digit())) {
-            return Err(Error::other("Год — четыре цифры"));
+            return Err(Error::other(crate::i18n::tr("Год — четыре цифры")));
         }
         edit.cover = match jpeg {
             Some(data) if data.is_empty() => self.embedded.then_some(None),
@@ -75,7 +75,7 @@ impl Editor {
             Some(dest) => tags::edit_copy_if(&self.path, dest, &edit, expected),
             None => tags::edit_tags_if(&self.path, &edit, expected),
         }.map_err(|error| match error {
-            tags::TagError::Busy => Error::other("Файл занят или изменился. Открой редактор заново"),
+            tags::TagError::Busy => Error::other(crate::i18n::tr("Файл занят или изменился. Открой редактор заново")),
             other => Error::other(other.to_string()),
         })?;
         Ok(Some(TagChange {
@@ -127,22 +127,22 @@ fn garbled(name: &str) -> bool {
 fn target(path: &Path, stem: &str) -> Result<PathBuf> {
     let stem = stem.trim();
     if stem.is_empty() || stem.starts_with('.') || stem.contains(['/', '\\']) || stem.chars().any(char::is_control) {
-        return Err(Error::other("Недопустимое имя файла"));
+        return Err(Error::other(crate::i18n::tr("Недопустимое имя файла")));
     }
-    let ext = path.extension().and_then(|s| s.to_str()).ok_or_else(|| Error::other("Нет расширения"))?;
+    let ext = path.extension().and_then(|s| s.to_str()).ok_or_else(|| Error::other(crate::i18n::tr("Нет расширения")))?;
     let name = format!("{stem}.{ext}");
-    if name.len() > 255 { return Err(Error::other("Имя длиннее 255 байт")); }
+    if name.len() > 255 { return Err(Error::other(crate::i18n::tr("Имя длиннее 255 байт"))); }
     let dest = path.with_file_name(name);
-    if dest.as_os_str().len() >= 4096 { return Err(Error::other("Путь длиннее 4095 байт")); }
+    if dest.as_os_str().len() >= 4096 { return Err(Error::other(crate::i18n::tr("Путь длиннее 4095 байт"))); }
     Ok(dest)
 }
 
 #[cfg(target_os = "android")]
 pub(super) fn media_target(path: &Path, stamp: Stamp, stem: &str) -> Result<PathBuf> {
-    if !stamp.matches(path) { return Err(Error::other("Файл изменился или исчез")); }
+    if !stamp.matches(path) { return Err(Error::other(crate::i18n::tr("Файл изменился или исчез"))); }
     if path.file_stem() == Some(stem.as_ref()) { return Ok(path.to_owned()); }
     if stem.contains([':', '*', '?', '"', '<', '>', '|']) {
-        return Err(Error::other("Недопустимое имя файла"));
+        return Err(Error::other(crate::i18n::tr("Недопустимое имя файла")));
     }
     let dest = target(path, stem)?;
     if dest != path { check_free(path, &dest)?; }
@@ -155,7 +155,7 @@ fn check_free(path: &Path, dest: &Path) -> Result<()> {
         Ok(stat) if cfg!(target_os = "android") && stat.is_file()
             && path.to_string_lossy().to_lowercase() == dest.to_string_lossy().to_lowercase()
             && Stamp::from_metadata(&stat)?.matches(path) => Ok(()),
-        Ok(_) => Err(Error::other("Такой файл уже есть")),
+        Ok(_) => Err(Error::other(crate::i18n::tr("Такой файл уже есть"))),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e),
     }
@@ -177,10 +177,10 @@ pub(super) fn rename_no_replace(from: &Path, dest: &Path) -> Result<()> {
 }
 
 fn move_file(from: &Path, dest: &Path, stamp: Stamp) -> Result<()> {
-    if !stamp.matches(from) { return Err(Error::other("Файл изменился или исчез")); }
+    if !stamp.matches(from) { return Err(Error::other(crate::i18n::tr("Файл изменился или исчез"))); }
     rename_no_replace(from, dest).map_err(|e| match e.kind() {
-        ErrorKind::AlreadyExists => Error::other("Такой файл уже есть"),
-        ErrorKind::PermissionDenied => Error::other("Нет доступа к папке"),
+        ErrorKind::AlreadyExists => Error::other(crate::i18n::tr("Такой файл уже есть")),
+        ErrorKind::PermissionDenied => Error::other(crate::i18n::tr("Нет доступа к папке")),
         _ => e,
     })
 }
@@ -216,9 +216,9 @@ impl Rename {
         let mut taken = HashSet::new();
         for row in rows {
             row.blocked = target(&row.from, &row.stem).and_then(|dest| {
-                if garbled(&row.stem) { return Err(Error::other("Повреждена кодировка тегов")); }
+                if garbled(&row.stem) { return Err(Error::other(crate::i18n::tr("Повреждена кодировка тегов"))); }
                 if !taken.insert((row.from.parent(), dest.file_name().unwrap().to_string_lossy().to_lowercase())) {
-                    return Err(Error::other("То же имя у другого трека"));
+                    return Err(Error::other(crate::i18n::tr("То же имя у другого трека")));
                 }
                 check_free(&row.from, &dest)
             }).err().map(|e| e.to_string());
@@ -269,7 +269,7 @@ impl Editor {
             let stamp = changes.edit.as_ref().map_or(self.stamp, |edit| edit.after);
             match move_file(&self.path, &to, stamp) {
                 Ok(()) => { changes.moved.insert(self.path.clone(), to); }
-                Err(e) if changes.edit.is_some() => changes.errors.push(format!("Теги сохранены. Имя не изменено: {e}")),
+                Err(e) if changes.edit.is_some() => changes.errors.push(crate::i18n::tags_saved(&e)),
                 Err(e) => return Err(e),
             }
         }
@@ -315,7 +315,7 @@ impl Session {
     /// Вызывать только после подтверждения выбранного способа удаления.
     pub fn remove_file(&mut self, track: &Track, permanently: bool) -> Result<()> {
         if !self.library().iter().any(|t| t.path == track.path && t.stamp == track.stamp) {
-            return Err(Error::other("Трек исчез или изменился"));
+            return Err(Error::other(crate::i18n::tr("Трек исчез или изменился")));
         }
         self.edit_files(|| Changes::remove(&track.path, track.stamp, permanently)).map(drop)
     }
@@ -324,7 +324,7 @@ impl Session {
 #[cfg(target_os = "linux")]
 impl Changes {
     pub(super) fn remove(path: &Path, stamp: Stamp, permanently: bool) -> Result<Self> {
-        if !stamp.matches(path) { return Err(Error::other("Файл изменился или исчез")); }
+        if !stamp.matches(path) { return Err(Error::other(crate::i18n::tr("Файл изменился или исчез"))); }
         if permanently {
             std::fs::remove_file(path)?;
         } else {
@@ -334,7 +334,7 @@ impl Changes {
             if !output.status.success() {
                 let reason = String::from_utf8_lossy(&output.stderr);
                 return Err(Error::other(if reason.trim().is_empty() {
-                    "Корзина недоступна или том не отвечает"
+                    crate::i18n::tr("Корзина недоступна или том не отвечает")
                 } else { reason.trim() }.to_owned()));
             }
         }

@@ -49,7 +49,8 @@ install -Dm644 app/linux/ru.pereliv.zvell.xml "$root/usr/share/mime/packages/ru.
 cat >"$root/ru.pereliv.blik.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application
-Name=Перелив · Блик
+Name=Pereliv · Blik
+Name[ru]=Перелив · Блик
 Categories=AudioVideo;Audio;Player;
 Exec=pereliv-blik %F
 Icon=ru.pereliv.blik
@@ -81,7 +82,10 @@ if [ -z "$APPIMAGE" ] || [ -n "$APPIMAGE_EXTRACT_AND_RUN" ]; then
 RUN
     printf "    if [ \"\$actual\" != '%s' ]; then\n" "$sizes"
     cat <<'RUN'
-        echo "Перелив распакован не полностью. Освободи место и распакуй образ заново в пустую папку." >&2
+        case "${LC_ALL:-${LC_MESSAGES:-$LANG}}" in
+            ru*) echo "Перелив распакован не полностью. Освободи место и распакуй образ заново в пустую папку." >&2 ;;
+            *) echo "Pereliv was not fully extracted. Free up some space and extract the AppImage into an empty folder." >&2 ;;
+        esac
         exit 1
     fi
 fi

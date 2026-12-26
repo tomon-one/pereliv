@@ -27,9 +27,9 @@ internal class MediaFiles(private val resolver: ContentResolver, private val dir
     val pending get() = mark.baseFile.exists() || legacyMark.isFile
 
     fun request(rows: List<JSONObject>, operation: MediaAction): PendingIntent {
-        require(rows.size in 1..2000) { "Выбери от 1 до 2000 файлов" }
+        require(rows.size in 1..2000) { ui(R.string.p_select_1_to_2_000_files) }
         if (pending) {
-            check(operation == MediaAction.WRITE && rows.size == 1 && rows.first().has("uri")) { "Сначала заверши прерванную запись" }
+            check(operation == MediaAction.WRITE && rows.size == 1 && rows.first().has("uri")) { ui(R.string.p_finish_the_interrupted_save_first) }
             return MediaStore.createWriteRequest(resolver, listOf(Uri.parse(rows.first().getString("uri"))))
         }
         val uris = HashMap<String, Uri>()
@@ -42,7 +42,7 @@ internal class MediaFiles(private val resolver: ContentResolver, private val dir
         }
         val selected = rows.map { row ->
             val path = row.getString("path")
-            val uri = uris[path] ?: error("Нет в медиатеке: ${File(path).name}")
+            val uri = uris[path] ?: error(ui(R.string.p_not_in_the_media_library, File(path).name))
             row.put("uri", uri.toString())
             uri
         }
@@ -60,12 +60,12 @@ internal class MediaFiles(private val resolver: ContentResolver, private val dir
 
     private fun path(uri: Uri): String = resolver.query(uri, arrayOf(DATA), null, null, null)?.use {
         if (it.moveToFirst()) it.getString(0) else null
-    } ?: error("Файл исчез из медиатеки")
+    } ?: error(ui(R.string.p_media_entry_missing))
 
     fun save(rows: List<JSONObject>, prepare: ((String?) -> String)?): String {
-        check(!pending) { "Сначала заверши прерванную запись" }
+        check(!pending) { ui(R.string.p_finish_the_interrupted_save_first) }
         dir.mkdirs()
-        if (copy.exists()) check(copy.delete()) { "Не удалось освободить место для копии" }
+        if (copy.exists()) check(copy.delete()) { ui(R.string.p_backup_space_error) }
         val errors = JSONArray()
         val accepted = rows.filter { row ->
             try {
@@ -91,7 +91,7 @@ internal class MediaFiles(private val resolver: ContentResolver, private val dir
             mark.failWrite(out)
             throw e
         }
-        check(pending) { "Не удалось сохранить данные для восстановления" }
+        check(pending) { ui(R.string.p_couldnt_save_recovery_data) }
         return apply(plan, false, errors)
     }
 
@@ -100,13 +100,13 @@ internal class MediaFiles(private val resolver: ContentResolver, private val dir
         val file = File(legacyMark.readText())
         val music = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MUSIC)
         check(file.isFile && file.canonicalFile.toPath().startsWith(music.canonicalFile.toPath())) {
-            "Исходный файл в Music недоступен. Копия сохранена"
+            ui(R.string.p_original_file_missing)
         }
-        check(copy.length() > 0) { "Не найдена копия для восстановления" }
+        check(copy.length() > 0) { ui(R.string.p_recovery_copy_not_found) }
         val uri = if (Build.VERSION.SDK_INT < 30) Uri.fromFile(file) else {
             resolver.query(audio, arrayOf(_ID), "$DATA = ?", arrayOf(file.path), null)?.use {
                 if (it.moveToFirst()) ContentUris.withAppendedId(audio, it.getLong(0)) else null
-            } ?: error("Файл ещё не в медиатеке. Копия сохранена")
+            } ?: error(ui(R.string.p_media_entry_pending))
         }
         val row = JSONObject().put("path", file.path).put("to", file.path).put("uri", uri.toString())
         val edit = JSONObject().put("path", file.path).put("before", JSONObject(Native.stamp(file.path)))
@@ -116,28 +116,28 @@ internal class MediaFiles(private val resolver: ContentResolver, private val dir
 
     fun finish() {
         val saved = copy
-        if (legacy) check(legacyMark.delete()) { "Не удалось убрать метку восстановления" }
+        if (legacy) check(legacyMark.delete()) { ui(R.string.p_couldnt_clear_the_recovery_marker) }
         else mark.delete()
-        if (saved.exists()) check(saved.delete()) { "Не удалось убрать копию" }
+        if (saved.exists()) check(saved.delete()) { ui(R.string.p_couldnt_remove_the_backup) }
     }
 
     // До обрезки проверяем версию оригинала. При повторе допустим только записанный префикс
     // нашей копии в том же файле. Чужую правку после прерывания не заменяем.
     private fun install(uri: Uri, file: String, edit: JSONObject, recovering: Boolean) {
         val before = edit.getJSONObject("before")
-        check(Native.stamp(copy.path) == edit.getString("after")) { "Копия изменилась" }
+        check(Native.stamp(copy.path) == edit.getString("after")) { ui(R.string.p_the_backup_has_changed) }
         val now = JSONObject(Native.stamp(file))
         val unchanged = now.toString() == before.toString()
         check(unchanged || recovering && now.getLong("inode") == before.getLong("inode") &&
-            now.getLong("device") == before.getLong("device")) { "Файл изменился" }
+            now.getLong("device") == before.getLong("device")) { ui(R.string.p_the_file_has_changed) }
         val direct = Build.VERSION.SDK_INT < 30 && legacy
-        if (!direct) check(path(uri) == file) { "Путь в медиатеке изменился" }
+        if (!direct) check(path(uri) == file) { ui(R.string.p_media_path_changed) }
         val descriptor = if (direct) ParcelFileDescriptor.open(File(file), ParcelFileDescriptor.MODE_READ_WRITE)
             else resolver.openFileDescriptor(uri, "rw")
         val writtenFile = descriptor?.use { handle ->
             val fd = handle.fileDescriptor
             val stat = Os.fstat(fd)
-            check(stat.st_size == now.getLong("size") && Native.stamp(file) == now.toString()) { "Файл изменился" }
+            check(stat.st_size == now.getLong("size") && Native.stamp(file) == now.toString()) { ui(R.string.p_the_file_has_changed) }
             copy.inputStream().buffered().use { input ->
                 val buffer = ByteArray(64 * 1024)
                 // У 0.1.1 нет снимка до записи. Можно только дописать совпадающий префикс.
@@ -149,7 +149,7 @@ internal class MediaFiles(private val resolver: ContentResolver, private val dir
                     while (left > 0) {
                         val n = Os.read(fd, part, 0, minOf(part.size.toLong(), left).toInt())
                         check(n > 0 && input.read(buffer, 0, n) == n && (0 until n).all { part[it] == buffer[it] }) {
-                            "После прерывания файл изменился. Копия сохранена"
+                            ui(R.string.p_the_file_changed_after_the_interruption)
                         }
                         left -= n
                     }
@@ -160,21 +160,21 @@ internal class MediaFiles(private val resolver: ContentResolver, private val dir
                     var offset = 0
                     while (offset < n) {
                         val written = Os.write(fd, buffer, offset, n - offset)
-                        check(written > 0) { "Запись прервалась" }
+                        check(written > 0) { ui(R.string.p_save_interrupted) }
                         offset += written
                     }
                 }
                 Os.fsync(fd)
-                Os.fstat(fd).also { check(it.st_size == copy.length()) { "Записана только часть файла" } }
+                Os.fstat(fd).also { check(it.st_size == copy.length()) { ui(R.string.p_file_partially_saved) } }
             }
-        } ?: error("Нет доступа к файлу")
+        } ?: error(ui(R.string.p_cant_access_the_file))
         // После закрытия MediaStore кэш FUSE иногда ещё отдаёт прежний размер и дату.
         // В обычном случае хватает одного stat. Не публикуем старую версию в библиотеке.
         var wait = 10L
         while (true) {
             val visible = Os.stat(file)
             if (visible.st_size == writtenFile.st_size && visible.st_mtim == writtenFile.st_mtim) break
-            check(wait <= 1280) { "Android ещё не обновил файл. Копия сохранена" }
+            check(wait <= 1280) { ui(R.string.p_media_update_pending) }
             Thread.sleep(wait)
             wait *= 2
         }
@@ -184,17 +184,17 @@ internal class MediaFiles(private val resolver: ContentResolver, private val dir
     private fun rename(uri: Uri, from: String, to: String) {
         fun update(name: String) {
             val values = ContentValues().apply { put(DISPLAY_NAME, name) }
-            check(resolver.update(uri, values, null, null) == 1) { "Система не сменила имя" }
+            check(resolver.update(uri, values, null, null) == 1) { ui(R.string.p_the_system_didnt_rename_the_file) }
         }
         if (!from.equals(to, ignoreCase = true)) return update(File(to).name)
         // Android 13 отвечает успехом на смену регистра, оставляя прежнее имя.
         // Меняем имя через свободное промежуточное, сохраняя тот же URI.
         val source = File(from)
         val middle = File(source.parentFile, "pereliv-${java.util.UUID.randomUUID()}.${source.extension}")
-        check(!middle.exists()) { "Промежуточное имя занято" }
+        check(!middle.exists()) { ui(R.string.p_temporary_name_already_in_use) }
         update(middle.name)
         try {
-            check(path(uri) == middle.path && !File(to).exists()) { "Имя занято" }
+            check(path(uri) == middle.path && !File(to).exists()) { ui(R.string.p_name_already_in_use) }
             update(File(to).name)
         } catch (e: Exception) {
             if (path(uri) == middle.path) update(source.name)
@@ -218,17 +218,17 @@ internal class MediaFiles(private val resolver: ContentResolver, private val dir
                 try {
                     if (!recovering) {
                         Native.mediaTarget(from, row.getString("stamp"), row.getString("stem"))
-                        check(path(uri) == from) { "Путь в медиатеке изменился" }
+                        check(path(uri) == from) { ui(R.string.p_media_path_changed) }
                         rename(uri, from, to)
                     }
                     actual = path(uri)
                     if (actual != from) {
                         if (edit == null) check(Native.stamp(actual) == row.getString("stamp")) {
-                            "Переименованный файл изменился"
+                            ui(R.string.p_the_renamed_file_has_changed)
                         }
                         moved.put(from, actual)
                     }
-                    check(actual == to) { "Система оставила имя «${File(actual).name}»" }
+                    check(actual == to) { ui(R.string.p_the_system_kept_the_name, File(actual).name) }
                 } catch (e: Exception) {
                     errors.put("$from: ${e.reason()}")
                     if (edit != null) {

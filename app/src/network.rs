@@ -20,11 +20,11 @@ pub struct Proxy {
 
 impl Session {
     pub fn network(&self) -> Result<Network<'_>> {
-        Ok(self.profile.as_ref().ok_or_else(|| Error::other("Профиль не открыт"))?.network())
+        Ok(self.profile.as_ref().ok_or_else(|| Error::other(crate::i18n::tr("Профиль не открыт")))?.network())
     }
 
     pub(super) fn set_network(&mut self, settings: Network<'_>) -> Result<()> {
-        self.profile.as_mut().ok_or_else(|| Error::other("Профиль не открыт"))?.set_network(settings)
+        self.profile.as_mut().ok_or_else(|| Error::other(crate::i18n::tr("Профиль не открыт")))?.set_network(settings)
     }
 }
 
@@ -62,9 +62,9 @@ impl Network<'_> {
 
     /// None означает прямое соединение. При ошибке нельзя повторять запрос без прокси.
     pub fn proxy_for(&self, scheme: &str, host: &str) -> Result<Option<Proxy>> {
-        if !self.online { return Err(Error::other("Интернет отключён")); }
+        if !self.online { return Err(Error::other(crate::i18n::tr("Интернет отключён"))); }
         if !matches!(scheme, "http" | "https") || host.is_empty() {
-            return Err(Error::other("Нужен адрес HTTP или HTTPS"));
+            return Err(Error::other(crate::i18n::tr("Нужен адрес HTTP или HTTPS")));
         }
         if !self.proxy.is_empty() { return Proxy::parse(self.proxy, false).map(Some); }
         #[cfg(target_os = "linux")]
@@ -99,17 +99,17 @@ impl Proxy {
     fn parse(value: &str, system: bool) -> Result<Self> {
         let address = match value.split_once("://") {
             Some((scheme, rest)) if scheme.eq_ignore_ascii_case("http") => rest,
-            Some(_) => return Err(Error::other("Поддерживается только HTTP-прокси")),
+            Some(_) => return Err(Error::other(crate::i18n::tr("Поддерживается только HTTP-прокси"))),
             None => value,
         };
         let address = address.strip_suffix('/').unwrap_or(address);
-        let invalid = || Error::other("Укажи прокси в формате http://адрес:порт");
+        let invalid = || Error::other(crate::i18n::tr("Укажи прокси в формате http://адрес:порт"));
         if address.contains(['/', '?', '#', '\\']) || address.chars().any(|c| c.is_control() || c.is_whitespace()) {
             return Err(invalid());
         }
         let (credentials, endpoint) = match address.split_once('@') {
             Some((auth, rest)) if system && !auth.is_empty() => (Some(auth.to_owned()), rest),
-            Some(_) => return Err(Error::other("Укажи адрес без логина и пароля")),
+            Some(_) => return Err(Error::other(crate::i18n::tr("Укажи адрес без логина и пароля"))),
             None => (None, address),
         };
         let (host, port) = endpoint.rsplit_once(':').ok_or_else(invalid)?;
@@ -124,7 +124,7 @@ impl Proxy {
             host
         };
         let port = port.parse::<u16>().ok().filter(|&p| p != 0 && !port.starts_with('+'))
-            .ok_or_else(|| Error::other("Порт должен быть от 1 до 65535"))?;
+            .ok_or_else(|| Error::other(crate::i18n::tr("Порт должен быть от 1 до 65535")))?;
         Ok(Self { host: host.into(), port, credentials })
     }
 }

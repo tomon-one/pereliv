@@ -2,6 +2,7 @@
 //! Меняются только атомы тронутых полей. Если moov перед звуком вырос, рост гасится блоком `free` за moov,
 //! без него — сдвигом ссылок (stco/co64). У «кусочных» m4a сдвиг ссылкам не вредит; с абсолютными (база в tfhd, mfra) файл не трогается.
 
+use crate::i18n::tr;
 use std::fs;
 use std::path::Path;
 
@@ -36,7 +37,7 @@ fn atoms(b: &[u8], from: usize, to: usize) -> Result<Vec<Atom>, TagError> {
             n => (n as usize, 8),
         };
         if size < head || size > to - at {
-            return Err(failed("испорчен атом mp4"));
+            return Err(failed(tr("испорчен атом mp4")));
         }
         out.push(Atom { kind, start: at, head, end: at + size });
         at += size;
@@ -172,7 +173,7 @@ fn grow_size(b: &mut [u8], a: Atom, grow: i64) -> Result<(), TagError> {
         b[a.start + 8..a.start + 16].copy_from_slice(&(size as u64).to_be_bytes());
     } else {
         let size = u32::from_be_bytes(b[a.start..a.start + 4].try_into().expect("4 байта")) as i64 + grow;
-        let size = u32::try_from(size).map_err(|_| failed("атом mp4 слишком велик"))?;
+        let size = u32::try_from(size).map_err(|_| failed(tr("атом mp4 слишком велик")))?;
         b[a.start..a.start + 4].copy_from_slice(&size.to_be_bytes());
     }
     Ok(())
@@ -196,7 +197,7 @@ fn shift_chunks(b: &mut [u8], moov: Atom, grow: i64) -> Result<(), TagError> {
         let step = if wide { 8 } else { 4 };
         let first = t.body() + 8;
         if first + count * step > t.end {
-            return Err(failed("испорчена таблица ссылок mp4"));
+            return Err(failed(tr("испорчена таблица ссылок mp4")));
         }
         for i in 0..count {
             let at = first + i * step;
@@ -208,7 +209,7 @@ fn shift_chunks(b: &mut [u8], moov: Atom, grow: i64) -> Result<(), TagError> {
             } else {
                 let v = u32::from_be_bytes(b[at..at + 4].try_into().expect("4 байта"));
                 if v as usize >= moov.end {
-                    let moved = u32::try_from(v as i64 + grow).map_err(|_| failed("ссылка mp4 вне 4 ГБ"))?;
+                    let moved = u32::try_from(v as i64 + grow).map_err(|_| failed(tr("ссылка mp4 вне 4 ГБ")))?;
                     b[at..at + 4].copy_from_slice(&moved.to_be_bytes());
                 }
             }

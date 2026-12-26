@@ -1,6 +1,7 @@
 //! Своя обложка: картинка от человека → JPEG до 1000 точек по стороне.
 //! Перекодирование убирает сведения о съёмке (место, дата, камера): в файл музыки они не попадают.
 
+use crate::i18n::{self, tr};
 use std::io::Cursor;
 
 use image::codecs::jpeg::JpegEncoder;
@@ -14,20 +15,20 @@ pub const SIDE: u32 = 1000;
 /// `side`: для тега 1000, для Discord меньше.
 pub fn shrink(bytes: &[u8], side: u32) -> Result<Vec<u8>, String> {
     if bytes.len() > MAX_BYTES {
-        return Err("картинка больше 32 МБ".into());
+        return Err(tr("картинка больше 32 МБ").into());
     }
     let reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
     if !matches!(reader.format(), Some(ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::WebP)) {
-        return Err("годятся jpg, png и webp".into());
+        return Err(tr("годятся jpg, png и webp").into());
     }
-    let mut decoder = reader.into_decoder().map_err(|e| format!("картинка не читается: {e}"))?;
+    let mut decoder = reader.into_decoder().map_err(|e| format!("{}: {e}", tr("картинка не читается")))?;
     let (w, h) = decoder.dimensions();
     if w > MAX_SIDE || h > MAX_SIDE {
-        return Err(format!("картинка больше {MAX_SIDE} точек по стороне"));
+        return Err(i18n::picture_limit(MAX_SIDE));
     }
     // Снимок с телефона лежит боком, а поворот записан отдельно
     let orientation = decoder.orientation().map_err(|e| e.to_string())?;
-    let mut picture = DynamicImage::from_decoder(decoder).map_err(|e| format!("картинка не читается: {e}"))?;
+    let mut picture = DynamicImage::from_decoder(decoder).map_err(|e| format!("{}: {e}", tr("картинка не читается")))?;
     picture.apply_orientation(orientation);
     // Огромное сперва грубо усредняется до двойной стороны (быстро), потом Lanczos
     if picture.width() > side * 2 || picture.height() > side * 2 {

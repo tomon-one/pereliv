@@ -1,6 +1,7 @@
 //! WAV и AIFF: теги — блок ID3 внутри файла («id3 » в WAV, «ID3 » в AIFF). Тег собирает `id3.rs`.
 //! Блоки переносятся байт в байт, меняется только блок тега (нет — встаёт в конец) и размер в заголовке.
 
+use crate::i18n::tr;
 use std::fs;
 use std::path::Path;
 
@@ -149,7 +150,7 @@ pub(crate) fn is_tag(id: &[u8; 4]) -> bool {
 pub(super) fn write(path: &Path, temp: &Path, edit: &Edit) -> Result<(), TagError> {
     let bytes = super::read_all(path)?;
     let kind = kind_of(&bytes).ok_or(TagError::Unsupported)?;
-    let chunks = chunks(&bytes, kind).ok_or_else(|| failed("файл обрывается посреди блока"))?;
+    let chunks = chunks(&bytes, kind).ok_or_else(|| failed(tr("файл обрывается посреди блока")))?;
     let old = chunks.iter().find(|(id, ..)| is_tag(id));
     // Блока ID3 ещё нет: прежние теги из INFO, NAME/AUTH переходят в него
     let edit = match old {
@@ -212,7 +213,7 @@ pub(super) fn write(path: &Path, temp: &Path, edit: &Edit) -> Result<(), TagErro
         out.extend_from_slice(&block);
     }
     if out.len() - 8 > u32::MAX as usize {
-        return Err(failed("файл больше 4 ГБ"));
+        return Err(failed(tr("файл больше 4 ГБ")));
     }
     let total = size(out.len() - 8);
     out[4..8].copy_from_slice(&total);

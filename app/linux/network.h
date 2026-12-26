@@ -1,4 +1,5 @@
 #pragma once
+#include "language.h"
 #include <QCheckBox>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -8,7 +9,7 @@
 #include <QVBoxLayout>
 
 class NetworkDialog final : public QDialog {
-    QCheckBox search{"Поиск в Apple Music"}, buy{"Показывать, где купить трек"};
+    QCheckBox search{uiText("Поиск в Apple Music")}, buy{uiText("Показывать, где купить трек")};
     QLabel message;
 
     void updateAccess(bool on) {
@@ -22,28 +23,28 @@ class NetworkDialog final : public QDialog {
 
 public:
     bool apple, shops;
-    QCheckBox online{"Доступ к интернету"};
+    QCheckBox online{uiText("Доступ к интернету")};
     QLineEdit proxy;
     QDialogButtonBox buttons;
 
     NetworkDialog(QWidget *parent, bool enabled, bool ask, bool links, const QString &address)
         : QDialog(parent), apple(ask), shops(links), proxy(address) {
-        setWindowTitle("Сеть");
+        setWindowTitle(uiText("Сеть"));
         setAttribute(Qt::WA_DeleteOnClose);
         auto *box = new QVBoxLayout(this);
         online.setChecked(enabled);
         box->addWidget(&online);
-        proxy.setPlaceholderText("Системный прокси");
-        box->addWidget(new QLabel("HTTP-прокси · адрес:порт"));
+        proxy.setPlaceholderText(uiText("Системный прокси"));
+        box->addWidget(new QLabel(uiText("HTTP-прокси · адрес:порт")));
         box->addWidget(&proxy);
         box->addWidget(&search);
-        box->addWidget(new QLabel("Для поиска передаются исполнитель и название"));
+        box->addWidget(new QLabel(uiText("Для поиска передаются исполнитель и название")));
         box->addWidget(&buy);
         message.setTextFormat(Qt::PlainText);
         message.setWordWrap(true);
         box->addWidget(&message);
-        buttons.addButton("Сохранить", QDialogButtonBox::AcceptRole);
-        buttons.addButton("Отмена", QDialogButtonBox::RejectRole);
+        buttons.addButton(uiText("Сохранить"), QDialogButtonBox::AcceptRole);
+        buttons.addButton(uiText("Отмена"), QDialogButtonBox::RejectRole);
         box->addWidget(&buttons);
         connect(&buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
         // clicked приходит только от пользователя, setChecked не меняет его выбор.

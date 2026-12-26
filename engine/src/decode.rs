@@ -1,5 +1,6 @@
 //! Чтение файла: из любого известного формата — в стерео f32 с частотой файла.
 
+use crate::i18n::tr;
 use std::fs::{self, File};
 use std::hash::{DefaultHasher, Hasher};
 use std::path::{Path, PathBuf};
@@ -34,9 +35,9 @@ pub enum ReadError {
 impl std::fmt::Display for ReadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            ReadError::Open(e) => write!(f, "файл не открылся: {e}"),
-            ReadError::Unsupported(e) => write!(f, "формат не поддерживается: {e}"),
-            ReadError::Broken(e) => write!(f, "файл испорчен: {e}"),
+            ReadError::Open(e) => write!(f, "{}: {e}", tr("файл не открылся")),
+            ReadError::Unsupported(e) => write!(f, "{}: {e}", tr("формат не поддерживается")),
+            ReadError::Broken(e) => write!(f, "{}: {e}", tr("файл испорчен")),
         }
     }
 }
@@ -99,7 +100,7 @@ fn caf_flac_info(rate: u32, channels: usize, bits: u32, frame: &[u8]) -> Result<
         None => 0,
     };
     if !(1..=8).contains(&channels) || !(4..=32).contains(&bits) {
-        return Err(ReadError::Broken("неизвестны параметры FLAC в CAF".into()));
+        return Err(ReadError::Broken(tr("неизвестны параметры FLAC в CAF").into()));
     }
     let mut info = Box::new([0; 34]);
     info[0..2].copy_from_slice(&16u16.to_be_bytes());
@@ -166,22 +167,22 @@ impl Reader {
             .map_err(|e| ReadError::Unsupported(e.to_string()))?;
         let track = format
             .default_track(TrackType::Audio)
-            .ok_or_else(|| ReadError::Unsupported("в файле нет звука".into()))?;
+            .ok_or_else(|| ReadError::Unsupported(tr("в файле нет звука").into()))?;
         let mut params = track
             .codec_params
             .as_ref()
             .and_then(|p| p.audio())
-            .ok_or_else(|| ReadError::Unsupported("в файле нет звука".into()))?
+            .ok_or_else(|| ReadError::Unsupported(tr("в файле нет звука").into()))?
             .clone();
         let track_id = track.id;
         let mut time_base = track.time_base;
         let mut frames = track.num_frames;
         let mut rate = params
             .sample_rate
-            .ok_or_else(|| ReadError::Unsupported("частота не указана".into()))?;
+            .ok_or_else(|| ReadError::Unsupported(tr("частота не указана").into()))?;
         // Испорченный заголовок: передискретизация такой частоты просит гигабайты
         if !(MIN_RATE..=MAX_RATE).contains(&rate) {
-            return Err(ReadError::Unsupported(format!("частота {rate} Гц")));
+            return Err(ReadError::Unsupported(format!("{} {rate} {}", tr("частота"), tr("Гц"))));
         }
         let mut channels = params.channels.as_ref().map(|c| c.count()).unwrap_or(2);
         let caf = format.format_info().format == FORMAT_ID_CAF;
@@ -193,7 +194,7 @@ impl Reader {
         let mut first_packet = None;
         if caf && params.codec == CODEC_ID_FLAC && params.extra_data.is_none() {
             let first = format.next_packet().map_err(|e| ReadError::Broken(e.to_string()))?
-                .ok_or_else(|| ReadError::Broken("нет кадров FLAC в CAF".into()))?;
+                .ok_or_else(|| ReadError::Broken(tr("нет кадров FLAC в CAF").into()))?;
             params.extra_data = Some(caf_flac_info(rate, channels, params.bits_per_sample.unwrap_or(0), &first.data)?);
             first_packet = Some(Box::new(first));
         }
@@ -448,7 +449,7 @@ impl Reader {
 
     pub fn seek(&mut self, seconds: f64) -> Result<(), ReadError> {
         let time = Time::try_from_secs_f64(seconds.max(0.0))
-            .ok_or_else(|| ReadError::Broken("место перемотки вне файла".into()))?;
+            .ok_or_else(|| ReadError::Broken(tr("место перемотки вне файла").into()))?;
         #[cfg(feature = "zvell")]
         if let Codec::Zvell(decoder) = &mut self.decoder {
             let frame = (seconds.max(0.0) * self.rate as f64).round() as u64;
@@ -457,7 +458,7 @@ impl Reader {
         let format = self.format.as_mut().expect("контейнер пакетного декодера");
         let target = if format.format_info().format == FORMAT_ID_CAF {
             let ts = self.time_base.and_then(|base| base.calc_timestamp(time))
-                .ok_or_else(|| ReadError::Broken("место перемотки вне файла".into()))?;
+                .ok_or_else(|| ReadError::Broken(tr("место перемотки вне файла").into()))?;
             SeekTo::Timestamp { ts, track_id: self.track_id }
         } else {
             SeekTo::Time { time, track_id: Some(self.track_id) }
@@ -544,11 +545,11 @@ fn refuse_deep_chapters(file: &mut File, head: &[u8; 10]) -> Result<(), ReadErro
     file.take(len as u64).read_to_end(&mut tag).map_err(ReadError::Open)?;
     file.seek(SeekFrom::Start(0)).map_err(ReadError::Open)?;
     if chapters_too_deep(&tag, head[3] < 4) {
-        return Err(ReadError::Broken("главы в теге ID3 вложены друг в друга слишком глубоко".into()));
+        return Err(ReadError::Broken(tr("главы в теге ID3 вложены друг в друга слишком глубоко").into()));
     }
     // symphonia держит каждый кадр отдельно, с запасом: 2 млн TXXX в 88 МБ брали 2 ГБ памяти на чтении тегов
     if id3_frames(&tag, head[3] < 4) > MAX_ID3_FRAMES {
-        return Err(ReadError::Broken("в теге ID3 слишком много кадров".into()));
+        return Err(ReadError::Broken(tr("в теге ID3 слишком много кадров").into()));
     }
     Ok(())
 }

@@ -1,4 +1,5 @@
 #pragma once
+#include "language.h"
 #include "session.h"
 #include <QJsonArray>
 #include <QHttpMultiPart>
@@ -80,12 +81,12 @@ public:
         connect(reply, &QNetworkReply::finished, this, [done, reply, maxBytes] {
             reply->deleteLater();
             if (reply->property("timedOut").toBool() || reply->error()==QNetworkReply::TimeoutError)
-                return done({}, "Сервер не ответил за 15 секунд");
+                return done({}, uiText("Сервер не ответил за 15 секунд"));
             if (reply->error()==QNetworkReply::RemoteHostClosedError)
-                return done({}, "Сервер прервал передачу данных");
+                return done({}, uiText("Сервер прервал передачу данных"));
             const auto status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-            if (reply->bytesAvailable() > maxBytes) return done({}, "Файл слишком большой");
-            if (status && status != 200) return done({}, QString("Ошибка HTTP %1").arg(status));
+            if (reply->bytesAvailable() > maxBytes) return done({}, uiText("Файл слишком большой"));
+            if (status && status != 200) return done({}, QString(uiText("Ошибка HTTP %1")).arg(status));
             if (reply->error() != QNetworkReply::NoError || status != 200) return done({}, reply->errorString());
             done(reply->readAll(), {});
         });

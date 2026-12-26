@@ -2,6 +2,7 @@
 //! Страницы заголовков (кроме первой) собираются заново; звуковые переносятся байт в байт,
 //! у них меняются только номер и сумма, если число страниц заголовков изменилось.
 
+use crate::i18n::tr;
 use std::fs;
 use std::path::Path;
 
@@ -49,7 +50,7 @@ pub(super) fn write(path: &Path, temp: &Path, edit: &Edit) -> Result<(), TagErro
     let mut at = 0;
     let mut header_pages = 0u32;
     while wanted.is_none_or(|n| packets.len() < n) {
-        let page = page_at(&b, at).ok_or_else(|| failed("страница Ogg испорчена"))?;
+        let page = page_at(&b, at).ok_or_else(|| failed(tr("страница Ogg испорчена")))?;
         if page.serial != serial {
             return Err(TagError::Unsupported);
         }
@@ -67,7 +68,7 @@ pub(super) fn write(path: &Path, temp: &Path, edit: &Edit) -> Result<(), TagErro
                     });
                 }
                 if wanted.is_some_and(|n| packets.len() == n) && i + 1 != page.lacing.len() {
-                    return Err(failed("звук начинается посреди страницы заголовков"));
+                    return Err(failed(tr("звук начинается посреди страницы заголовков")));
                 }
             }
         }
@@ -75,12 +76,12 @@ pub(super) fn write(path: &Path, temp: &Path, edit: &Edit) -> Result<(), TagErro
         at = page.end;
     }
     if header_pages < 2 || page_at(&b, first.end).is_none() {
-        return Err(failed("первая страница Ogg не отдельная"));
+        return Err(failed(tr("первая страница Ogg не отдельная")));
     }
 
     let opus = packets[0].starts_with(b"OpusHead");
     let prefix: &[u8] = if opus { b"OpusTags" } else { b"\x03vorbis" };
-    let comments = packets[1].strip_prefix(prefix).ok_or_else(|| failed("второй пакет — не комментарии"))?;
+    let comments = packets[1].strip_prefix(prefix).ok_or_else(|| failed(tr("второй пакет — не комментарии")))?;
     let mut changes: Vec<(&str, String)> =
         edit.fields().into_iter().map(|(f, v)| (vorbis_key(f), v.to_string())).collect();
     // Opus: R128_TRACK_GAIN (1/256 дБ от −23 LUFS, на 5 дБ тише нашего −18); ReplayGain рядом — для других плееров
@@ -99,7 +100,7 @@ pub(super) fn write(path: &Path, temp: &Path, edit: &Edit) -> Result<(), TagErro
         changes.push(("COVERART", String::new()));
     }
     let changes: Vec<(&str, &str)> = changes.iter().map(|(k, v)| (*k, v.as_str())).collect();
-    let body = with_comments(comments, &changes).ok_or_else(|| failed("испорчены комментарии"))?;
+    let body = with_comments(comments, &changes).ok_or_else(|| failed(tr("испорчены комментарии")))?;
     packets[1] = [prefix, &body].concat();
 
     let mut out = super::room(b.len() + body.len())?;

@@ -18,7 +18,7 @@ impl Profile {
         let value = if list == 0 { &mut self.lists["favorites"] }
             else { &mut self.lists["playlists"][list-1]["paths"] };
         if value.is_null() { *value = json!([]); }
-        value.as_array_mut().ok_or_else(|| Error::other("Повреждён список"))
+        value.as_array_mut().ok_or_else(|| Error::other(crate::i18n::tr("Повреждён список")))
     }
 
     fn set_sort(&mut self, tracks: &[Track], by: &str, down: bool) -> Result<()> {
@@ -67,7 +67,7 @@ impl Profile {
             for slot in &mut item.slots[pos..] { *slot -= 1; }
         } else {
             let track = &tracks[id];
-            let path = track.path.to_str().ok_or_else(|| Error::other("Неверная кодировка пути"))?;
+            let path = track.path.to_str().ok_or_else(|| Error::other(crate::i18n::tr("Неверная кодировка пути")))?;
             let paths = self.paths(list)?;
             let slot = paths.len();
             paths.push(json!(path));
@@ -96,7 +96,7 @@ impl Profile {
     fn change_cover(&mut self, list: usize, jpeg: &[u8]) -> Result<()> {
         let name = if jpeg.is_empty() { Value::Null } else {
             let folder = self.dir.join("playlist-covers");
-            if folder.is_symlink() { return Err(Error::other("Папка обложек плейлистов заменена ссылкой")); }
+            if folder.is_symlink() { return Err(Error::other(crate::i18n::tr("Папка обложек плейлистов заменена ссылкой"))); }
             fs::create_dir_all(&folder)?;
             let name = format!("{:016x}.jpg", fastrand::u64(..));
             atomic(&folder, &name, |file| file.write_all(jpeg))?;
@@ -137,7 +137,7 @@ impl Session {
         let mut ids: Vec<_> = (0..self.available).collect();
         let data = self.profile.as_mut().unwrap();
         if let Some((from, to)) = movement {
-            if from >= ids.len() || to >= ids.len() { return Err(Error::other("Нет такой позиции в библиотеке")); }
+            if from >= ids.len() || to >= ids.len() { return Err(Error::other(crate::i18n::tr("Нет такой позиции в библиотеке"))); }
             move_item(&mut ids, from, to);
             let tracks = &self.tracks[..self.available];
             // Повторное перетаскивание двигает готовые записи вместе с их тегами.
@@ -188,7 +188,7 @@ impl Session {
     }
 
     fn clear_data(&mut self, mask: i32) -> Result<Vec<usize>> {
-        if !(1..32).contains(&mask) { return Err(Error::other("Выбери данные для очистки")); }
+        if !(1..32).contains(&mask) { return Err(Error::other(crate::i18n::tr("Выбери данные для очистки"))); }
         let data = self.profile.as_mut().unwrap();
         let mut removed = Vec::new();
         let mut covers = Vec::new();
@@ -218,7 +218,7 @@ impl Session {
             }
             for path in covers {
                 if !path.parent().unwrap().is_symlink() && let Err(e) = fs::remove_file(path)
-                    && e.kind() != ErrorKind::NotFound { eprintln!("Не удалось убрать обложку списка. {e}"); }
+                    && e.kind() != ErrorKind::NotFound { eprintln!("{}", crate::i18n::cleanup_failed(&e)); }
             }
         }
         if mask & 2 != 0 {
@@ -251,12 +251,12 @@ impl Session {
     // Одинаковые команды для JNI и Qt. Номера библиотеки меняются только при её перестановке.
     pub fn collection(&mut self, op: &str, list: i32, row: i32, text: &str, jpeg: &[u8]) -> Result<Vec<usize>> {
         let text = text.trim();
-        if self.playlists().is_empty() { return Err(Error::other("Списки не открыты")); }
+        if self.playlists().is_empty() { return Err(Error::other(crate::i18n::tr("Списки не открыты"))); }
         if !self.tracks.is_empty() { self.poll()?; }
         if op == "clear" { return self.clear_data(list); }
         if op == "move" { return self.arrange("own", false, Some((list as usize, row as usize))); }
         if op == "sort" {
-            if !matches!(text, "artist"|"title"|"album"|"added"|"own") { return Err(Error::other("Неизвестный порядок")); }
+            if !matches!(text, "artist"|"title"|"album"|"added"|"own") { return Err(Error::other(crate::i18n::tr("Неизвестный порядок"))); }
             if list < 0 { return self.arrange(text, row != 0, None); }
             self.profile.as_mut().unwrap().set_sort(&self.tracks, text, row != 0)?;
             self.sync_lists()?;
@@ -266,32 +266,32 @@ impl Session {
         let data = self.profile.as_mut().unwrap();
         if op == "new_with_track" {
             let id = row as usize;
-            if id >= self.available { return Err(Error::other("Трек недоступен")); }
+            if id >= self.available { return Err(Error::other(crate::i18n::tr("Трек недоступен"))); }
             data.create(text, &self.tracks, &[id])?;
             return Ok(Vec::new());
         }
         if matches!(op, "new"|"save") {
             let ids = if op == "save" { self.queue.tracks() } else { &[] };
             if ids.iter().any(|&id| id >= self.playable) {
-                return Err(Error::other("Дождись окончания недоступного трека"));
+                return Err(Error::other(crate::i18n::tr("Дождись окончания недоступного трека")));
             }
             data.create(text, &self.tracks, ids)?;
             return Ok(Vec::new());
         }
         if list >= data.playlists.len() || list == 0 && !matches!(op, "add"|"remove") {
-            return Err(Error::other("Нет такого плейлиста"));
+            return Err(Error::other(crate::i18n::tr("Нет такого плейлиста")));
         }
         let old = data.cover_path(list);
         match op {
             "add"|"remove" => {
-                if row as usize >= self.available { return Err(Error::other("Трек недоступен")); }
+                if row as usize >= self.available { return Err(Error::other(crate::i18n::tr("Трек недоступен"))); }
                 data.membership(list, row as usize, &self.tracks, op == "add")?;
                 if self.source == Source::List(list) { self.sync_lists()?; }
                 return Ok(Vec::new());
             }
             "rename" => {
                 if text.is_empty() || data.playlists.iter().enumerate().any(|(i,p)| i != list && p.name == text) {
-                    return Err(Error::other("Введи новое название плейлиста"));
+                    return Err(Error::other(crate::i18n::tr("Введи новое название плейлиста")));
                 }
                 let old = std::mem::replace(&mut data.lists["playlists"][list-1]["name"], json!(text));
                 if let Err(e) = save(&data.dir, "lists.json", &data.lists) {
@@ -315,11 +315,11 @@ impl Session {
                 }
             }
             "cover" => data.change_cover(list, jpeg)?,
-            _ => return Err(Error::other("Неизвестное действие со списком")),
+            _ => return Err(Error::other(crate::i18n::tr("Неизвестное действие со списком"))),
         }
         if let Some(old) = old && !(1..data.playlists.len()).any(|i| data.cover_path(i).as_ref() == Some(&old))
             && let Err(e) = fs::remove_file(old) && e.kind() != ErrorKind::NotFound {
-            eprintln!("Не удалось убрать старую обложку: {e}");
+            eprintln!("{}", crate::i18n::old_cover(&e));
         }
         Ok(Vec::new())
     }

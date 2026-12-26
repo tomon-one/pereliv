@@ -48,12 +48,17 @@ struct Text {
     len: usize,
 }
 
+#[unsafe(no_mangle)]
+unsafe extern "C" fn blik_set_language(code: Text) {
+    if let Ok(code) = unsafe { code.utf8() } { pereliv_engine::i18n::set_language(code); }
+}
+
 impl Text {
     fn new(bytes: &[u8]) -> Self { Self { data: bytes.as_ptr(), len: bytes.len() } }
 
     unsafe fn bytes(&self) -> Result<&[u8]> {
         if self.len == 0 { return Ok(&[]); }
-        if self.data.is_null() { return Err(Error::other("Не переданы данные")); }
+        if self.data.is_null() { return Err(Error::other(crate::i18n::tr("Не переданы данные"))); }
         Ok(unsafe { std::slice::from_raw_parts(self.data, self.len) })
     }
 
@@ -103,7 +108,7 @@ unsafe extern "C" fn blik_preview(colors: Text, dark: bool, tint: usize, runs: b
     string_result(|| {
         let line: Vec<u32> = serde_json::from_str(unsafe { colors.utf8()? })?;
         if !(1..=5).contains(&line.len()) || tint > 3 {
-            return Err(Error::other("Некорректная палитра"));
+            return Err(Error::other(crate::i18n::tr("Некорректная палитра")));
         }
         let palette = serde_json::json!({"colors":line});
         Ok(profile::look::scheme(&palette, dark, tint, runs, 100).to_string())
@@ -182,7 +187,7 @@ unsafe extern "C" fn blik_album_year(data: Text) -> *mut c_char {
 #[unsafe(no_mangle)]
 extern "C" fn blik_editor(session: &Session, row: usize) -> *mut c_char {
     string_result(|| {
-        let t = session.library().get(row).ok_or_else(|| Error::other("Трек недоступен"))?;
+        let t = session.library().get(row).ok_or_else(|| Error::other(crate::i18n::tr("Трек недоступен")))?;
         Ok(serde_json::to_string(&t.editor()?)?)
     })
 }
@@ -234,7 +239,7 @@ unsafe extern "C" fn blik_free_plan(plan: *mut Vec<Rename>) {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn blik_check_plan(plan: &mut Vec<Rename>, selected: *mut u8, len: usize) -> bool {
     attempt(|| {
-        if len != plan.len() || selected.is_null() { return Err(Error::other("Нет списка файлов")); }
+        if len != plan.len() || selected.is_null() { return Err(Error::other(crate::i18n::tr("Нет списка файлов"))); }
         Rename::check(plan);
         for (flag, row) in unsafe { std::slice::from_raw_parts_mut(selected, len) }.iter_mut().zip(plan) {
             *flag = if row.blocked.is_some() { 2 } else { 1 };
@@ -261,7 +266,7 @@ extern "C" fn blik_plan_row(plan: &Vec<Rename>, index: usize) -> FileName {
 unsafe extern "C" fn blik_rename(plan: &mut Vec<Rename>, selected: Text) -> *mut Changes {
     attempt(|| {
         let flags = unsafe { selected.bytes()? };
-        if flags.len() != plan.len() { return Err(Error::other("Изменился список файлов")); }
+        if flags.len() != plan.len() { return Err(Error::other(crate::i18n::tr("Изменился список файлов"))); }
         let rows = std::mem::take(plan).into_iter().zip(flags)
             .filter_map(|(row, &on)| (on == 1).then_some(row));
         Ok(Rename::apply(rows))
@@ -271,7 +276,7 @@ unsafe extern "C" fn blik_rename(plan: &mut Vec<Rename>, selected: Text) -> *mut
 #[unsafe(no_mangle)]
 extern "C" fn blik_file_stamp(session: &Session, row: usize) -> *mut c_char {
     string_result(|| {
-        let t = session.library().get(row).ok_or_else(|| Error::other("Трек недоступен"))?;
+        let t = session.library().get(row).ok_or_else(|| Error::other(crate::i18n::tr("Трек недоступен")))?;
         Ok(serde_json::to_string(&(&t.path, t.stamp))?)
     })
 }
@@ -327,7 +332,7 @@ impl Window {
     }
 
     fn save(self, dir: &Path) -> Result<()> {
-        let mode = OPENING.get(self.opening as usize).ok_or_else(|| Error::other("Неизвестный режим окна"))?;
+        let mode = OPENING.get(self.opening as usize).ok_or_else(|| Error::other(crate::i18n::tr("Неизвестный режим окна")))?;
         // Темы могли измениться с момента запуска.
         let mut look = profile::read(dir, "look.json", serde_json::json!({}))?;
         if (240..=20000).contains(&self.width) && (150..=20000).contains(&self.height) {
@@ -343,7 +348,7 @@ impl Window {
 #[unsafe(no_mangle)]
 extern "C" fn blik_save_window(session: &Session, size: Window) -> bool {
     attempt(|| {
-        let data = session.profile.as_ref().ok_or_else(|| Error::other("Профиль не открыт"))?;
+        let data = session.profile.as_ref().ok_or_else(|| Error::other(crate::i18n::tr("Профиль не открыт")))?;
         size.save(&data.dir)
     }).is_some()
 }
@@ -355,11 +360,11 @@ unsafe extern "C" fn blik_open(
     ready: extern "C" fn(*mut c_void, Window, bool, profile::Layout, Text), context: *mut c_void,
 ) -> *mut Session {
     attempt(|| -> Result<_> {
-        let path = |p| unsafe { path_from(p) }.ok_or_else(|| Error::other("Не задана папка плеера"));
+        let path = |p| unsafe { path_from(p) }.ok_or_else(|| Error::other(crate::i18n::tr("Не задана папка плеера")));
         let mut issue = None;
         let (mut session, warning) = Session::open_desktop_with(path(music)?, path(system)?, path(beside)?, |data| {
             let size = Window::load(&data.dir).unwrap_or_else(|error| {
-                issue = Some(format!("Не удалось прочитать настройки окна: {error}"));
+                issue = Some(crate::i18n::read_window(&error));
                 Window::default()
             });
             // При пустой библиотеке списки могут так и не появиться. Размер окна уже сохраняется при выходе.
@@ -368,7 +373,7 @@ unsafe extern "C" fn blik_open(
             // Первый кадр уже с выбранной темой, до обхода папки музыки.
             let look = profile::look::appearance(&data.dir, &serde_json::json!({}), year, day)
                 .map(|v| v.to_string()).unwrap_or_else(|error| {
-                    issue.get_or_insert_with(|| format!("Не удалось прочитать тему: {error}"));
+                    issue.get_or_insert_with(|| crate::i18n::read_theme(&error));
                     String::new()
                 });
             ready(context, size, first, data.layout(), Text::new(look.as_bytes()));
@@ -394,10 +399,10 @@ extern "C" fn blik_slider(session: &Session) -> f64 {
 #[unsafe(no_mangle)]
 extern "C" fn blik_set_slider(session: &mut Session, value: f64) -> bool {
     attempt(|| {
-        if !value.is_finite() { return Err(Error::other("Недопустимая громкость")); }
+        if !value.is_finite() { return Err(Error::other(crate::i18n::tr("Недопустимая громкость"))); }
         let value = value.clamp(0., 1.);
         if value == blik_slider(session) { return Ok(()); }
-        let data = session.profile.as_mut().ok_or_else(|| Error::other("Профиль не открыт"))?;
+        let data = session.profile.as_mut().ok_or_else(|| Error::other(crate::i18n::tr("Профиль не открыт")))?;
         data.state["slider"] = value.into();
         session.set_volume(linear(value));
         // Серия команд громкости попадёт в одну запись при ближайшем опросе.
@@ -427,17 +432,17 @@ extern "C" fn blik_issues(session: &Session) -> *mut c_char {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn blik_portable(beside: *const c_char, on: bool) -> bool {
     attempt(|| {
-        let dir = unsafe { path_from(beside) }.ok_or_else(|| Error::other("Не задана папка плеера"))?;
+        let dir = unsafe { path_from(beside) }.ok_or_else(|| Error::other(crate::i18n::tr("Не задана папка плеера")))?;
         Session::set_portable(dir, on)
     }).is_some()
 }
 
 unsafe fn file_paths<'a>(paths: *const *const c_char, count: usize) -> Result<Vec<&'a Path>> {
-    if paths.is_null() || count == 0 { return Err(Error::other("Не выбраны файлы")); }
+    if paths.is_null() || count == 0 { return Err(Error::other(crate::i18n::tr("Не выбраны файлы"))); }
     let paths = unsafe { std::slice::from_raw_parts(paths, count) };
     paths.iter().map(|&p| {
         unsafe { path_from(p) }.filter(|p| p.is_absolute() && p.to_str().is_some())
-            .ok_or_else(|| Error::other("Нужен полный путь к файлу в UTF-8"))
+            .ok_or_else(|| Error::other(crate::i18n::tr("Нужен полный путь к файлу в UTF-8")))
     }).collect()
 }
 
@@ -455,7 +460,7 @@ unsafe extern "C" fn blik_open_files(
 #[unsafe(no_mangle)]
 unsafe extern "C" fn blik_set_layout(session: &mut Session, key: Text, value: i32) -> bool {
     attempt(|| {
-        let data = session.profile.as_mut().ok_or_else(|| Error::other("Профиль не открыт"))?;
+        let data = session.profile.as_mut().ok_or_else(|| Error::other(crate::i18n::tr("Профиль не открыт")))?;
         data.set_layout(unsafe { key.utf8()? }, value)
     }).is_some()
 }
@@ -476,9 +481,9 @@ extern "C" fn blik_seek_step(session: &Session) -> i32 {
 #[unsafe(no_mangle)]
 extern "C" fn blik_set_seek_step(session: &mut Session, seconds: i32) -> bool {
     attempt(|| {
-        if !(1..=30).contains(&seconds) { return Err(Error::other("Шаг перемотки от 1 до 30 секунд")); }
+        if !(1..=30).contains(&seconds) { return Err(Error::other(crate::i18n::tr("Шаг перемотки от 1 до 30 секунд"))); }
         if seconds == blik_seek_step(session) { return Ok(()); }
-        let data = session.profile.as_mut().ok_or_else(|| Error::other("Профиль не открыт"))?;
+        let data = session.profile.as_mut().ok_or_else(|| Error::other(crate::i18n::tr("Профиль не открыт")))?;
         data.preferences([("seekStep", seconds.into())])
     }).is_some()
 }
@@ -500,7 +505,7 @@ extern "C" fn blik_show_folder(session: &Session) -> bool {
 extern "C" fn blik_set_file_options(session: &mut Session, folder: bool, permanent: bool) -> bool {
     attempt(|| {
         if blik_show_folder(session) == folder { return session.set_erase_now(permanent); }
-        session.profile.as_mut().ok_or_else(|| Error::other("Профиль не открыт"))?
+        session.profile.as_mut().ok_or_else(|| Error::other(crate::i18n::tr("Профиль не открыт")))?
             .preferences([("showFolder", folder.into()), ("eraseNow", permanent.into())])
     }).is_some()
 }
@@ -513,7 +518,7 @@ extern "C" fn blik_move_dropped(session: &Session) -> bool {
 #[unsafe(no_mangle)]
 extern "C" fn blik_set_move_dropped(session: &mut Session, on: bool) -> bool {
     attempt(|| {
-        let data = session.profile.as_mut().ok_or_else(|| Error::other("Профиль не открыт"))?;
+        let data = session.profile.as_mut().ok_or_else(|| Error::other(crate::i18n::tr("Профиль не открыт")))?;
         if data.state["moveDropped"] == on { return Ok(()); }
         data.preferences([("moveDropped", on.into())])
     }).is_some()
@@ -524,7 +529,7 @@ unsafe extern "C" fn blik_drop_files(
     music: *const c_char, paths: *const *const c_char, count: usize, moving: bool,
 ) -> *mut Import {
     attempt(|| {
-        let music = unsafe { path_from(music) }.ok_or_else(|| Error::other("Нет папки музыки"))?;
+        let music = unsafe { path_from(music) }.ok_or_else(|| Error::other(crate::i18n::tr("Нет папки музыки")))?;
         Import::run(music, &unsafe { file_paths(paths, count) }?, moving)
     }).map_or(null_mut(), |result| Box::into_raw(Box::new(result)))
 }
@@ -554,7 +559,7 @@ extern "C" fn blik_reset_settings(session: &mut Session) -> bool {
 
 #[unsafe(no_mangle)]
 extern "C" fn blik_journal(session: &mut Session, flags: i32) -> *mut c_char {
-    string_result(|| session.profile.as_mut().ok_or_else(|| Error::other("Профиль не открыт"))?.journal(flags))
+    string_result(|| session.profile.as_mut().ok_or_else(|| Error::other(crate::i18n::tr("Профиль не открыт")))?.journal(flags))
 }
 
 #[unsafe(no_mangle)]
@@ -653,15 +658,15 @@ extern "C" fn blik_list_cover(session: &Session, list: usize) -> *mut c_char {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn blik_export_collection(session: &Session, len: *mut usize) -> *mut u8 {
-    attempt(|| session.export_collection()).map_or(null_mut(), |bytes| unsafe { give_bytes(bytes, len) })
+unsafe extern "C" fn blik_export_collection(session: &Session, len: *mut usize, playlist: Text, destination: Text) -> *mut u8 {
+    attempt(|| unsafe { session.export_file(playlist.utf8()?, destination.utf8()?) }).map_or(null_mut(), |bytes| unsafe { give_bytes(bytes, len) })
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn blik_import_collection(session: &mut Session, data: Text,
+unsafe extern "C" fn blik_import_collection(session: &mut Session, data: Text, origin: Text,
         rows: *mut CachedRow, count: usize, refresh: &mut bool) -> *mut c_char {
     string_result(|| {
-        let (message, order) = session.import_collection(unsafe { data.bytes()? })?;
+        let (message, order) = unsafe { session.import_file(data.bytes()?, origin.utf8()?)? };
         *refresh = order.is_some();
         if let Some(order) = order {
             unsafe { remap_tiles(rows, count, order.into_iter().take(session.available).map(Some)) };
@@ -699,7 +704,7 @@ unsafe extern "C" fn blik_finish_edit(
         }
         if !errors.is_empty() {
             if let [only] = errors.as_slice() && moved == 0 { return Err(Error::other(only.clone())); }
-            return Err(Error::other(format!("Переименовано: {moved} · Ошибок: {}\n{}", errors.len(), errors.join("\n"))));
+            return Err(Error::other(crate::i18n::renamed(moved, errors.len(), errors.join("\n"))));
         }
         Ok(())
     }).is_some();
@@ -720,8 +725,8 @@ unsafe extern "C" fn blik_finish_drop(
             unsafe { refresh_rows(session, changes, rows, count, out, refresh)?; }
             errors.extend_from_slice(session.read_errors());
         }
-        let mut message = format!("Добавлено: {added}");
-        if skipped > 0 { message += &format!(", пропущено: {skipped}"); }
+        let mut message = crate::i18n::added(added);
+        if skipped > 0 { message += &crate::i18n::skipped(skipped); }
         if !errors.is_empty() { message += " · "; message += &errors.join("\n"); }
         Ok(CString::new(message)?.into_raw())
     }).unwrap_or(null_mut())
@@ -740,7 +745,7 @@ extern "C" fn blik_apply(session: &mut Session, action: i32, value: i64, out: &m
             5 => Command::Seek(value),
             6 => Command::Repeat(match value {
                 0 => Repeat::Off, 1 => Repeat::All, 2 => Repeat::One,
-                _ => return Err(Error::other("Неизвестный режим повтора")),
+                _ => return Err(Error::other(crate::i18n::tr("Неизвестный режим повтора"))),
             }),
             7 => Command::ToggleShuffle,
             8 if session.id.is_none() && session.position_ms == 0 => Command::Poll,
@@ -757,7 +762,7 @@ extern "C" fn blik_apply(session: &mut Session, action: i32, value: i64, out: &m
             17 => Command::Nudge(value),
             18 if value == -1 => Command::UseLibrary,
             18 if value >= 0 => Command::UseList(value as usize),
-            _ => return Err(Error::other("Неизвестная команда плеера")),
+            _ => return Err(Error::other(crate::i18n::tr("Неизвестная команда плеера"))),
         };
         // Даже при ошибке записи состояние воспроизведения могло измениться.
         let result = session.apply(command);
@@ -811,7 +816,7 @@ extern "C" fn blik_row_action(session: &mut Session, list: i32, from: i32, to: i
         let rows = order(session, list)?;
         let from = from as usize;
         if rows.get(from) != Some(&first) || (to != -1 && rows.get(to as usize) != Some(&last)) {
-            return Err(Error::other("Порядок треков изменился"));
+            return Err(Error::other(crate::i18n::tr("Порядок треков изменился")));
         }
         let command = match (list, to) {
             (-1, -1) => Command::PlayQueued(from),
@@ -852,9 +857,9 @@ unsafe extern "C" fn blik_thumbnail(
 ) -> *mut u8 {
     *len = 0;
     attempt(|| {
-        let cache = unsafe { path_from(cache) }.ok_or_else(|| Error::other("Не задана папка кэша"))?;
+        let cache = unsafe { path_from(cache) }.ok_or_else(|| Error::other(crate::i18n::tr("Не задана папка кэша")))?;
         let cover = session.tracks.get(row).and_then(|t| t.artwork())
-            .ok_or_else(|| Error::other("Нет обложки"))?;
+            .ok_or_else(|| Error::other(crate::i18n::tr("Нет обложки")))?;
         cover.thumbnail(cache, side)
     }).map_or(null_mut(), |bytes| unsafe { give_bytes(bytes, len) })
 }
@@ -1184,8 +1189,8 @@ unsafe extern "C" fn blik_share_image(
 ) -> *mut u8 {
     *len = 0;
     attempt(|| {
-        let path = unsafe { path_from(path) }.ok_or_else(|| Error::other("Нет пути обложки"))?;
-        let cache = unsafe { path_from(cache) }.ok_or_else(|| Error::other("Не задана папка кэша"))?;
+        let path = unsafe { path_from(path) }.ok_or_else(|| Error::other(crate::i18n::tr("Нет пути обложки")))?;
+        let cache = unsafe { path_from(cache) }.ok_or_else(|| Error::other(crate::i18n::tr("Не задана папка кэша")))?;
         super::Cover::reopen(path, embedded, key)?.thumbnail(cache, 512)
     }).map_or(null_mut(), |bytes| unsafe { give_bytes(bytes, len) })
 }

@@ -1,6 +1,7 @@
 //! Трек для звуковой карты: поток чтения держит звук наперёд.
 //! Буфер длиннее самого долгого сведения, поэтому конец трека известен точно, даже если заголовок врёт о длине.
 
+use crate::i18n::{self, tr};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -111,7 +112,7 @@ impl Feed {
                     nap = NAP;
                     // Паника в чтении (испорченный файл) — конец трека, а не вечная тишина
                     let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| stream.fill(&mut buf)));
-                    match read.unwrap_or_else(|_| Err(ReadError::Broken("сбой чтения".into()))) {
+                    match read.unwrap_or_else(|_| Err(ReadError::Broken(tr("сбой чтения").into()))) {
                         Ok(n) => {
                             let (_, rest) = producer.push_partial_slice(&buf[..n * 2]);
                             debug_assert!(rest.is_empty(), "место проверено выше");
@@ -134,7 +135,7 @@ impl Feed {
             Ok(Err(e)) => Err(e),
             Err(_) => Err(ReadError::Open(std::io::Error::new(
                 std::io::ErrorKind::TimedOut,
-                format!("нет ответа {} с (том завис?)", OPEN_WAIT.as_secs()),
+                i18n::read_timeout(OPEN_WAIT.as_secs()),
             ))),
         }
     }
@@ -213,9 +214,9 @@ impl Source for Feed {
     fn trouble(&self) -> Option<String> {
         match (self.shared.error.lock().unwrap_or_else(|p| p.into_inner()).clone(), self.underruns()) {
             (None, 0) => None,
-            (None, n) => Some(format!("чтение не успело {n} раз")),
-            (Some(e), 0) => Some(format!("оборвался: {e}")),
-            (Some(e), n) => Some(format!("оборвался: {e}; чтение не успело {n} раз")),
+            (None, n) => Some(i18n::underruns(n)),
+            (Some(e), 0) => Some(format!("{}: {e}", tr("оборвался"))),
+            (Some(e), n) => Some(format!("{}: {e}; {}", tr("оборвался"), i18n::underruns(n))),
         }
     }
 }

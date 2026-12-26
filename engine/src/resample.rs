@@ -1,6 +1,7 @@
 //! Поток трека с частотой выхода: два трека сводятся в один поток,
 //! поэтому частота у обоих — карты, а не файла.
 
+use crate::i18n::tr;
 use std::path::Path;
 
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
@@ -42,7 +43,7 @@ impl Stream {
         let resampler = (reader.rate != rate)
             .then(|| Fft::<f32>::new(reader.rate as usize, rate as usize, CHUNK, 2, FixedSync::Input))
             .transpose()
-            .map_err(|e| ReadError::Unsupported(format!("частота {}: {e}", reader.rate)))?;
+            .map_err(|e| ReadError::Unsupported(format!("{} {}: {e}", tr("частота"), reader.rate)))?;
         let delay_left = resampler.as_ref().map_or(0, |r| r.output_delay());
         let scratch_len = resampler.as_ref().map_or(0, |r| r.output_frames_max() * 2);
         let frames = reader.frames.map(|f| (f as f64 * ratio).round() as u64);
@@ -118,7 +119,7 @@ impl Stream {
             .expect("выход смены частоты: длина кратна двум каналам");
         let (_, produced) = resampler
             .process_into_buffer(&input, &mut output, Some(&indexing))
-            .map_err(|e| ReadError::Broken(format!("смена частоты: {e}")))?;
+            .map_err(|e| ReadError::Broken(format!("{}: {e}", tr("смена частоты"))))?;
         self.input.drain(..used_input * 2);
 
         let mut frames = &self.scratch_out[..produced * 2];

@@ -70,11 +70,11 @@ impl Release {
         if self.version.len() > 128 || version(&self.version).is_none() || !asset(&self.url) || !(1..=1 << 30).contains(&self.size)
             || self.sha256.len() != 64 || !self.sha256.bytes().all(|v| v.is_ascii_hexdigit())
             || self.level.contains(['\n', '\r']) || self.version.contains(['\n', '\r']) {
-            return Err(Error::other("Неверные данные выпуска"));
+            return Err(Error::other(crate::i18n::tr("Неверные данные выпуска")));
         }
-        let signature = BASE64_STANDARD.decode(&self.sig).map_err(|_| Error::other("Некорректная подпись"))?;
+        let signature = BASE64_STANDARD.decode(&self.sig).map_err(|_| Error::other(crate::i18n::tr("Некорректная подпись")))?;
         UnparsedPublicKey::new(&ED25519, key).verify(self.message().as_bytes(), &signature)
-            .map_err(|_| Error::other("Подпись выпуска не совпала"))
+            .map_err(|_| Error::other(crate::i18n::tr("Подпись выпуска не совпала")))
     }
 }
 
@@ -121,7 +121,7 @@ impl Session {
     // разные поля, параметры прокси не входят в update.json.
     pub(super) fn updates(&self, action: &str, body: &[u8]) -> Result<String> {
         let net = self.network()?;
-        if !net.online { return Err(Error::other("Интернет отключён")); }
+        if !net.online { return Err(Error::other(crate::i18n::tr("Интернет отключён"))); }
         if action == "request" {
             let platform = if cfg!(target_os = "android") { "android" } else { "linux" };
             return Ok(json!({
@@ -129,9 +129,9 @@ impl Session {
                 "proxy": net.proxy_for("https", "github.com")?
             }).to_string());
         }
-        let dir = &self.profile.as_ref().ok_or_else(|| Error::other("Профиль не открыт"))?.dir;
+        let dir = &self.profile.as_ref().ok_or_else(|| Error::other(crate::i18n::tr("Профиль не открыт")))?.dir;
         if std::fs::metadata(dir.join(FILE)).is_ok_and(|f| f.len() > (LIMIT * 2) as u64) {
-            return Err(Error::other("Слишком большой файл update.json"));
+            return Err(Error::other(crate::i18n::tr("Слишком большой файл update.json")));
         }
         let mut data = profile::read(dir, FILE, json!({}))?;
         let key = BASE64_STANDARD.decode(PUBLIC).map_err(Error::other)?;
@@ -149,23 +149,23 @@ impl Session {
                 data["auto"] = auto.into();
             }
             "seen" | "closed" | "shown" => {
-                let Some(n) = &news else { return Err(Error::other("Нет нового выпуска")); };
+                let Some(n) = &news else { return Err(Error::other(crate::i18n::tr("Нет нового выпуска"))); };
                 write = data[action] != n.version;
                 data[action] = json!(n.version);
             }
             "ok" | "missing" | "failed" => {
                 let answer = match action {
                     "missing" => Ok(None),
-                    "failed" => Err(Error::other("Не удалось проверить обновления")),
-                    _ if body.len() > LIMIT => Err(Error::other("Слишком большой ответ")),
+                    "failed" => Err(Error::other(crate::i18n::tr("Не удалось проверить обновления"))),
+                    _ if body.len() > LIMIT => Err(Error::other(crate::i18n::tr("Слишком большой ответ"))),
                     _ => serde_json::from_slice::<Release>(body)
-                        .map_err(|_| Error::other("Не удалось прочитать данные выпуска"))
+                        .map_err(|_| Error::other(crate::i18n::tr("Не удалось прочитать данные выпуска")))
                         .and_then(|n| { n.verify(&key)?; Ok(Some(n)) }),
                 };
                 failure = answer.as_ref().err().map(|e| e.to_string());
                 merge(&mut data, &mut news, now, answer);
             }
-            _ => return Err(Error::other("Неизвестная команда обновления")),
+            _ => return Err(Error::other(crate::i18n::tr("Неизвестная команда обновления"))),
         }
         if write {
             data["news"] = serde_json::to_value(&news)?;

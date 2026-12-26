@@ -1,6 +1,7 @@
 //! mp3: теги ID3v2. Кадры переносятся байт в байт, убираются только кадры тронутых полей,
 //! новые встают в конец. Есть место под тег (запас нулей) — звук не сдвигается.
 
+use crate::i18n::tr;
 use std::fs;
 use std::path::Path;
 
@@ -12,12 +13,12 @@ pub(super) fn write(path: &Path, temp: &Path, edit: &Edit) -> Result<(), TagErro
     let bytes = super::read_all(path)?;
     let tag_end = if bytes.starts_with(b"ID3") && bytes.len() >= 10 { 10 + syncsafe(&bytes[6..10]) } else { 0 };
     if tag_end > bytes.len() {
-        return Err(failed("тег ID3 длиннее файла"));
+        return Err(failed(tr("тег ID3 длиннее файла")));
     }
     // Под видом mp3 бывает другой формат: ID3 перед ним файл испортит
     let sound = bytes[tag_end..].iter().position(|&b| b != 0).map_or(tag_end, |n| tag_end + n);
     if bytes.get(sound) != Some(&0xFF) || bytes.get(sound + 1).is_none_or(|b| b & 0xE0 != 0xE0) {
-        return Err(failed("это не mp3"));
+        return Err(failed(tr("это не mp3")));
     }
     // Только ID3v1: новый ID3v2 читается первым, поля старого переходят в него, иначе название и исполнитель пропадут
     let carried = if tag_end == 0 { from_id3v1(&bytes, edit) } else { edit.clone() };
@@ -88,7 +89,7 @@ pub(super) fn retag(bytes: &[u8], edit: &Edit) -> Result<Vec<u8>, TagError> {
         }
         let end = 10 + syncsafe(&bytes[6..10]);
         if end > bytes.len() {
-            return Err(failed("тег ID3 длиннее файла"));
+            return Err(failed(tr("тег ID3 длиннее файла")));
         }
         (version, flags, kept_frames(&bytes[10..end], version, edit)?, end)
     } else {
@@ -135,7 +136,7 @@ fn kept_frames(tag: &[u8], version: u8, edit: &Edit) -> Result<Vec<u8>, TagError
     let spans = frame_spans(tag, version == 3);
     let plain = version == 4 && spans.is_none();
     let spans = if plain { frame_spans(tag, true) } else { spans };
-    let spans = spans.ok_or_else(|| failed("кадры ID3 не разобрать"))?;
+    let spans = spans.ok_or_else(|| failed(tr("кадры ID3 не разобрать")))?;
     let pictures: Vec<(usize, usize)> = spans.iter().copied().filter(|&(at, _)| &tag[at..at + 4] == b"APIC").collect();
     let gone: std::collections::HashSet<usize> = match &edit.cover {
         None => Default::default(),

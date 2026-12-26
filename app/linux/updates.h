@@ -1,4 +1,5 @@
 #pragma once
+#include "language.h"
 #include "catalog.h"
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -42,9 +43,9 @@ public:
     }
 
     QString begin(const QJsonObject &news) {
-        if (!unchanged()) return "Образ плеера изменился. Перезапусти плеер";
+        if (!unchanged()) return uiText("Образ плеера изменился. Перезапусти плеер");
         draft.setFileTemplate(QFileInfo(path).absolutePath() + "/.pereliv.XXXXXX");
-        if (!draft.open()) return "Не удалось создать файл обновления · " + draft.errorString();
+        if (!draft.open()) return uiText("Не удалось создать файл обновления · ") + draft.errorString();
         expected = news["size"].toInteger();
         digest = news["sha256"].toString().toLower().toLatin1();
         return {};
@@ -53,19 +54,19 @@ public:
     int percent() const { return expected ? int(draft.size() * 100 / expected) : 0; }
 
     QString append(const QByteArray &chunk) {
-        if (chunk.size() > expected - draft.pos()) return "Размер обновления не совпал";
-        if (draft.write(chunk) != chunk.size()) return "Ошибка записи обновления · " + draft.errorString();
+        if (chunk.size() > expected - draft.pos()) return uiText("Размер обновления не совпал");
+        if (draft.write(chunk) != chunk.size()) return uiText("Ошибка записи обновления · ") + draft.errorString();
         hash.addData(chunk);
         return {};
     }
 
     QString finish() {
-        if (!draft.flush() || ::fsync(draft.handle())) return "Не удалось сохранить обновление на диске";
+        if (!draft.flush() || ::fsync(draft.handle())) return uiText("Не удалось сохранить обновление на диске");
         if (draft.size() != expected || hash.result().toHex() != digest || !draft.seek(0) || !header(draft))
-            return "Размер, SHA-256 или формат AppImage не совпал";
+            return uiText("Размер, SHA-256 или формат AppImage не совпал");
         // До подтверждения установки файл может оставаться рядом с плеером.
         if (draft.fileName().isEmpty() || ::fstat(draft.handle(), &verified))
-            return "Не удалось проверить файл на диске";
+            return uiText("Не удалось проверить файл на диске");
         return {};
     }
 
@@ -76,9 +77,9 @@ public:
             || file.st_dev != entry.st_dev || file.st_ino != entry.st_ino || file.st_size != expected
             || file.st_ctim.tv_sec != verified.st_ctim.tv_sec || file.st_ctim.tv_nsec != verified.st_ctim.tv_nsec
             || ::fchmod(draft.handle(), (original.st_mode & 0755) | 0700) || ::fsync(draft.handle()))
-            return "Не удалось подготовить образ. Прежняя версия сохранена";
+            return uiText("Не удалось подготовить образ. Прежняя версия сохранена");
         auto swap = [&] { return ::renameat2(AT_FDCWD, temp, AT_FDCWD, target, RENAME_EXCHANGE) == 0; };
-        if (!swap()) return "Не удалось заменить образ. Прежняя версия сохранена";
+        if (!swap()) return uiText("Не удалось заменить образ. Прежняя версия сохранена");
         draft.setAutoRemove(false);
         auto env = QProcessEnvironment::systemEnvironment();
         const auto mount = env.value("APPDIR");
@@ -112,9 +113,9 @@ public:
             /bin/rm -f -- "$3"
         )", "pereliv", QString::number(QCoreApplication::applicationPid()), path, draft.fileName()});
         if (child.startDetached()) return {};
-        if (!swap()) return "Не удалось вернуть прежний образ. Он сохранён в " + draft.fileName();
+        if (!swap()) return uiText("Не удалось вернуть прежний образ. Он сохранён в ") + draft.fileName();
         draft.setAutoRemove(true);
-        return "Не удалось перезапустить плеер. Прежняя версия восстановлена";
+        return uiText("Не удалось перезапустить плеер. Прежняя версия восстановлена");
     }
 };
 
@@ -177,7 +178,7 @@ class Updates final : public QObject {
                 error = image->append(part);
                 const auto percent = image->percent();
                 if (progress != percent) { progress = percent; publish(); }
-            } else if (part.size() > (1 << 20) - manifest.size()) error = "Слишком большой ответ";
+            } else if (part.size() > (1 << 20) - manifest.size()) error = uiText("Слишком большой ответ");
             else manifest.append(part);
             if (!error.isEmpty() && !reply->isFinished()) reply->abort();
         };
@@ -191,11 +192,11 @@ class Updates final : public QObject {
                 const auto next = reply->url().resolved(reply->attribute(QNetworkRequest::RedirectionTargetAttribute).toUrl());
                 if (hops > 0 && next.isValid() && blik_release_redirect(viewOf(next.toEncoded())))
                     return fetch(next, hops - 1);
-                return end("failed", "Недопустимый адрес обновления");
+                return end("failed", uiText("Недопустимый адрес обновления"));
             }
             if (status == 404 && !image) return end("missing");
             if (status != 200 || reply->error() != QNetworkReply::NoError)
-                return end("failed", status && status != 200 ? QString("Ошибка HTTP %1").arg(status) : "Ошибка соединения");
+                return end("failed", status && status != 200 ? QString(uiText("Ошибка HTTP %1")).arg(status) : uiText("Ошибка соединения"));
             if (image) return end({}, image->finish());
             end("ok");
         });
@@ -216,7 +217,7 @@ public:
             image.reset();
             manifest = {};
             progress = -1;
-            error = "Истекло время ожидания ответа";
+            error = uiText("Истекло время ожидания ответа");
             if (!downloading) state = call("failed");
             publish();
         });
@@ -249,7 +250,7 @@ public:
             if (action == "install") {
                 const auto latest = call("state")["news"].toObject();
                 if (latest.isEmpty() || latest != state["news"].toObject() || !latest.contains("url")) {
-                    error = "Проверь выпуск ещё раз";
+                    error = uiText("Проверь выпуск ещё раз");
                     return publish();
                 }
                 image = std::make_unique<AppImage>(program);

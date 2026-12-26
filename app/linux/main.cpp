@@ -1,3 +1,4 @@
+#include "language.h"
 #include "mpris.h"
 #include "discord.h"
 #include "network.h"
@@ -87,15 +88,15 @@ static QString setAutostart(bool on, const QString &program) {
     const auto path = autostartFile();
     const QFileInfo info(path);
     if (info.isSymLink() || (info.exists() && !info.isFile()))
-        return "Файл автозапуска занят: " + path;
+        return uiText("Файл автозапуска занят: ") + path;
     if (!on) {
         QFile file(path);
         if (!info.exists() || file.remove()) return {};
-        return "Автозапуск не выключился: " + file.errorString();
+        return uiText("Автозапуск не выключился: ") + file.errorString();
     }
     if (!program.startsWith('/') || program.contains('\n') || program.contains('\r'))
-        return "Неверный путь к плееру";
-    if (!QDir().mkpath(info.absolutePath())) return "Не удалось создать папку автозапуска";
+        return uiText("Неверный путь к плееру");
+    if (!QDir().mkpath(info.absolutePath())) return uiText("Не удалось создать папку автозапуска");
     // Сначала экранирование Exec, затем строки desktop-файла.
     QString quoted;
     for (QChar ch : program) {
@@ -103,12 +104,12 @@ static QString setAutostart(bool on, const QString &program) {
         if (ch == '%') quoted += '%';
         quoted += ch;
     }
-    const auto entry = QString("[Desktop Entry]\nType=Application\nName=Перелив\n"
-        "Comment=Музыкальный плеер\nExec=\"%1\"\nIcon=pereliv\nTerminal=false\n"
+    const auto entry = QString("[Desktop Entry]\nType=Application\nName=Pereliv\nName[ru]=Перелив\n"
+        "Comment=Music player\nComment[ru]=Музыкальный плеер\nExec=\"%1\"\nIcon=pereliv\nTerminal=false\n"
         "X-GNOME-Autostart-enabled=true\n").arg(quoted.replace("\\", "\\\\")).toUtf8();
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly) || file.write(entry) != entry.size() || !file.commit())
-        return "Автозапуск не включился: " + file.errorString();
+        return uiText("Автозапуск не включился: ") + file.errorString();
     return {};
 }
 
@@ -118,8 +119,8 @@ static QString readAutostart(bool &on, const QString &program = {}) {
     const QFileInfo info(file);
     if (!info.exists() && !info.isSymLink()) return {};
     if (!info.isFile() || info.isSymLink() || info.size() > 65536)
-        return "Неверный файл автозапуска: " + file.fileName();
-    if (!file.open(QIODevice::ReadOnly)) return "Автозапуск: " + file.errorString();
+        return uiText("Неверный файл автозапуска: ") + file.fileName();
+    if (!file.open(QIODevice::ReadOnly)) return uiText("Автозапуск: ") + file.errorString();
     QString old;
     while (!file.atEnd()) {
         auto line = file.readLine().trimmed();
@@ -133,7 +134,7 @@ static QString readAutostart(bool &on, const QString &program = {}) {
             }
         }
     }
-    if (file.error() != QFileDevice::NoError) return "Автозапуск: " + file.errorString();
+    if (file.error() != QFileDevice::NoError) return uiText("Автозапуск: ") + file.errorString();
     on = true;
     // Обновление AppImage. Не перехватывать другую работающую копию.
     if (old.startsWith('/') && old != program && !QFileInfo::exists(old))
@@ -234,10 +235,10 @@ public:
         const auto fg=palette().windowText().color(), mute=palette().placeholderText().color();
         auto line=fg; line.setAlpha(ui::hover);
         p.fillRect(0,0,1,height(),line);
-        caption(p,{17,24,239,18},"СЕЙЧАС ИГРАЕТ",mute,12,true);
+        caption(p,{17,24,239,18},uiText("СЕЙЧАС ИГРАЕТ"),mute,12,true);
         caption(p,{17,300,239,22},first,fg,16,true);
         caption(p,{17,320,239,18},second,mute,13);
-        if (ids.size()>1) caption(p,{17,356,239,20},"ДАЛЬШЕ",mute,12,true);
+        if (ids.size()>1) caption(p,{17,356,239,20},uiText("ДАЛЬШЕ"),mute,12,true);
         for (int i=0;i<ids.size();++i) {
             const QRect art = i ? QRect(17,383+(i-1)*44,36,36) : QRect(17,50,239,239);
             if (art.top()>height()) break;
@@ -336,7 +337,7 @@ class Window : public QWidget {
     QPointer<QWidget> hintOwner;
     std::optional<QPoint> dragOrigin;
     Titles title;
-    Transport back{"Назад"}, toggle{"Играть"}, next{"Дальше"};
+    Transport back{uiText("Назад")}, toggle{uiText("Играть")}, next{uiText("Дальше")};
     Knob settings;
     class Preferences;
     Preferences *prefs=nullptr;
@@ -353,13 +354,13 @@ class Window : public QWidget {
     }
     bool online = false;
     QLineEdit *settingsQuery = nullptr;
-    QAction appearance{"Облик…"}, tips{"Подсказки при наведении"}, wheel{"Автопрокрутка колёсиком"};
-    QAction journal{"Журнал плеера…"}, clearData{"Очистить данные…"}, reset{"Сбросить все настройки…"};
-    QAction sound{"Звук…"}, library{"Ошибки чтения"};
-    QAction batch{"Назвать файлы по тегам…"};
-    QAction saveCopy{"Экспортировать коллекцию…"}, readCopy{"Импортировать коллекцию…"};
+    QAction appearance{uiText("Облик…")}, tips{uiText("Подсказки при наведении")}, wheel{uiText("Автопрокрутка колёсиком")};
+    QAction journal{uiText("Журнал плеера…")}, clearData{uiText("Очистить данные…")}, reset{uiText("Сбросить все настройки…")};
+    QAction sound{uiText("Звук…")}, library{uiText("Ошибки чтения")};
+    QAction batch{uiText("Назвать файлы по тегам…")};
+    QAction saveCopy{uiText("Экспортировать коллекцию…")}, readCopy{uiText("Импортировать коллекцию…")};
     bool showFolder = true, eraseNow = false;
-    QAction step{"Шаг перемотки…"}, keys{"Горячие клавиши…"};
+    QAction step{uiText("Шаг перемотки…")}, keys{uiText("Горячие клавиши…")};
     int beforeMute = 50;
     QPointer<look::Dialog> design;
     QJsonObject theme;
@@ -426,7 +427,7 @@ class Window : public QWidget {
         const bool on = liked(current);
         icon(like,on ? "heart-full" : "heart", on ? fg : muted);
         like.setEnabled(current>=0 && current<tiles.count);
-        like.setToolTip(on ? "Убрать из избранного" : "В избранное");
+        like.setToolTip(on ? uiText("Убрать из избранного") : uiText("В избранное"));
         like.setAccessibleName(like.toolTip());
     }
     void miniInk() {
@@ -447,15 +448,16 @@ class Window : public QWidget {
         icon(loop,repeat == 2 ? "repeat-one" : "repeat",mini ? QColor(255,255,255,repeat ? 255 : 184) : repeat ? fg : muted,18);
     }
     static QString trackCount(int n) {
-        auto unit = n%100>=11 && n%100<=14 ? "треков" : n%10==1 ? "трек" : n%10>=2 && n%10<=4 ? "трека" : "треков";
+        auto unit = language::active->first ? (n==1 ? uiText("трек") : uiText("треков")) :
+            n%100>=11 && n%100<=14 ? uiText("треков") : n%10==1 ? uiText("трек") : n%10>=2 && n%10<=4 ? uiText("трека") : uiText("треков");
         return QString::number(n)+" "+unit;
     }
     int playingSource=-1;
     QString queueTitle() const {
-        if (playingSource==-2) return "Сейчас играет";
-        if (playingSource==-1) return "Играет из: библиотеки";
-        if (playingSource==0) return "Играет из: избранного";
-        return "Играет из: плейлист «"+source.itemText(playingSource+1)+"»";
+        if (playingSource==-2) return uiText("Сейчас играет");
+        if (playingSource==-1) return uiText("Играет из: библиотеки");
+        if (playingSource==0) return uiText("Играет из: избранного");
+        return QString(uiText("Играет из: плейлист «%1»")).arg(source.itemText(playingSource+1));
     }
     class Choices : public QMenu {
     protected:
@@ -566,24 +568,24 @@ class Window : public QWidget {
     void showHeading() {
         const bool searching=searchResults();
         resultsLabel.setVisible(searching && !adding);
-        if (searching) resultsLabel.setText(tiles.rowCount() ? "Результаты поиска" : "Ничего не найдено");
+        if (searching) resultsLabel.setText(tiles.rowCount() ? uiText("Результаты поиска") : uiText("Ничего не найдено"));
         source.setVisible(!searching || adding);
         listOptions.setVisible(!searching || adding);
         const int list = source.currentIndex()-1;
         const bool playlist = list >= 0 && !adding && !searching;
-        libraryName.setText(playlist ? source.currentText() : QStringLiteral("Библиотека"));
+        libraryName.setText(playlist ? source.currentText() : QString(uiText("Библиотека")));
         libraryName.setEnabled(source.count()>1);
         nameReveal.show(!view.isChecked() && !adding && !searching && width()>760,
                         motion && header.isVisible() && !prefs);
-        const auto by = gridSort=="title" ? "Название" : gridSort=="album" ? "Альбом" :
-            gridSort=="own" ? "Свой" : gridSort=="added" ? "Дата добавления" : "Исполнитель";
-        heading.setText(searching ? "Найдено" : playlist ? "Как в плейлисте" : QString::fromUtf8(by));
+        const auto by = gridSort=="title" ? uiText("Название") : gridSort=="album" ? uiText("Альбом") :
+            gridSort=="own" ? uiText("Свой") : gridSort=="added" ? uiText("Дата добавления") : uiText("Исполнитель");
+        heading.setText(searching ? uiText("Найдено") : playlist ? uiText("Как в плейлисте") : QString::fromUtf8(by));
         heading.setEnabled(!playlist && !searching);
         counter.setText(trackCount(playlist ? order.rowCount() : tiles.rowCount()));
         heading.setCursor(!playlist && !searching ? Qt::PointingHandCursor : Qt::ArrowCursor);
         sortGrid.setVisible(!playlist && !searching && !mini && gridSort!="own");
-        sortGrid.setToolTip(gridSort=="added" ? (gridDown ? "Старые первыми" : "Новые первыми")
-                                            : (gridDown ? "От Я до А" : "От А до Я"));
+        sortGrid.setToolTip(gridSort=="added" ? (gridDown ? uiText("Старые первыми") : uiText("Новые первыми"))
+                                            : (gridDown ? uiText("От Я до А") : uiText("От А до Я")));
         sortGrid.setAccessibleName(sortGrid.toolTip());
         icon(sortGrid,gridDown ? "arrow-down" : "arrow-up",muted,15);
     }
@@ -754,7 +756,7 @@ class Window : public QWidget {
             if (id >= 0) {
                 const auto png = blik_scene(id);
                 if (!picture.loadFromData(reinterpret_cast<const uchar *>(png.data),png.len,"PNG"))
-                    showMessage("Не удалось открыть рисунок сезонной темы");
+                    showMessage(uiText("Не удалось открыть рисунок сезонной темы"));
             }
             if (!mini) { seek.decorate(picture); positionDeck(); }
         }
@@ -804,7 +806,7 @@ class Window : public QWidget {
                 showControls(data.isEmpty() ? theme : data);
                 if (data.isEmpty()) {
                     if (prefs) prefs->refresh();
-                    if (design) { design->display(theme); QMessageBox::warning(design,"Облик",error); }
+                    if (design) { design->display(theme); QMessageBox::warning(design,uiText("Облик"),error); }
                     else showMessage(error);
                     return;
                 }
@@ -820,10 +822,10 @@ class Window : public QWidget {
             });
         });
     }
-    QAction portable{"Портативный режим"}, moveDropped{"Перемещать файлы при перетаскивании"};
-    QAction autostart{"Автозапуск плеера"};
-    QAction network{"Сеть…"};
-    QAction presence{"Discord…"}, releases{"Обновления…"};
+    QAction portable{uiText("Портативный режим")}, moveDropped{uiText("Перемещать файлы при перетаскивании")};
+    QAction autostart{uiText("Автозапуск плеера")};
+    QAction network{uiText("Сеть…")};
+    QAction presence{"Discord…"}, releases{uiText("Обновления…")};
     QPointer<QDialog> updateDialog;
     QJsonObject updateView;
     QString announced;
@@ -927,7 +929,7 @@ class Window : public QWidget {
         QMetaObject::invokeMethod(&worker, [this, key, value] {
             if (session && !blik_set_layout(session, viewOf(key), value))
                 QMetaObject::invokeMethod(this, [this, error = QString::fromUtf8(pereliv_error())] {
-                    showMessage("Вид библиотеки не сохранён. " + error);
+                    showMessage(uiText("Вид библиотеки не сохранён. ") + error);
                 });
         });
     }
@@ -951,25 +953,25 @@ class Window : public QWidget {
         auto *introSheet = new Sheet(this);
         welcome = introSheet;
         introSheet->intro();
-        welcome->setWindowTitle("Перелив");
+        welcome->setWindowTitle(uiText("Перелив"));
         welcome->setAttribute(Qt::WA_DeleteOnClose);
         welcome->setFixedWidth(qMin(440,screen()->availableSize().width()-24));
         auto *box=new QVBoxLayout(welcome);
         box->setContentsMargins(21,16,21,12);
         box->setSpacing(6);
-        auto *heading=new QLabel("ПЕРЕЛИВ");
+        auto *heading=new QLabel(uiText("ПЕРЕЛИВ"));
         heading->setStyleSheet("font-size:12px;font-weight:600;letter-spacing:1px;color:"+muted.name());
         box->addWidget(heading);
-        auto *intro=new QLabel("Плеер для музыки из своих файлов: библиотека, плейлисты, избранное и темы.");
+        auto *intro=new QLabel(uiText("Плеер для музыки из своих файлов: библиотека, плейлисты, избранное и темы."));
         intro->setStyleSheet("font-size:14px;font-weight:500");
         intro->setWordWrap(true);
         box->addWidget(intro);
-        auto *help=new QLabel("Меню трека — правая кнопка мыши. Настройки — шестерёнка внизу слева.");
+        auto *help=new QLabel(uiText("Меню трека — правая кнопка мыши. Настройки — шестерёнка внизу слева."));
         help->setWordWrap(true);
         help->setStyleSheet("font-size:13px;color:"+muted.name());
         box->addWidget(help);
         box->addSpacing(10);
-        auto *begin=new QPushButton("Начать");
+        auto *begin=new QPushButton(uiText("Начать"));
         begin->setDefault(true);
         begin->setStyleSheet("padding:0");
         begin->setFixedSize(78,24);
@@ -1011,7 +1013,7 @@ class Window : public QWidget {
         if (!session) {
             QMetaObject::invokeMethod(this, [this, error = QString::fromUtf8(pereliv_error())] {
                 if (!restored) restore({});
-                heading.setText("Не удалось открыть библиотеку");
+                heading.setText(uiText("Не удалось открыть библиотеку"));
                 showMessage(error);
             });
             return;
@@ -1056,7 +1058,7 @@ class Window : public QWidget {
             showShops = shops;
             setOnline(online);
             if (qEnvironmentVariableIntValue("PERELIV_UPDATE_BACK") == 1)
-                showMessage("Новая версия не запустилась. Восстановлена прежняя");
+                showMessage(uiText("Новая версия не запустилась. Восстановлена прежняя"));
             moveDropped.setChecked(on);
             moveDropped.setEnabled(true);
             network.setEnabled(true);
@@ -1284,7 +1286,7 @@ class Window : public QWidget {
     }
 
     void setRows(int height) {
-        rowSize.setText(QString("Высота строки · %1…").arg(height));
+        rowSize.setText(QString(uiText("Высота строки · %1…")).arg(height));
         order.height = height;
         rows.setIconSize(QSize(height-12,height-12));
         rows.doItemsLayout();
@@ -1294,7 +1296,7 @@ class Window : public QWidget {
     void setColumns(int n) {
         columns = n;
         grid.setVerticalScrollBarPolicy(n ? Qt::ScrollBarAlwaysOn : Qt::ScrollBarAsNeeded);
-        columnCount.setText(QString("Столбцы сетки · %1…").arg(n ? QString::number(n) : "автоматически"));
+        columnCount.setText(QString(uiText("Столбцы сетки · %1…")).arg(n ? QString::number(n) : uiText("автоматически")));
         sizeGrid();
     }
 
@@ -1337,9 +1339,9 @@ class Window : public QWidget {
             else tiles.request(current);
         }
         small.setVisible(!mini);
-        small.setToolTip(listening ? "Показать текущий трек" : "Открыть «Прослушивание»");
+        small.setToolTip(listening ? uiText("Показать текущий трек") : uiText("Открыть «Прослушивание»"));
         small.setAccessibleName(small.toolTip());
-        view.setText("Прослушивание");
+        view.setText(uiText("Прослушивание"));
         icon(gridButton,"grid",listening ? muted : fg);
         icon(view,"album",listening ? fg : muted);
         gridButton.light(!listening);
@@ -1428,7 +1430,7 @@ class Window : public QWidget {
             for (size_t i = 0; ; ++i) {
                 const auto list = blik_list_name(session, i);
                 if (!list.len) break;
-                names.append(textOf(list));
+                names.append(i==0 ? QString(uiText("Избранное")) : textOf(list));
             }
         }
         QMetaObject::invokeMethod(this, [this, state, name, path, error, names, hasTrack = last >= 0,
@@ -1438,7 +1440,7 @@ class Window : public QWidget {
                 const int before = source.currentIndex();
                 QSignalBlocker block(source);
                 source.clear();
-                source.addItem("Библиотека");
+                source.addItem(uiText("Библиотека"));
                 source.addItems(names);
                 const int chosen=current<0 && !browsePosition && state.source>=0 ? state.source+1 : before;
                 if (chosen>=0 && chosen<source.count()) source.setCurrentIndex(chosen);
@@ -1639,16 +1641,16 @@ class Window : public QWidget {
         updateView = view;
         const auto news = view["news"].toObject();
         const auto version = news["version"].toString();
-        settings.setText(view["mark"].toBool() ? "Настройки •" : "Настройки");
+        settings.setText(view["mark"].toBool() ? uiText("Настройки •") : uiText("Настройки"));
         notice.setVisible(view["strip"].toBool());
-        if (view["strip"].toBool()) notice.setText("Обновление " + version);
+        if (view["strip"].toBool()) notice.setText(uiText("Обновление ") + version);
         if (!updateDialog && view["ring"].toBool() && announced != version) {
             announced = version;
             updateAction("shown");
             auto *box = new Sheet(this);
             box->setAttribute(Qt::WA_DeleteOnClose);
-            box->setWindowTitle("Вышло срочное обновление");
-            box->question(version + "\n" + news["notes"].toString(), "К обновлению", nullptr, "Позже");
+            box->setWindowTitle(uiText("Вышло срочное обновление"));
+            box->question(version + "\n" + news["notes"].toString(), uiText("К обновлению"), nullptr, uiText("Позже"));
             connect(box, &QDialog::accepted, this, &Window::openUpdates, Qt::QueuedConnection);
             present(box);
         }
@@ -1666,20 +1668,20 @@ class Window : public QWidget {
         check->setEnabled(!busy && !ready);
         auto *install = updateDialog->findChild<QPushButton *>("install");
         install->setVisible(view["install"].toBool() || ready);
-        install->setText(ready ? "Установить и перезапустить" : "Скачать обновление");
+        install->setText(ready ? uiText("Установить и перезапустить") : uiText("Скачать обновление"));
         install->setEnabled(!busy);
         QStringList lines;
-        if (!version.isEmpty()) lines << "Доступна версия " + version << news["notes"].toString().left(1024);
+        if (!version.isEmpty()) lines << uiText("Доступна версия ") + version << news["notes"].toString().left(1024);
         const auto progress = view["progress"].toInt(-1);
-        if (ready) lines << "Обновление проверено";
-        else if (progress >= 0) lines << QString("Загрузка · %1 %").arg(progress);
-        else if (busy) lines << "Проверка обновлений…";
+        if (ready) lines << uiText("Обновление проверено");
+        else if (progress >= 0) lines << QString(uiText("Загрузка · %1 %")).arg(progress);
+        else if (busy) lines << uiText("Проверка обновлений…");
         else if (!view["error"].toString().isEmpty()) lines << view["error"].toString();
-        else if (!view["reached"].toBool()) lines << "Проверка не удалась";
-        else if (!view["checked"].isDouble()) lines << "Проверки ещё не было";
+        else if (!view["reached"].toBool()) lines << uiText("Проверка не удалась");
+        else if (!view["checked"].isDouble()) lines << uiText("Проверки ещё не было");
         else {
-            if (version.isEmpty()) lines << "Обновлений нет";
-            lines << "Проверено " + QDateTime::fromSecsSinceEpoch(view["checked"].toInteger()).toString("dd.MM.yyyy HH:mm");
+            if (version.isEmpty()) lines << uiText("Обновлений нет");
+            lines << uiText("Проверено ") + QDateTime::fromSecsSinceEpoch(view["checked"].toInteger()).toString("dd.MM.yyyy HH:mm");
         }
         updateDialog->findChild<QLabel *>("status")->setText(lines.join('\n'));
     }
@@ -1688,30 +1690,30 @@ class Window : public QWidget {
         if (updateDialog || !online) return;
         auto *dialog = new Sheet(this);
         dialog->setAttribute(Qt::WA_DeleteOnClose);
-        dialog->setWindowTitle("Обновления · " + updateView["version"].toString());
+        dialog->setWindowTitle(uiText("Обновления · ") + updateView["version"].toString());
         updateDialog = dialog;
         auto *box = new QVBoxLayout(dialog);
-        auto *autoCheck = new QCheckBox("Проверять автоматически каждые 12–23 часа");
+        auto *autoCheck = new QCheckBox(uiText("Проверять автоматически каждые 12–23 часа"));
         box->addWidget(autoCheck);
         auto *line = new QLabel;
         line->setObjectName("status");
         line->setTextFormat(Qt::PlainText);
         line->setWordWrap(true);
         box->addWidget(line);
-        auto *check = new QPushButton("Проверить");
+        auto *check = new QPushButton(uiText("Проверить"));
         check->setObjectName("check");
         box->addWidget(check);
         auto *install = new QPushButton;
         install->setObjectName("install");
         box->addWidget(install);
-        auto *github = new QPushButton("Выпуски на GitHub");
+        auto *github = new QPushButton(uiText("Выпуски на GitHub"));
         box->addWidget(github);
         connect(autoCheck, &QCheckBox::clicked, this, [this](bool on) { updateAction(on ? "auto" : "manual"); });
         connect(check, &QPushButton::clicked, this, [this] { updateAction("check"); });
         connect(install, &QPushButton::clicked, this, [this] { updateAction(updateView["ready"].toBool() ? "restart" : "install"); });
         connect(github, &QPushButton::clicked, this, [this] {
             if (online && !QDesktopServices::openUrl(QUrl("https://github.com/tomon-one/pereliv/releases")))
-                showMessage("Не удалось открыть страницу выпусков");
+                showMessage(uiText("Не удалось открыть страницу выпусков"));
         });
         displayUpdates(updateView);
         present(dialog);
@@ -1735,9 +1737,9 @@ class Window : public QWidget {
         auto *box = new Sheet(this);
         discordDialog = box;
         box->setAttribute(Qt::WA_DeleteOnClose);
-        box->setWindowTitle("Показывать текущий трек в Discord?");
-        box->question("Друзья увидят название трека и исполнителя. Это можно изменить в настройках Discord.",
-                      "Показывать", nullptr, "Не показывать");
+        box->setWindowTitle(uiText("Показывать текущий трек в Discord?"));
+        box->question(uiText("Друзья увидят название трека и исполнителя. Это можно изменить в настройках Discord."),
+                      uiText("Показывать"), nullptr, uiText("Не показывать"));
         connect(box, &QDialog::finished, this, [this](int result) {
             setDiscord({{"show", result==QDialog::Accepted}});
         });
@@ -1794,7 +1796,7 @@ class Window : public QWidget {
             scroll->setFixedHeight(qBound(26,content+4,qMax(26,owner->height()-132)));
             layout->addWidget(scroll);
             auto *buttons=new QHBoxLayout;
-            auto *cancel=new QPushButton(alternative.isEmpty() ? "Отмена" : alternative);
+            auto *cancel=new QPushButton(alternative.isEmpty() ? uiText("Отмена") : alternative);
             auto *yes=new QPushButton(action);
             for (auto *b : {cancel,yes}) {
                 b->setFixedHeight(24);
@@ -1850,7 +1852,7 @@ class Window : public QWidget {
             caption.setObjectName("sheetHeader");
             caption.setTextFormat(Qt::PlainText);
             connect(this,&QWidget::windowTitleChanged,&caption,&QLabel::setText);
-            close.setAccessibleName("Закрыть");
+            close.setAccessibleName(uiText("Закрыть"));
             close.setIcon(glyph("close",owner->muted,18,devicePixelRatioF()));
             close.setGeometry(7,8,32,32);
             close.setFocusPolicy(Qt::ClickFocus);
@@ -1906,9 +1908,9 @@ class Window : public QWidget {
     }
 
     void resetSettings() {
-        if (!acceptDrops() || !confirmRemoval("Сбросить все настройки?",
-                "Музыка, очередь, списки и темы сохранятся. Доступ к интернету и запись ReplayGain включатся.",
-                "Сбросить")) return;
+        if (!acceptDrops() || !confirmRemoval(uiText("Сбросить все настройки?"),
+                uiText("Музыка, очередь, списки и темы сохранятся. Доступ к интернету и запись ReplayGain включатся."),
+                uiText("Сбросить"))) return;
         reset.setEnabled(false);
         QMetaObject::invokeMethod(&worker, [this] {
             const bool ok = blik_reset_settings(session);
@@ -1918,10 +1920,11 @@ class Window : public QWidget {
                 updates->network(true);
                 requestLook();
             }
-            QMetaObject::invokeMethod(this, [this, ok, error] {
+            QMetaObject::invokeMethod(this, [this, ok, error]() mutable {
                 reset.setEnabled(true);
                 if (ok) {
                     if (error.isEmpty()) autostart.setChecked(false);
+                    if (language::preference && !language::save(0)) error+=uiText("Не удалось сохранить язык");
                     opening.actions().first()->setChecked(true);
                     setRows(56);
                     setColumns(0);
@@ -1934,7 +1937,7 @@ class Window : public QWidget {
                     setOnline(true);
                     if (prefs) prefs->refreshStorage();
                 }
-                showMessage(error.isEmpty() ? "Настройки сброшены" : "Не все настройки сброшены. " + error);
+                showMessage(error.isEmpty() ? uiText("Настройки сброшены") : uiText("Не все настройки сброшены. ") + error);
             });
         });
     }
@@ -1950,7 +1953,7 @@ class Window : public QWidget {
                 grid.viewport()->update();
                 rows.viewport()->update();
                 if (prefs) prefs->refreshStorage();
-                showMessage(ok ? "Данные очищены" : "Не удалось очистить весь кэш обложек");
+                showMessage(ok ? uiText("Данные очищены") : uiText("Не удалось очистить весь кэш обложек"));
             });
         });
     }
@@ -1958,7 +1961,7 @@ class Window : public QWidget {
     void chooseData() {
         if (!acceptDrops()) return;
         Sheet dialog(this);
-        dialog.setWindowTitle("Очистить данные");
+        dialog.setWindowTitle(uiText("Очистить данные"));
         class Choice final : public QCheckBox {
             Window &owner;
             bool hitButton(const QPoint &p) const override { return rect().contains(p); }
@@ -1993,15 +1996,15 @@ class Window : public QWidget {
         list->setContentsMargins(0,0,0,0);
         list->setSpacing(0);
         int mask=1;
-        const QStringList labels{"Кэш обложек","Замеры громкости","Свой порядок","Избранное","Плейлисты"};
-        const QStringList notes{"Обложки будут загружены заново","Громкость треков будет измерена заново",
-            "Удалится порядок, заданный вручную","Список избранного будет очищен","Удалятся только списки треков"};
+        const QStringList labels{uiText("Кэш обложек"),uiText("Замеры громкости"),uiText("Свой порядок"),uiText("Избранное"),uiText("Плейлисты")};
+        const QStringList notes{uiText("Обложки будут загружены заново"),uiText("Громкость треков будет измерена заново"),
+            uiText("Удалится порядок, заданный вручную"),uiText("Список избранного будет очищен"),uiText("Удалятся только списки треков")};
         for (int i=0;i<labels.size();++i) {
             auto *box=new Choice(*this,labels[i],notes[i]);
             box->setChecked(i==0);
             list->addWidget(box);
         }
-        auto *yes=dialog.question("Будут удалены выбранные данные. Музыкальные файлы сохранятся.","Сбросить",items);
+        auto *yes=dialog.question(uiText("Будут удалены выбранные данные. Музыкальные файлы сохранятся."),uiText("Сбросить"),items);
         for (int i=0;i<labels.size();++i) {
             auto *box=static_cast<Choice *>(list->itemAt(i)->widget());
             connect(box,&QCheckBox::toggled,&dialog,[&,i](bool on) {
@@ -2013,7 +2016,7 @@ class Window : public QWidget {
         if (mask & 28) {
             QStringList picked;
             for (int i = 0; i < labels.size(); ++i) if (mask & (1 << i)) picked.append(labels[i]);
-            if (!confirmRemoval("Удалить безвозвратно?", picked.join("\n"), "Удалить")) return;
+            if (!confirmRemoval(uiText("Удалить безвозвратно?"), picked.join("\n"), uiText("Удалить"))) return;
         }
         if (mask == 1) clearThumbnails(); else changeList("clear", mask);
     }
@@ -2028,7 +2031,7 @@ class Window : public QWidget {
             connect(missing, &QFileSystemWatcher::directoryChanged, this, [this, dir] {
                 if (QFileInfo(dir.filePath()).isDir()) changes.start();
             });
-            if (!missing->addPath(dir.absolutePath())) showMessage("Папка музыки недоступна. Обнови библиотеку вручную");
+            if (!missing->addPath(dir.absolutePath())) showMessage(uiText("Папка музыки недоступна. Обнови библиотеку вручную"));
             else if (QFileInfo(dir.filePath()).isDir()) changes.start();
         }
     }
@@ -2046,7 +2049,7 @@ class Window : public QWidget {
             const auto count = ::read(fd, buffer, sizeof(buffer));
             if (count < 0 && errno != EAGAIN && errno != EINTR) {
                 watch->setEnabled(false);
-                showMessage("Автообновление библиотеки недоступно");
+                showMessage(uiText("Автообновление библиотеки недоступно"));
             }
             for (ssize_t pos = 0; pos < count;) {
                 const auto *event = reinterpret_cast<const inotify_event *>(buffer + pos);
@@ -2065,7 +2068,7 @@ class Window : public QWidget {
     void refreshLibrary(bool reread, bool automatic = false) {
         library.setEnabled(false);
         setAcceptDrops(false);
-        if (!automatic) showMessage(reread ? "Чтение тегов…" : "Обновление библиотеки…");
+        if (!automatic) showMessage(reread ? uiText("Чтение тегов…") : uiText("Обновление библиотеки…"));
         QMetaObject::invokeMethod(&worker, [this, reread, automatic, rows = cachedRows()]() mutable {
             BlikState state{};
             bool refresh = false;
@@ -2073,10 +2076,10 @@ class Window : public QWidget {
             QString message;
             if (!ok) message = QString::fromUtf8(pereliv_error());
             else {
-                if (!automatic) message = reread ? "Теги перечитаны" : "Библиотека обновлена";
+                if (!automatic) message = reread ? uiText("Теги перечитаны") : uiText("Библиотека обновлена");
                 if (auto count = blik_issue_count(session)) {
                     if (!message.isEmpty()) message += " · ";
-                    message += QString("Ошибок чтения: %1").arg(count);
+                    message += QString(uiText("Ошибок чтения: %1")).arg(count);
                 }
             }
             if (refresh) reload(state, rows, true);
@@ -2093,7 +2096,7 @@ class Window : public QWidget {
         if (issues.isEmpty()) { showMessage(summary); return; }
         auto *dialog = new Sheet(this);
         dialog->setAttribute(Qt::WA_DeleteOnClose);
-        dialog->setWindowTitle("Ошибки чтения");
+        dialog->setWindowTitle(uiText("Ошибки чтения"));
         auto *box = new QVBoxLayout(dialog);
         box->addWidget(new QLabel(summary));
         auto *files = new QPlainTextEdit;
@@ -2114,11 +2117,11 @@ class Window : public QWidget {
         }
         cursor.endEditBlock();
         files->moveCursor(QTextCursor::Start);
-        files->setAccessibleName("Ошибки чтения");
+        files->setAccessibleName(uiText("Ошибки чтения"));
         files->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
         files->setReadOnly(true);
         box->addWidget(files);
-        auto *done = new QPushButton("Закрыть");
+        auto *done = new QPushButton(uiText("Закрыть"));
         connect(done,&QPushButton::clicked,dialog,&QDialog::accept);
         box->addWidget(done,0,Qt::AlignRight);
         dialog->resize(520,360);
@@ -2128,7 +2131,7 @@ class Window : public QWidget {
     void soundDialog(BlikSound settings) {
         auto *dialog = new Sheet(this);
         dialog->setAttribute(Qt::WA_DeleteOnClose);
-        dialog->setWindowTitle("Звук");
+        dialog->setWindowTitle(uiText("Звук"));
         auto *box = new QVBoxLayout(dialog);
         // Дробное значение старого профиля получает отдельное деление между целыми.
         auto step = [](uint32_t ms) { return int((ms + 999) / 1000); };
@@ -2151,7 +2154,7 @@ class Window : public QWidget {
             bar->setValue(step(ms));
             auto display = [label,title,ms,value](int n) {
                 auto text = QString::number(value(n, ms) / 1000.).replace('.', ',');
-                label->setText(title + " · " + (n ? text + " с" : QString("выкл.")));
+                label->setText(title + " · " + (n ? text + uiText(" с") : QString(uiText("выкл."))));
             };
             display(bar->value());
             connect(bar, &QSlider::valueChanged, label, display);
@@ -2161,20 +2164,20 @@ class Window : public QWidget {
             box->addSpacing(8);
             return bar;
         };
-        auto *blend = seconds("Перелив", "Конец трека звучит вместе с началом следующего", settings.blendMs, 12);
-        auto *back = seconds("Кнопка «Назад»", "После этого времени кнопка вернёт к началу трека", settings.backMs, 10);
-        auto *level = new QCheckBox("Нормализация громкости");
+        auto *blend = seconds(uiText("Перелив треков"), uiText("Конец трека звучит вместе с началом следующего"), settings.blendMs, 12);
+        auto *back = seconds(uiText("Кнопка «Назад»"), uiText("После этого времени кнопка вернёт к началу трека"), settings.backMs, 10);
+        auto *level = new QCheckBox(uiText("Нормализация громкости"));
         level->setChecked(settings.leveling);
         box->addWidget(level);
-        description("Тихие и громкие треки звучат примерно на одном уровне");
+        description(uiText("Тихие и громкие треки звучат примерно на одном уровне"));
         box->addSpacing(8);
-        auto *write = new QCheckBox("Сохранять ReplayGain в файлах");
+        auto *write = new QCheckBox(uiText("Сохранять ReplayGain в файлах"));
         write->setChecked(settings.writeGain);
         box->addWidget(write);
-        description("Другие плееры смогут использовать эти теги");
+        description(uiText("Другие плееры смогут использовать эти теги"));
         auto *buttons = new QDialogButtonBox;
-        buttons->addButton("Применить", QDialogButtonBox::AcceptRole);
-        buttons->addButton("Отмена", QDialogButtonBox::RejectRole);
+        buttons->addButton(uiText("Применить"), QDialogButtonBox::AcceptRole);
+        buttons->addButton(uiText("Отмена"), QDialogButtonBox::RejectRole);
         box->addWidget(buttons);
         connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
         connect(buttons, &QDialogButtonBox::accepted, dialog, [=] {
@@ -2210,7 +2213,7 @@ class Window : public QWidget {
             if (session && !blik_set_sound(session, next))
                 QMetaObject::invokeMethod(this, [this, error = QString::fromUtf8(pereliv_error())] {
                     if (prefs) prefs->read();
-                    showMessage("Настройки звука не сохранены. " + error);
+                    showMessage(uiText("Настройки звука не сохранены. ") + error);
                 });
         });
     }
@@ -2244,7 +2247,7 @@ class Window : public QWidget {
                     if (!on) {
                         updateView = {};
                         notice.hide();
-                        settings.setText("Настройки");
+                        settings.setText(uiText("Настройки"));
                         if (updateDialog) updateDialog->reject();
                     }
                     if (!on && discordDialog) discordDialog->reject();
@@ -2284,7 +2287,7 @@ class Window : public QWidget {
                         if (id != searchId || version != gridVersion || !showShops) return;
                         if (!error.isEmpty()) showMessage(error);
                         else if (!QDesktopServices::openUrl(QUrl::fromEncoded(page, QUrl::StrictMode)))
-                            showMessage("Не удалось открыть страницу трека");
+                            showMessage(uiText("Не удалось открыть страницу трека"));
                     });
                 });
         });
@@ -2346,7 +2349,7 @@ class Window : public QWidget {
     }
 
     void renameFiles() {
-        if (!acceptDrops()) return showMessage("Дождись обновления библиотеки");
+        if (!acceptDrops()) return showMessage(uiText("Дождись обновления библиотеки"));
         batch.setEnabled(false);
         transfers.start([this, version = gridVersion] {
             size_t len = 0;
@@ -2362,15 +2365,15 @@ class Window : public QWidget {
             QMetaObject::invokeMethod(this, [this, version, plan, flags, error]() mutable {
                 batch.setEnabled(true);
                 if (!error.isEmpty()) return showMessage(error);
-                if (version != gridVersion || !acceptDrops()) return showMessage("Библиотека изменилась. Открой список заново");
-                if (flags.isEmpty()) return showMessage("Нет файлов для переименования");
+                if (version != gridVersion || !acceptDrops()) return showMessage(uiText("Библиотека изменилась. Открой список заново"));
+                if (flags.isEmpty()) return showMessage(uiText("Нет файлов для переименования"));
                 Sheet dialog(this);
-                dialog.setWindowTitle("Назвать файлы по тегам");
+                dialog.setWindowTitle(uiText("Назвать файлы по тегам"));
                 dialog.resize(qMin(600,width()-24),qMin(height()-32,136+48*qMin(10,int(flags.size()))));
                 QVBoxLayout layout(&dialog);
                 layout.setContentsMargins(6,0,6,8);
                 layout.setSpacing(8);
-                QLabel note("Новое имя сверху, текущее под ним. Нажми на строку, чтобы пропустить файл.");
+                QLabel note(uiText("Новое имя сверху, текущее под ним. Нажми на строку, чтобы пропустить файл."));
                 note.setStyleSheet("padding:0 8px;font-size:12px;color:"+muted.name());
                 note.setWordWrap(true);
                 layout.addWidget(&note);
@@ -2386,11 +2389,11 @@ class Window : public QWidget {
                 list.setModel(&names);
                 layout.addWidget(&list);
                 QDialogButtonBox buttons;
-                auto *apply = buttons.addButton("Переименовать", QDialogButtonBox::AcceptRole);
-                buttons.addButton("Отмена", QDialogButtonBox::RejectRole)->setDefault(true);
+                auto *apply = buttons.addButton(uiText("Переименовать"), QDialogButtonBox::AcceptRole);
+                buttons.addButton(uiText("Отмена"), QDialogButtonBox::RejectRole)->setDefault(true);
                 layout.addWidget(&buttons);
                 auto update = [&] {
-                    apply->setText(QString("Переименовать · %1").arg(names.count));
+                    apply->setText(QString(uiText("Переименовать · %1")).arg(names.count));
                     apply->setEnabled(names.count > 0);
                 };
                 update();
@@ -2398,11 +2401,11 @@ class Window : public QWidget {
                 connect(&buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
                 connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
                 if (!dialog.confirmed()) return;
-                if (version != gridVersion || !acceptDrops()) return showMessage("Библиотека изменилась. Открой список заново");
+                if (version != gridVersion || !acceptDrops()) return showMessage(uiText("Библиотека изменилась. Открой список заново"));
                 list.setModel(nullptr); // Дальше снимок принадлежит только фоновой операции.
                 writeFiles(nullptr, [plan, selected = names.selected] {
                     return blik_rename(plan.get(), viewOf(selected));
-                }, QString("Переименовано: %1").arg(names.count));
+                }, QString(uiText("Переименовано: %1")).arg(names.count));
             });
         });
     }
@@ -2506,29 +2509,35 @@ class Window : public QWidget {
             if (drawer) sidebar.click();
             layoutViews();
             setSearch(true);
-            showMessage("Выбери треки в библиотеке");
+            showMessage(uiText("Выбери треки в библиотеке"));
         } else { setSearch(false); layoutViews(); }
     }
 
-    void transferCollection(bool importing) {
-        if (!acceptDrops()) return showMessage("Дождись обновления библиотеки");
-        QFileDialog dialog(this, importing ? "Импортировать коллекцию" : "Экспортировать коллекцию",
-                           QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation), "Коллекция (*.pereliv)");
-        dialog.setDefaultSuffix("pereliv");
-        dialog.setLabelText(QFileDialog::LookIn,"Папка");
-        dialog.setLabelText(QFileDialog::FileName,"Имя файла");
-        dialog.setLabelText(QFileDialog::FileType,"Тип файла");
-        dialog.setLabelText(QFileDialog::Accept,importing ? "Открыть" : "Сохранить");
-        dialog.setLabelText(QFileDialog::Reject,"Отмена");
+    void transferCollection(bool importing, bool m3u = false, QString playlist = {}) {
+        if (!acceptDrops()) return showMessage(uiText("Дождись обновления библиотеки"));
+        QFileDialog dialog(this, m3u ? (importing ? uiText("Импортировать плейлист") : uiText("Экспортировать плейлист"))
+                                     : (importing ? uiText("Импортировать коллекцию") : uiText("Экспортировать коллекцию")),
+                           QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation),
+                           m3u ? uiText("Плейлисты (*.m3u8 *.m3u *.M3U8 *.M3U)") : uiText("Коллекция (*.pereliv)"));
+        dialog.setDefaultSuffix(m3u ? "m3u8" : "pereliv");
+        dialog.setLabelText(QFileDialog::LookIn,uiText("Папка"));
+        dialog.setLabelText(QFileDialog::FileName,uiText("Имя файла"));
+        dialog.setLabelText(QFileDialog::FileType,uiText("Тип файла"));
+        dialog.setLabelText(QFileDialog::Accept,importing ? uiText("Открыть") : uiText("Сохранить"));
+        dialog.setLabelText(QFileDialog::Reject,uiText("Отмена"));
         if (importing) dialog.setFileMode(QFileDialog::ExistingFile);
         else {
             dialog.setAcceptMode(QFileDialog::AcceptSave);
-            dialog.selectFile("Перелив — коллекция.pereliv");
+            auto filename = playlist==QStringLiteral("Избранное") ? QString(uiText("Избранное")) : playlist;
+            filename.replace('/', '_').replace(QChar(92), '_');
+            dialog.selectFile(m3u ? filename + ".m3u8" : uiText("Перелив — коллекция.pereliv"));
         }
         if (!dialog.exec()) return;
         const auto path = dialog.selectedFiles().first();
-        if (!path.endsWith(".pereliv", Qt::CaseInsensitive)) return showMessage("Выбери файл с расширением .pereliv");
-        if (!acceptDrops()) return showMessage("Дождись обновления библиотеки");
+        if (m3u && !path.endsWith(".m3u", Qt::CaseInsensitive) && !path.endsWith(".m3u8", Qt::CaseInsensitive))
+            return showMessage(uiText("Выбери файл M3U или M3U8"));
+        if (!m3u && !path.endsWith(".pereliv", Qt::CaseInsensitive)) return showMessage(uiText("Выбери файл с расширением .pereliv"));
+        if (!acceptDrops()) return showMessage(uiText("Дождись обновления библиотеки"));
         setAcceptDrops(false);
         library.setEnabled(false);
         auto done = [this](const QString &message) {
@@ -2539,37 +2548,37 @@ class Window : public QWidget {
             });
         };
         // Выбранный каталог может быть на сетевом диске. Чтение и запись вне потока команд.
-        transfers.start([this, importing, path, done, rows = importing ? cachedRows() : QList<BlikCachedRow>{}] {
+        transfers.start([this, importing, path, done, m3u, playlist, rows = importing && !m3u ? cachedRows() : QList<BlikCachedRow>{}] {
             constexpr int limit = 64 << 20;
             if (!importing) {
                 size_t len = 0;
                 uint8_t *data = nullptr;
                 QString error;
                 QMetaObject::invokeMethod(&worker, [&] {
-                    data = blik_export_collection(session, &len);
+                    data = blik_export_collection(session, &len, viewOf(playlist.toUtf8()), viewOf(path.toUtf8()));
                     if (!data) error = QString::fromUtf8(pereliv_error());
                 }, Qt::BlockingQueuedConnection);
                 if (!data) return done(error);
                 QSaveFile file(path);
-                if (QFileInfo(path).isSymLink()) error = "Выбери файл вместо символической ссылки";
-                else if (len > limit) error = "Коллекция больше 64 МиБ";
+                if (QFileInfo(path).isSymLink()) error = uiText("Выбери файл вместо символической ссылки");
+                else if (len > limit) error = uiText("Файл больше 64 МиБ");
                 else if (!file.open(QIODevice::WriteOnly)
                          || file.write(reinterpret_cast<const char *>(data), len) != qint64(len) || !file.commit())
-                    error = "Не удалось записать коллекцию. " + file.errorString();
+                    error = uiText("Не удалось записать файл. ") + file.errorString();
                 pereliv_free_bytes(data, len);
-                return done(error.isEmpty() ? QString("Коллекция сохранена") : error);
+                return done(error.isEmpty() ? QString(m3u ? uiText("Плейлист сохранён") : uiText("Коллекция сохранена")) : error);
             }
             QFile file(path);
-            if (!QFileInfo(path).isFile()) return done("Выбери обычный файл коллекции");
-            if (file.size() > limit) return done("Файл больше 64 МиБ");
+            if (!QFileInfo(path).isFile()) return done(uiText("Выбери обычный файл"));
+            if (file.size() > limit) return done(uiText("Файл больше 64 МиБ"));
             if (!file.open(QIODevice::ReadOnly)) return done(file.errorString());
             auto bytes = file.read(limit + 1);
             if (file.error() != QFileDevice::NoError) return done(file.errorString());
-            if (bytes.size() > limit) return done("Файл больше 64 МиБ");
-            QMetaObject::invokeMethod(&worker, [this, bytes, rows = rows, done]() mutable {
+            if (bytes.size() > limit) return done(uiText("Файл больше 64 МиБ"));
+            QMetaObject::invokeMethod(&worker, [this, bytes, rows = rows, done, m3u, path]() mutable {
                 bool refresh = false;
-                const auto message = takeString(blik_import_collection(session, viewOf(bytes), rows.data(), rows.size(), &refresh));
-                requestLook(); // Темы могли сохраниться даже при ошибке списков.
+                const auto message = takeString(blik_import_collection(session, viewOf(bytes), m3u ? viewOf(path.toUtf8()) : BlikText{}, rows.data(), rows.size(), &refresh));
+                if (!m3u) requestLook(); // Темы могли сохраниться даже при ошибке списков.
                 if (message.isEmpty()) return done(QString::fromUtf8(pereliv_error()));
                 refreshLists = true;
                 BlikState state{};
@@ -2608,7 +2617,7 @@ class Window : public QWidget {
                 if (drawer) drawer->changed(op=="new_with_track" ? "new" : op,list);
                 if (op == "clear") {
                     if (list & 24) { source.setCurrentIndex(0); loadOrder(true); }
-                    if (list & 1) clearThumbnails(); else showMessage("Данные очищены");
+                    if (list & 1) clearThumbnails(); else showMessage(uiText("Данные очищены"));
                     return;
                 }
                 if (op == "sort" && list < 0) grid.scrollToTop();
@@ -2622,8 +2631,8 @@ class Window : public QWidget {
                     rows.viewport()->update();
                     grid.viewport()->update();
                 }
-                if (op == "add") showMessage(list ? "В плейлисте" : "В избранном");
-                if (op == "remove") showMessage("Трек убран из списка");
+                if (op == "add") showMessage(list ? uiText("В плейлисте") : uiText("В избранном"));
+                if (op == "remove") showMessage(uiText("Трек убран из списка"));
             });
         });
     }
@@ -2638,13 +2647,13 @@ class Window : public QWidget {
             action->setCheckable(true);
             action->setChecked(key == by);
         };
-        item("title", "Название");
-        item("artist", "Исполнитель");
-        item("album", "Альбом");
-        item("added", "Дата добавления");
-        item("own", "Свой порядок");
+        item("title", uiText("Название"));
+        item("artist", uiText("Исполнитель"));
+        item("album", uiText("Альбом"));
+        item("added", uiText("Дата добавления"));
+        item("own", uiText("Свой порядок"));
         menu->addSeparator();
-        menu->addAction("В обратном порядке", this, [this, list, down, by] {
+        menu->addAction(uiText("В обратном порядке"), this, [this, list, down, by] {
             changeList("sort", list, !down, by);
         })->setCheckable(true);
         menu->actions().last()->setChecked(down);
@@ -2660,7 +2669,7 @@ class Window : public QWidget {
         name.setAccessibleName(hint);
         layout.addWidget(&name);
         QDialogButtonBox buttons;
-        buttons.addButton("Отмена",QDialogButtonBox::RejectRole);
+        buttons.addButton(uiText("Отмена"),QDialogButtonBox::RejectRole);
         auto *submit=buttons.addButton(accept,QDialogButtonBox::AcceptRole);
         submit->setDefault(true);
         submit->setEnabled(allowEmpty || !name.text().trimmed().isEmpty());
@@ -2675,34 +2684,38 @@ class Window : public QWidget {
     void newPlaylist(QByteArray op="new",int list=-1,int track=-1) {
         const int version=gridVersion;
         const bool rename=op=="rename";
-        const auto value=textPrompt(rename ? "Переименовать плейлист" : "Новый плейлист","Имя плейлиста",
-                                    rename ? source.itemText(list+1) : QString{},rename ? "Сохранить" : "Создать");
+        const auto value=textPrompt(rename ? uiText("Переименовать плейлист") : uiText("Новый плейлист"),uiText("Имя плейлиста"),
+                                    rename ? source.itemText(list+1) : QString{},rename ? uiText("Сохранить") : uiText("Создать"));
         if (value && version==gridVersion) changeList(op,list,track,*value);
     }
     void deletePlaylist(int list) {
         const auto name=source.itemText(list+1);
         if (list<=0 || name.isEmpty()) return;
-        if (confirmRemoval("Удалить плейлист?","«"+name+"» исчезнет из плейлистов. Файлы останутся в библиотеке.",
-                "Удалить") && source.itemText(list+1)==name)
+        if (confirmRemoval(uiText("Удалить плейлист?"),QString(uiText("«%1» исчезнет из плейлистов. Файлы останутся в библиотеке.")).arg(name),
+                uiText("Удалить")) && source.itemText(list+1)==name)
             changeList("delete",list);
     }
     void listMenu(int list,QWidget *button) {
         auto *menu = new Choices(this,*this);
         menu->setAttribute(Qt::WA_DeleteOnClose);
         const auto name = source.itemText(list+1);
-        menu->addAction("Новый плейлист…", this, [this] { newPlaylist(); });
-        menu->addAction("Сохранить очередь как плейлист…", this, [this] { newPlaylist("save"); });
+        menu->addAction(uiText("Новый плейлист…"), this, [this] { newPlaylist(); });
+        menu->addAction(uiText("Сохранить очередь как плейлист…"), this, [this] { newPlaylist("save"); });
+        menu->addAction(uiText("Импорт M3U / M3U8…"), this, [this] { transferCollection(true, true); });
+        if (list >= 0) menu->addAction(uiText("Экспорт M3U / M3U8…"), this, [this, name, list] {
+            transferCollection(false, true, list == 0 ? QStringLiteral("Избранное") : name);
+        });
         if (list >= 0) {
-            menu->addAction("Добавить треки…", this, [this,list] { source.setCurrentIndex(list+1); setAdding(true); });
+            menu->addAction(uiText("Добавить треки…"), this, [this,list] { source.setCurrentIndex(list+1); setAdding(true); });
             auto *sort=new Choices(menu,*this);
-            sort->setTitle("Порядок");
+            sort->setTitle(uiText("Порядок"));
             menu->addMenu(sort);
             sortMenu(sort,list);
         }
         if (list > 0) {
-            menu->addAction("Переименовать…", this, [this,list] { newPlaylist("rename",list); });
-            menu->addAction("Выбрать обложку…", this, [this, list, name] {
-                const auto file = QFileDialog::getOpenFileName(this, "Выбрать обложку", {}, "Обложки (*.jpg *.jpeg *.png *.webp)");
+            menu->addAction(uiText("Переименовать…"), this, [this,list] { newPlaylist("rename",list); });
+            menu->addAction(uiText("Выбрать обложку…"), this, [this, list, name] {
+                const auto file = QFileDialog::getOpenFileName(this, uiText("Выбрать обложку"), {}, uiText("Обложки (*.jpg *.jpeg *.png *.webp)"));
                 if (file.isEmpty()) return;
                 transfers.start([this, list, name, file] {
                     readPicture(file, {}, [this, list, name](QByteArray jpeg, QString error) {
@@ -2713,8 +2726,8 @@ class Window : public QWidget {
                     });
                 });
             });
-            menu->addAction("Вернуть коллаж", this, [this, list] { changeList("cover", list); });
-            menu->addAction("Удалить плейлист…",this,[this,list]{ deletePlaylist(list); })->setObjectName("danger");
+            menu->addAction(uiText("Вернуть коллаж"), this, [this, list] { changeList("cover", list); });
+            menu->addAction(uiText("Удалить плейлист…"),this,[this,list]{ deletePlaylist(list); })->setObjectName("danger");
         }
         menu->below(button);
     }
@@ -2729,18 +2742,18 @@ class Window : public QWidget {
                 if (!error.isEmpty()) return showMessage(error);
                 if (version != gridVersion || !acceptDrops()) return;
                 const bool permanent = eraseNow;
-                if (!confirmRemoval(permanent ? "Удалить файл навсегда?" : "Переместить файл в корзину?",
-                        path,permanent ? "Удалить навсегда" : "В корзину") ||
+                if (!confirmRemoval(permanent ? uiText("Удалить файл навсегда?") : uiText("Переместить файл в корзину?"),
+                        path,permanent ? uiText("Удалить навсегда") : uiText("В корзину")) ||
                         version != gridVersion || !acceptDrops()) return;
                 writeFiles(nullptr, [snapshot, permanent] { return blik_remove_file(viewOf(snapshot), permanent); },
-                           permanent ? "Файл удалён" : "Файл в корзине");
+                           permanent ? uiText("Файл удалён") : uiText("Файл в корзине"));
             });
         });
     }
 
     void choosePlaylists(int row,const QString &track) {
         Sheet dialog(this);
-        dialog.setWindowTitle("В плейлист");
+        dialog.setWindowTitle(uiText("В плейлист"));
         dialog.customHeader();
         dialog.setFixedWidth(qMin(380,width()-24));
         QVBoxLayout layout(&dialog);
@@ -2760,7 +2773,7 @@ class Window : public QWidget {
         header->addWidget(cover);
         auto *text=new QVBoxLayout;
         text->setSpacing(2);
-        auto *group=new QLabel("В ПЛЕЙЛИСТ");
+        auto *group=new QLabel(uiText("В ПЛЕЙЛИСТ"));
         group->setStyleSheet("font-size:12px;font-weight:600;letter-spacing:1px;color:"+muted.name());
         text->addWidget(group);
         auto *label=new QLabel;
@@ -2779,12 +2792,12 @@ class Window : public QWidget {
         lists.setFrameShape(QFrame::NoFrame);
         lists.setStyleSheet("QListWidget {background:transparent;border:none}");
         lists.setUniformItemSizes(true);
-        lists.addItem("Новый плейлист");
+        lists.addItem(uiText("Новый плейлист"));
         lists.item(0)->setIcon(playlistPlus());
         for (int i=2;i<source.count();++i) lists.addItem(source.itemText(i));
         lists.setFixedHeight(qMin(64*lists.count(),qMax(64,height()-190)));
         layout.addWidget(&lists);
-        QPushButton done("Готово");
+        QPushButton done(uiText("Готово"));
         done.setStyleSheet("padding:0");
         done.setFixedSize(76,24);
         done.setDefault(true);
@@ -2957,7 +2970,7 @@ class Window : public QWidget {
             pos.setX(qMax(bounds.left(),qMin(pos.x(),bounds.right()+1-full.width())));
             popup(pos);
         }
-        void queueSection(const QIcon &icon) { queue=addAction(icon,"Очередь"); }
+        void queueSection(const QIcon &icon) { queue=addAction(icon,uiText("Очередь")); }
         void child(QAction *action) {
             commands.append(action);
             action->setVisible(false);
@@ -2993,25 +3006,25 @@ class Window : public QWidget {
         const bool local=row>=0 && row<tiles.count;
         const int version=gridVersion;
         if (local) {
-            menu->addAction(mark("edit"),"Изменить трек…",this,[this,row,path,version] {
+            menu->addAction(mark("edit"),uiText("Изменить трек…"),this,[this,row,path,version] {
                 editTrack(row,path,version);
             })->setEnabled(acceptDrops());
             menu->addSeparator();
         }
         if (local && source.count()>1) {
             const bool on=liked(row);
-            menu->addAction(mark(on ? "heart-full" : "heart"),on ? "Убрать из избранного" : "В избранное",this,
+            menu->addAction(mark(on ? "heart-full" : "heart"),on ? uiText("Убрать из избранного") : uiText("В избранное"),this,
                 [this,row,version] { if (version==gridVersion) toggleLike(row); });
-            menu->addAction(mark("playlist-add"),"В плейлист…",this,[this,row,caption,version] {
+            menu->addAction(mark("playlist-add"),uiText("В плейлист…"),this,[this,row,caption,version] {
                 if (version==gridVersion) choosePlaylists(row,caption);
             });
             if (((&owner==rows.viewport() && (!searchResults() || adding)) || (&owner==grid.viewport() && tiles.playlist>0)) && source.currentIndex()>1)
-                menu->addAction(mark("minus-circle"),"Убрать из плейлиста",this,[this,row,list=source.currentIndex()-1,version] {
+                menu->addAction(mark("minus-circle"),uiText("Убрать из плейлиста"),this,[this,row,list=source.currentIndex()-1,version] {
                     if (version==gridVersion) changeList("remove",list,row);
                 });
         }
         if (local && row==current) {
-            menu->addAction(mark("playlist"),"Показать очередь",this,[this] {
+            menu->addAction(mark("playlist"),uiText("Показать очередь"),this,[this] {
                 if (drawer) drawer->showQueue();
                 else sidebar.click();
             });
@@ -3023,9 +3036,9 @@ class Window : public QWidget {
                     if (gridVersion==version) send(action,row);
                 }));
             };
-            command("play-next","Играть следующим",BLIK_PLAY_NEXT);
-            command("play-last","В конец очереди",BLIK_APPEND);
-            command("minus-circle","Убрать из очереди",BLIK_REMOVE);
+            command("play-next",uiText("Играть следующим"),BLIK_PLAY_NEXT);
+            command("play-last",uiText("В конец очереди"),BLIK_APPEND);
+            command("minus-circle",uiText("Убрать из очереди"),BLIK_REMOVE);
             auto *remove=menu->actions().last();
             remove->setProperty("pending",true);
             QMetaObject::invokeMethod(&worker,[this,row,menu,guard=QPointer<QAction>(remove),version] {
@@ -3036,7 +3049,7 @@ class Window : public QWidget {
                     QMetaObject::invokeMethod(this,[menu,guard]{ if (guard) menu->available(guard); });
             });
         }
-        if (showFolder) menu->addAction(mark("folder-open"),"Показать в папке", this, [this, path] {
+        if (showFolder) menu->addAction(mark("folder-open"),uiText("Показать в папке"), this, [this, path] {
             const QString service = "org.freedesktop.FileManager1";
             auto msg = QDBusMessage::createMethodCall(service, "/org/freedesktop/FileManager1", service, "ShowItems");
             msg << QStringList{QUrl::fromLocalFile(path).toString(QUrl::FullyEncoded)} << QString();
@@ -3046,16 +3059,16 @@ class Window : public QWidget {
                 if (!reply->isError()) return;
                 const auto folder = QFileInfo(path).absolutePath();
                 if (!QDesktopServices::openUrl(QUrl::fromLocalFile(folder)))
-                    showMessage("Не удалось открыть папку " + folder);
+                    showMessage(uiText("Не удалось открыть папку ") + folder);
             });
         });
-        if (showShops) menu->addAction(mark("store"),"Где поддержать исполнителя",this,[this,row,path,version] {
+        if (showShops) menu->addAction(mark("store"),uiText("Где поддержать исполнителя"),this,[this,row,path,version] {
             findShop(row,path,version);
         });
         if (local) {
             menu->addSeparator();
             auto *remove=menu->addAction(QIcon(glyph("trash",ui::danger(darkMode),18,devicePixelRatioF())),
-                "Удалить файл…",this,[this,row,path,version]{ removeFile(row,path,version); });
+                uiText("Удалить файл…"),this,[this,row,path,version]{ removeFile(row,path,version); });
             remove->setObjectName("danger");
             remove->setEnabled(acceptDrops());
         }
@@ -3084,8 +3097,8 @@ class Window : public QWidget {
         dragMoveEvent(event);
         if (!event->isAccepted()) return;
         heading.setEnabled(false);
-        heading.setText(moveDropped.isChecked() ? "Отпусти, чтобы переместить в папку музыки"
-                                                : "Отпусти, чтобы скопировать в папку музыки");
+        heading.setText(moveDropped.isChecked() ? uiText("Отпусти, чтобы переместить в папку музыки")
+                                                : uiText("Отпусти, чтобы скопировать в папку музыки"));
     }
 
     void dragLeaveEvent(QDragLeaveEvent *) override {
@@ -3101,7 +3114,7 @@ class Window : public QWidget {
         event->accept();
         setAcceptDrops(false);
         const bool moving = moveDropped.isChecked();
-        showMessage(moving ? "Перенос файлов…" : "Копирование файлов…");
+        showMessage(moving ? uiText("Перенос файлов…") : uiText("Копирование файлов…"));
         transfers.start([this, paths, moving, rows = cachedRows()] {
             FilePaths input(paths);
             auto *result = blik_drop_files(musicPath, input.files.constData(), input.files.size(), moving);
@@ -3136,7 +3149,7 @@ class Window : public QWidget {
             return s < 3600 ? QString::asprintf("%d:%02d", s/60, s%60)
                             : QString::asprintf("%d:%02d:%02d", s/3600, s/60%60, s%60);
         };
-        if (lost) time.setText("Нет выхода звука");
+        if (lost) time.setText(uiText("Нет выхода звука"));
         else if (clockMode == 0) time.setText("−" + clock(seconds));
         else if (clockMode == 1) time.setText(clock(seconds));
         else time.setText(clock(seconds) + " / " + clock(seek.maximum()/1000));
@@ -3173,7 +3186,7 @@ class Window : public QWidget {
                 seek.play(false);
                 seek.setValue(0);
                 playing = false;
-                toggle.setText("Играть");
+                toggle.setText(uiText("Играть"));
                 transportIcons();
                 return;
             }
@@ -3219,7 +3232,7 @@ class Window : public QWidget {
         if (state.playing != playing) {
             playing = state.playing;
             seek.play(playing && motion && !prefs,motion && !prefs);
-            toggle.setText(playing ? "Пауза" : "Играть");
+            toggle.setText(playing ? uiText("Пауза") : uiText("Играть"));
             transportIcons();
         }
         if (repeat != state.repeat || loop.isChecked() != (state.repeat != 0)) {
@@ -3227,7 +3240,7 @@ class Window : public QWidget {
             loop.setText(repeat == 2 ? "↻1" : "↻");
             loop.setChecked(repeat != 0);
             transportIcons();
-            loop.setToolTip(repeat == 2 ? "Повтор трека" : repeat ? "Повтор очереди" : "Повтор выключен");
+            loop.setToolTip(repeat == 2 ? uiText("Повтор трека") : repeat ? uiText("Повтор очереди") : uiText("Повтор выключен"));
             loop.setAccessibleName(loop.toolTip());
         }
         mix.setChecked(state.shuffled);
@@ -3248,21 +3261,21 @@ class Window : public QWidget {
         void (*run)(Window &);
     };
     static const auto &shortcuts() {
-        static constexpr Key bindings[] = {
-            {Qt::Key_Space,false,0,"Пробел","Воспроизведение или пауза",[](Window &w){ w.toggle.click(); }},
-            {Qt::Key_Left,false,0,"←","Назад на %1 с",[](Window &w){ w.send(BLIK_NUDGE,-w.seek.singleStep()); }},
-            {Qt::Key_Right,false,0,"→","Вперёд на %1 с",[](Window &w){ w.send(BLIK_NUDGE,w.seek.singleStep()); }},
-            {Qt::Key_Up,false,0,"↑","Громче",[](Window &w){ w.adjustVolume(5); }},
-            {Qt::Key_Down,false,0,"↓","Тише",[](Window &w){ w.adjustVolume(-5); }},
-            {Qt::Key_Left,true,0,"Ctrl + ←","Предыдущий трек",[](Window &w){ w.back.click(); }},
-            {Qt::Key_Right,true,0,"Ctrl + →","Следующий трек",[](Window &w){ w.next.click(); }},
-            {Qt::Key_M,false,58,"M","Выключить или вернуть звук",[](Window &w){ w.adjustVolume(0); }},
-            {Qt::Key_S,false,39,"S","Случайный порядок",[](Window &w){ w.mix.click(); }},
-            {Qt::Key_R,false,27,"R","Сменить режим повтора",[](Window &w){ w.loop.click(); }},
-            {Qt::Key_Q,false,24,"Q","Очередь, избранное и плейлисты",[](Window &w){
+        static const Key bindings[] = {
+            {Qt::Key_Space,false,0,uiText("Пробел"),uiText("Воспроизведение или пауза"),[](Window &w){ w.toggle.click(); }},
+            {Qt::Key_Left,false,0,"←",uiText("Назад на %1 с"),[](Window &w){ w.send(BLIK_NUDGE,-w.seek.singleStep()); }},
+            {Qt::Key_Right,false,0,"→",uiText("Вперёд на %1 с"),[](Window &w){ w.send(BLIK_NUDGE,w.seek.singleStep()); }},
+            {Qt::Key_Up,false,0,"↑",uiText("Громче"),[](Window &w){ w.adjustVolume(5); }},
+            {Qt::Key_Down,false,0,"↓",uiText("Тише"),[](Window &w){ w.adjustVolume(-5); }},
+            {Qt::Key_Left,true,0,"Ctrl + ←",uiText("Предыдущий трек"),[](Window &w){ w.back.click(); }},
+            {Qt::Key_Right,true,0,"Ctrl + →",uiText("Следующий трек"),[](Window &w){ w.next.click(); }},
+            {Qt::Key_M,false,58,"M",uiText("Выключить или вернуть звук"),[](Window &w){ w.adjustVolume(0); }},
+            {Qt::Key_S,false,39,"S",uiText("Случайный порядок"),[](Window &w){ w.mix.click(); }},
+            {Qt::Key_R,false,27,"R",uiText("Сменить режим повтора"),[](Window &w){ w.loop.click(); }},
+            {Qt::Key_Q,false,24,"Q",uiText("Очередь, избранное и плейлисты"),[](Window &w){
                 w.sidebar.click();
             }},
-            {Qt::Key_F,true,41,"Ctrl + F или /","Поиск по библиотеке",[](Window &w){
+            {Qt::Key_F,true,41,uiText("Ctrl + F или /"),uiText("Поиск по библиотеке"),[](Window &w){
                 w.setSearch(true);
             }},
         };
@@ -3278,7 +3291,7 @@ class Window : public QWidget {
 
     void keyHelp() {
         Sheet dialog(this);
-        dialog.setWindowTitle("Горячие клавиши");
+        dialog.setWindowTitle(uiText("Горячие клавиши"));
         auto *box = new QVBoxLayout(&dialog);
         auto *scroll = new QScrollArea;
         scroll->setWidgetResizable(true);
@@ -3290,14 +3303,14 @@ class Window : public QWidget {
             if (text.contains("%1")) text = text.arg(seek.singleStep()/1000);
             form->addRow(k.label, new QLabel(text));
         }
-        form->addRow("Tab",new QLabel("Перейти к следующей области"));
-        form->addRow("Стрелки",new QLabel("Навигация в выбранной области"));
-        form->addRow("Enter, пробел",new QLabel("Нажать кнопку или включить трек"));
-        form->addRow("Меню, Shift + F10",new QLabel("Открыть меню трека"));
-        form->addRow("Esc",new QLabel("Выйти из поиска или снять фокус"));
+        form->addRow("Tab",new QLabel(uiText("Перейти к следующей области")));
+        form->addRow(uiText("Стрелки"),new QLabel(uiText("Навигация в выбранной области")));
+        form->addRow(uiText("Enter, пробел"),new QLabel(uiText("Нажать кнопку или включить трек")));
+        form->addRow(uiText("Меню, Shift + F10"),new QLabel(uiText("Открыть меню трека")));
+        form->addRow("Esc",new QLabel(uiText("Выйти из поиска или снять фокус")));
         scroll->setWidget(page);
         box->addWidget(scroll);
-        auto *close = new QPushButton("Понятно");
+        auto *close = new QPushButton(uiText("Понятно"));
         connect(close,&QPushButton::clicked,&dialog,&QDialog::accept);
         box->addWidget(close);
         dialog.resize(440,580);
@@ -3359,7 +3372,7 @@ class Window : public QWidget {
 
     void setStep(int seconds) {
         seek.setSingleStep(seconds*1000);
-        step.setText(QString("Шаг перемотки · %1 с…").arg(seconds));
+        step.setText(QString(uiText("Шаг перемотки · %1 с…")).arg(seconds));
         step.setEnabled(true);
     }
 
@@ -3414,7 +3427,7 @@ class Window : public QWidget {
 
 public:
     explicit Window(const QStringList &paths = {}) {
-        setWindowTitle("Перелив · Блик");
+        setWindowTitle(uiText("Перелив · Блик"));
         setMinimumSize(240, 150);
         for (auto *line : {static_cast<QLabel *>(&title), &status})
             line->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -3464,7 +3477,7 @@ public:
         heading.setObjectName("heading");
         heading.setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Preferred);
         heading.setCursor(Qt::PointingHandCursor);
-        heading.setText("Открытие библиотеки…");
+        heading.setText(uiText("Открытие библиотеки…"));
         heading.setFixedHeight(28);
         heading.setEnabled(false);
         connect(&heading,&QToolButton::clicked,this,[this] {
@@ -3481,7 +3494,7 @@ public:
         rail.setObjectName("rail");
         rail.setAttribute(Qt::WA_StyledBackground);
         top->addWidget(&heading);
-        query.setPlaceholderText("Поиск по библиотеке");
+        query.setPlaceholderText(uiText("Поиск по библиотеке"));
         query.setClearButtonEnabled(true);
         query.setMinimumWidth(60);
         query.setMaximumWidth(440);
@@ -3500,7 +3513,7 @@ public:
             } else syncGrid();
         });
         connect(&typing, &QTimer::timeout, this, &Window::searchLibrary);
-        sortGrid.setText("Порядок");
+        sortGrid.setText(uiText("Порядок"));
         sortGrid.setFixedSize(24,32);
         top->addWidget(&sortGrid);
         top->addSpacing(12);
@@ -3517,11 +3530,11 @@ public:
         connect(&sortGrid, &QToolButton::clicked, this, [this] {
             changeList("sort",-1,!gridDown,gridSort);
         });
-        finishAdd.setText("Готово");
+        finishAdd.setText(uiText("Готово"));
         top->addWidget(&finishAdd);
         finishAdd.hide();
         connect(&finishAdd, &QToolButton::clicked, this, [this] { setAdding(false); });
-        settings.setText("Настройки");
+        settings.setText(uiText("Настройки"));
         settings.setMenu(&menu);
         settings.setPopupMode(QToolButton::DelayedPopup);
         // Пока кнопка нажата, готовим только «Облик». Долгое нажатие открывает меню.
@@ -3542,9 +3555,9 @@ public:
             b->setFixedSize(40,40);
             b->setParent(this);
         }
-        minimize.setToolTip("Свернуть");
-        maximize.setToolTip("Развернуть");
-        closeWindow.setToolTip("Закрыть");
+        minimize.setToolTip(uiText("Свернуть"));
+        maximize.setToolTip(uiText("Развернуть"));
+        closeWindow.setToolTip(uiText("Закрыть"));
         connect(&minimize,&QToolButton::clicked,this,&QWidget::showMinimized);
         connect(&maximize,&QToolButton::clicked,this,[this] { isMaximized() ? showNormal() : showMaximized(); });
         connect(&closeWindow,&QToolButton::clicked,this,&QWidget::close);
@@ -3556,11 +3569,11 @@ public:
             if (b==&settings) nav->addStretch(1);
             nav->addWidget(b);
         }
-        gridButton.setToolTip("Сетка");
-        view.setToolTip("Прослушивание");
-        searchButton.setToolTip("Поиск по библиотеке · Ctrl+F");
-        sidebar.setToolTip("Очередь, избранное и плейлисты · Q");
-        settings.setToolTip("Настройки");
+        gridButton.setToolTip(uiText("Сетка"));
+        view.setToolTip(uiText("Прослушивание"));
+        searchButton.setToolTip(uiText("Поиск по библиотеке · Ctrl+F"));
+        sidebar.setToolTip(uiText("Очередь, избранное и плейлисты · Q"));
+        settings.setToolTip(uiText("Настройки"));
         connect(&gridButton,&QToolButton::clicked,this,[this] {
             if (!view.isChecked()) return;
             if (motion) change.begin(body,false);
@@ -3572,8 +3585,8 @@ public:
         connect(&searchButton,&QToolButton::clicked,this,[this] {
             setSearch(!searchReveal.open);
         });
-        auto *modes = menu.addMenu("Размер окна при запуске");
-        for (auto name : {"Как при закрытии", "Развёрнутое", "Обычное"}) {
+        auto *modes = menu.addMenu(uiText("Размер окна при запуске"));
+        for (auto name : {uiText("Как при закрытии"), uiText("Развёрнутое"), uiText("Обычное")}) {
             auto *action = modes->addAction(name);
             action->setCheckable(true);
             opening.addAction(action);
@@ -3616,19 +3629,19 @@ public:
             const auto path=QJsonDocument::fromJson(raw).object()["path"].toString();
             QMetaObject::invokeMethod(this,[this,path] {
                 if (path.isEmpty() || !QDesktopServices::openUrl(QUrl::fromLocalFile(path)))
-                    showMessage("Не удалось открыть журнал");
+                    showMessage(uiText("Не удалось открыть журнал"));
             });
         });
-        about = menu.addAction("О программе…", this, [this] {
+        about = menu.addAction(uiText("О программе…"), this, [this] {
             auto *dialog = new Sheet(this);
-            dialog->setWindowTitle("О программе");
+            dialog->setWindowTitle(uiText("О программе"));
             dialog->setAttribute(Qt::WA_DeleteOnClose);
             auto *layout = new QVBoxLayout(dialog);
-            layout->addWidget(new QLabel("Перелив · Блик 0.2.1\nСобрано задолго до рассвета"));
-            auto *source = new QLabel(QString("<a style='color:%1' href='https://github.com/tomon-one/pereliv'>Исходный код</a> · GPL 3.0 или новее").arg(fg.name()));
+            layout->addWidget(new QLabel(uiText("Перелив · Блик 0.2.1\nСобрано задолго до рассвета")));
+            auto *source = new QLabel(QString(uiText("<a style='color:%1' href='https://github.com/tomon-one/pereliv'>Исходный код</a> · GPL 3.0 или новее")).arg(fg.name()));
             source->setOpenExternalLinks(true);
             layout->addWidget(source);
-            auto *licenses = new QPushButton("Лицензии");
+            auto *licenses = new QPushButton(uiText("Лицензии"));
             layout->addWidget(licenses);
             connect(licenses, &QPushButton::clicked, dialog, [layout, licenses, dialog] {
                 auto *text = new QPlainTextEdit;
@@ -3648,7 +3661,7 @@ public:
         menu.addAction(&keys);
         connect(&keys,&QAction::triggered,this,&Window::keyHelp);
         library.setEnabled(false);
-        auto *libraryPage=menu.addAction("Библиотека…",this,[this]{ showPreferences(3); });
+        auto *libraryPage=menu.addAction(uiText("Библиотека…"),this,[this]{ showPreferences(3); });
         menu.addAction(&library);
         connect(&library, &QAction::triggered, &worker, [this] {
             auto summary = takeString(blik_library_summary(session));
@@ -3674,7 +3687,7 @@ public:
         seek.setSingleStep(5000);
         menu.addAction(&step);
         connect(&step, &QAction::triggered, this, [this] { showPreferences(2); });
-        wheel.setToolTip("Нажми среднюю кнопку мыши и сдвинь курсор вверх или вниз. Чем дальше, тем быстрее прокрутка");
+        wheel.setToolTip(uiText("Нажми среднюю кнопку мыши и сдвинь курсор вверх или вниз. Чем дальше, тем быстрее прокрутка"));
         for (auto *option : {&tips,&wheel}) {
             option->setCheckable(true);
             menu.addAction(option);
@@ -3719,40 +3732,37 @@ public:
                 auto index = [](QAction *row, QString words) {
                     row->setData((row->text() + " " + words).toLower().replace(u'ё',u'е'));
                 };
-                index(modes->menuAction(), "развёрнутое обычное как при закрытии");
+                index(modes->menuAction(), uiText("развёрнутое обычное как при закрытии"));
                 index(&autostart, autostart.toolTip());
-                index(&portable, "папка с данными рядом с плеером");
+                index(&portable, uiText("папка с данными рядом с плеером"));
                 index(&moveDropped, moveDropped.toolTip());
-                index(&appearance, "цвет темы фон градиент направление палитра светлая тёмная система своя тема "
-                                   "сезонные темы коллекция календарь размытие непрозрачность стекла анимации");
-                index(&rowSize, "прослушивание список компактные строки");
-                index(&columnCount, "колонки библиотека");
-                index(&library, "ошибки чтения");
-                index(libraryPage, "обновить перечитать теги всех файлов удаление в корзину навсегда показать в папке");
-                index(&batch, "массовое переименование имена файлов исполнитель название");
-                index(&saveCopy, "перенос сохранить pereliv плейлисты избранное темы");
-                index(&readCopy, "перенос загрузить pereliv плейлисты избранное темы");
-                index(&clearData,"кэш обложек замеры громкости свой порядок избранное плейлисты");
-                index(&reset,"данные по умолчанию");
-                index(&journal,"подробность имена файлов адреса запросов поделиться данные");
-                index(about,"версия лицензии исходный код GPL");
-                index(&keys, "сочетания клавиатура справка управление");
-                index(&sound, "воспроизведение перелив переход между треками кнопка назад начало трека "
-                              "нормализация громкости сохранять ReplayGain в файлах теги");
-                index(&step, "секунды клавиши стрелки");
-                index(&tips, "всплывающие");
-                index(&wheel, "средняя кнопка мыши скорость прокрутки");
-                index(&network, "доступ к интернету http прокси поиск в Apple Music купить трек");
-                index(&presence, "дискорд текущий трек карточка пауза значок избранное обложки хранилище "
-                                 "Deezer Imgur Catbox Litterbox 0x0.st");
-                index(&releases, "проверять автоматически проверка версия выпуски GitHub");
+                index(&appearance, uiText("цвет темы фон градиент направление палитра светлая тёмная система своя тема сезонные темы коллекция календарь размытие непрозрачность стекла анимации"));
+                index(&rowSize, uiText("прослушивание список компактные строки"));
+                index(&columnCount, uiText("колонки библиотека"));
+                index(&library, uiText("ошибки чтения"));
+                index(libraryPage, uiText("обновить перечитать теги всех файлов удаление в корзину навсегда показать в папке"));
+                index(&batch, uiText("массовое переименование имена файлов исполнитель название"));
+                index(&saveCopy, uiText("перенос сохранить pereliv плейлисты избранное темы"));
+                index(&readCopy, uiText("перенос загрузить pereliv плейлисты избранное темы"));
+                index(&clearData,uiText("кэш обложек замеры громкости свой порядок избранное плейлисты"));
+                index(&reset,uiText("данные по умолчанию"));
+                index(&journal,uiText("подробность имена файлов адреса запросов поделиться данные"));
+                index(about,uiText("версия лицензии исходный код GPL"));
+                index(&keys, uiText("сочетания клавиатура справка управление"));
+                index(&sound, uiText("воспроизведение перелив переход между треками кнопка назад начало трека нормализация громкости сохранять ReplayGain в файлах теги"));
+                index(&step, uiText("секунды клавиши стрелки"));
+                index(&tips, uiText("всплывающие"));
+                index(&wheel, uiText("средняя кнопка мыши скорость прокрутки"));
+                index(&network, uiText("доступ к интернету http прокси поиск в Apple Music купить трек"));
+                index(&presence, uiText("дискорд текущий трек карточка пауза значок избранное обложки хранилище Deezer Imgur Catbox Litterbox 0x0.st"));
+                index(&releases, uiText("проверять автоматически проверка версия выпуски GitHub"));
                 auto *entry = new QWidgetAction(&menu);
                 settingsQuery = new QLineEdit;
-                settingsQuery->setPlaceholderText("Поиск по настройкам");
+                settingsQuery->setPlaceholderText(uiText("Поиск по настройкам"));
                 settingsQuery->setClearButtonEnabled(true);
                 entry->setDefaultWidget(settingsQuery);
                 menu.insertAction(menu.actions().first(), entry);
-                auto *empty = menu.addAction("Ничего не найдено");
+                auto *empty = menu.addAction(uiText("Ничего не найдено"));
                 empty->setEnabled(false);
                 empty->setVisible(false);
                 connect(settingsQuery, &QLineEdit::textChanged, this, &Window::filterSettings);
@@ -3760,7 +3770,7 @@ public:
             }
             QTimer::singleShot(0, settingsQuery, [this] { settingsQuery->setFocus(); });
         });
-        autostart.setToolTip("При входе в систему. В Hyprland автозапуск задаётся в настройках сеанса");
+        autostart.setToolTip(uiText("При входе в систему. В Hyprland автозапуск задаётся в настройках сеанса"));
         connect(&menu, &QMenu::aboutToShow, &worker, [this] {
             bool on;
             const auto error = readAutostart(on);
@@ -3789,11 +3799,11 @@ public:
             } else if (drawer) { drawer->dismiss(); drawer=nullptr; setFocus(); }
             sizeGrid();
         });
-        sidebar.setText("Очередь");
+        sidebar.setText(uiText("Очередь"));
         box->addWidget(&header);
         transfers.setExpiryTimeout(0);
         moveDropped.setEnabled(false);
-        moveDropped.setToolTip("Если выключено, файлы копируются в папку музыки");
+        moveDropped.setToolTip(uiText("Если выключено, файлы копируются в папку музыки"));
         connect(&moveDropped, &QAction::triggered, &worker, [this](bool on) {
             if (!blik_set_move_dropped(session, on))
                 QMetaObject::invokeMethod(this, [this, on, error = QString::fromUtf8(pereliv_error())] {
@@ -3804,7 +3814,7 @@ public:
         portable.setChecked(QFileInfo(QFile::decodeName(beside) + "/портативный.txt").isFile());
         connect(&portable, &QAction::triggered, &worker, [this](bool on) {
             const bool ok = blik_portable(beside, on);
-            auto text = ok ? QString("Изменения вступят в силу после перезапуска") : QString::fromUtf8(pereliv_error());
+            auto text = ok ? QString(uiText("Изменения вступят в силу после перезапуска")) : QString::fromUtf8(pereliv_error());
             QMetaObject::invokeMethod(this, [this, ok, on, text] {
                 if (!ok) portable.setChecked(!on);
                 if (prefs) prefs->refresh();
@@ -3897,7 +3907,7 @@ public:
         line->addWidget(&collage);
         collage.hide();
         source.setFixedHeight(28);
-        source.setAccessibleName("Источник воспроизведения");
+        source.setAccessibleName(uiText("Источник воспроизведения"));
         connect(&source,&QComboBox::activated,this,[this](int i){send(BLIK_SOURCE,i-1);});
         line->addWidget(&source, 1);
         line->addWidget(&resultsLabel,1);
@@ -3906,10 +3916,10 @@ public:
         line->addWidget(&listOptions);
         listOptions.setText("⋯");
         listOptions.setFixedSize(28,28);
-        listOptions.setToolTip("Действия со списком");
+        listOptions.setToolTip(uiText("Действия со списком"));
         connect(&listOptions,&QToolButton::clicked,this,[this]{ listMenu(source.currentIndex()-1,&listOptions); });
         column->addLayout(line);
-        source.addItem("Библиотека");
+        source.addItem(uiText("Библиотека"));
         source.setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
         connect(&source, &QComboBox::currentIndexChanged, this, [this] { browsePosition.reset(); setAdding(false); loadOrder(true); });
         column->addWidget(&rows);
@@ -3981,16 +3991,16 @@ public:
             if (button==&toggle) controls->addSpacing(4);
         }
         mix.setText("⇄");
-        mix.setToolTip("Случайный порядок");
+        mix.setToolTip(uiText("Случайный порядок"));
         loop.setText("↻");
-        loop.setToolTip("Повтор выключен");
+        loop.setToolTip(uiText("Повтор выключен"));
         for (auto *button : {&mix, &loop}) {
             button->setCheckable(true);
             controls->addWidget(button);
         }
         connect(&mix, &QToolButton::clicked, this, [this] { send(BLIK_SHUFFLE); });
         connect(&loop, &QToolButton::clicked, this, [this] { send(BLIK_REPEAT, (repeat+1)%3); });
-        small.setToolTip("Показать текущий трек");
+        small.setToolTip(uiText("Показать текущий трек"));
         small.setIconSize(QSize(36,36));
         small.setFixedSize(40,40);
         connect(&small, &QToolButton::clicked, this, [this] {
@@ -4004,16 +4014,16 @@ public:
         controls->addWidget(&like);
         controls->addWidget(&mute);
         connect(&like,&QToolButton::clicked,this,[this] { toggleLike(current); });
-        mute.setToolTip("Без звука · M");
+        mute.setToolTip(uiText("Без звука · M"));
         connect(&mute,&QToolButton::clicked,this,[this] { adjustVolume(0); });
         connect(&volume,&QSlider::valueChanged,this,[this](int n) { icon(mute,n ? "volume" : "mute",muted); });
-        volume.setAccessibleName("Громкость");
+        volume.setAccessibleName(uiText("Громкость"));
         volume.setRange(0, 100);
-        volume.setToolTip("Громкость · M выключает и возвращает звук");
-        toggle.setToolTip("Воспроизведение или пауза · Пробел");
-        back.setToolTip("Предыдущий трек · Ctrl + ←");
-        next.setToolTip("Следующий трек · Ctrl + →");
-        query.setToolTip("Поиск по библиотеке · Ctrl + F или /");
+        volume.setToolTip(uiText("Громкость · M выключает и возвращает звук"));
+        toggle.setToolTip(uiText("Воспроизведение или пауза · Пробел"));
+        back.setToolTip(uiText("Предыдущий трек · Ctrl + ←"));
+        next.setToolTip(uiText("Следующий трек · Ctrl + →"));
+        query.setToolTip(uiText("Поиск по библиотеке · Ctrl + F или /"));
         volume.setSingleStep(5);
         volume.setPageStep(5);
         volume.setFixedWidth(96);
@@ -4026,7 +4036,7 @@ public:
                 });
             });
         });
-        time.setToolTip("Сменить формат времени");
+        time.setToolTip(uiText("Сменить формат времени"));
         for (QWidget *control : QList<QWidget *>{&gridButton,&view,&searchButton,&sidebar,&settings,
                 &small,&mute,&volume,&toggle,&back,&next,&mix,&loop,&time,&minimize,&maximize,&closeWindow})
             control->setAccessibleName(control->toolTip().section(" · ",0,0));
@@ -4046,7 +4056,7 @@ public:
                 return;
             }
             if (to >= 0) {
-                if (tiles.filtered || adding) return showMessage("Для перестановки открой всю библиотеку");
+                if (tiles.filtered || adding) return showMessage(uiText("Для перестановки открой всю библиотеку"));
                 changeList("move", from, to);
             } else if (adding) changeList("add", source.currentIndex()-1, tiles.id(from));
             else if (!tiles.filtered) send(BLIK_SELECT, from);
@@ -4158,6 +4168,7 @@ int main(int argc, char **argv) {
     font.setLetterSpacing(QFont::AbsoluteSpacing,.22);
     app.setFont(font);
     app.setApplicationName("ru.pereliv.blik");
+    blik_set_language(viewOf(language::init()));
     app.setDesktopFileName(qEnvironmentVariable("PERELIV_DESKTOP_FILE",app.applicationName()));
     QStringList paths;
     bool options = true;
@@ -4166,13 +4177,13 @@ int main(int argc, char **argv) {
         if (options && raw == "--") { options = false; continue; }
         if (raw.isEmpty() || (options && raw.startsWith('-'))) continue;
         if (!raw.isValidUtf8()) {
-            qWarning("Имя файла не в UTF-8");
+            qWarning("%s",uiText("Имя файла не в UTF-8"));
             continue;
         }
         const auto arg = QString::fromUtf8(raw);
         const auto path = !arg.startsWith('/') && arg.contains("://") ? localPath(arg) : QFileInfo(arg).absoluteFilePath();
         if (!path.isEmpty()) paths.append(path);
-        else qWarning("Перелив открывает только локальные файлы");
+        else qWarning("%s",uiText("Перелив открывает только локальные файлы"));
     }
     Launcher launcher;
     auto bus = QDBusConnection::sessionBus();
@@ -4181,13 +4192,13 @@ int main(int argc, char **argv) {
         auto msg = QDBusMessage::createMethodCall(launcher.service, launcher.path, launcher.service, "Open");
         const auto reply = bus.call(msg << paths, QDBus::Block, 3000);
         if (reply.type() == QDBusMessage::ReplyMessage) return 0;
-        qWarning("Не удалось передать файлы плееру: %s", qPrintable(reply.errorMessage()));
+        qWarning(uiText("Не удалось передать файлы плееру: %s"), qPrintable(reply.errorMessage()));
         return 1;
     }
     // Вторая копия может быть запущена без сессионной шины.
     QLockFile lock(QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + "/ru.pereliv.blik.lock");
     if (!lock.tryLock()) {
-        qWarning("Не удалось занять файл блокировки плеера (%d)", int(lock.error()));
+        qWarning(uiText("Не удалось занять файл блокировки плеера (%d)"), int(lock.error()));
         return 1;
     }
     // Запускатель 0.1.1 держит этот flock даже на другой шине D-Bus.
@@ -4197,12 +4208,12 @@ int main(int argc, char **argv) {
         + "/pereliv-" + QByteArray::number(getuid()) + ".lock";
     const int legacy = ::open(legacyPath.constData(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (legacy < 0) {
-        qWarning("Не удалось открыть файл блокировки 0.1.1: %s", std::strerror(errno));
+        qWarning(uiText("Не удалось открыть файл блокировки 0.1.1: %s"), std::strerror(errno));
         return 1;
     }
     const auto releaseLegacy = qScopeGuard([legacy] { ::close(legacy); });
     if (::flock(legacy, LOCK_EX | LOCK_NB) != 0) {
-        qWarning("Не удалось занять профиль. Закрой другой плеер: %s", std::strerror(errno));
+        qWarning(uiText("Не удалось занять профиль. Закрой другой плеер: %s"), std::strerror(errno));
         return 1;
     }
     const int fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
@@ -4214,7 +4225,7 @@ int main(int argc, char **argv) {
         });
         exitFd = fd;
         std::signal(SIGTERM, requestExit);
-    } else qWarning("Не удалось подготовить сохранение при SIGTERM: %s", std::strerror(errno));
+    } else qWarning(uiText("Не удалось подготовить сохранение при SIGTERM: %s"), std::strerror(errno));
     Window window(paths);
     launcher.window = &window;
     const int result = app.exec();

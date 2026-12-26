@@ -9,6 +9,7 @@ use std::time::Instant;
 
 mod carry;
 mod lists;
+mod m3u;
 pub(crate) mod look;
 #[cfg(target_os = "linux")]
 mod portable;
@@ -73,7 +74,7 @@ pub(super) fn read_checked<T: serde::de::DeserializeOwned>(
     let parse = |bytes: &[u8]| -> Result<T> {
         let data = serde_json::from_slice(bytes)?;
         if !valid(&data) {
-            return Err(Error::other("неверный формат"));
+            return Err(Error::other(crate::i18n::tr("неверный формат")));
         }
         Ok(data)
     };
@@ -82,7 +83,7 @@ pub(super) fn read_checked<T: serde::de::DeserializeOwned>(
         Err(e) if e.kind() == ErrorKind::NotFound => {
             if ORDERS.contains(&name) || matches!(name, "state.json" | "lists.json") && dir.join(&good).try_exists()? {
                 return fs::read(dir.join(&good)).and_then(|b| parse(&b))
-                    .map_err(|e| Error::other(format!("Нет {name}, копия недоступна: {e}")));
+                    .map_err(|e| Error::other(crate::i18n::missing_backup(name, &e)));
             }
             return Ok(default);
         }
@@ -99,9 +100,9 @@ pub(super) fn read_checked<T: serde::de::DeserializeOwned>(
         Err(error) => {
             let backup = fs::read(dir.join(&good))
                 .and_then(|copy| parse(&copy))
-                .map_err(|_| Error::other(format!("Повреждён {name}: {error}. Нет исправной копии")))?;
+                .map_err(|_| Error::other(crate::i18n::corrupt(name, &error)))?;
             keep_broken(dir, name, &bytes)?;
-            eprintln!("Повреждён {name}, взята резервная копия");
+            eprintln!("{}", crate::i18n::restored(name));
             Ok(backup)
         }
     }
@@ -122,7 +123,7 @@ fn keep_broken(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
 fn backup(dir: &Path, name: &str, bytes: &[u8]) {
     if fs::read(dir.join(name)).ok().as_deref() != Some(bytes)
         && let Err(e) = atomic(dir, name, |out| out.write_all(bytes)) {
-        eprintln!("Не удалось обновить резервную копию: {e}");
+        eprintln!("{}", crate::i18n::backup_write(&e));
     }
 }
 
@@ -146,7 +147,7 @@ fn atomic(dir: &Path, name: &str, encode: impl FnOnce(&mut BufWriter<File>) -> R
     };
     if let Err(error) = write() {
         let _ = fs::remove_file(tmp);
-        return Err(Error::other(format!("Не удалось сохранить {name}: {error}")));
+        return Err(Error::other(crate::i18n::save_failed(name, &error)));
     }
     Ok(())
 }
@@ -317,7 +318,7 @@ impl Profile {
             ("clock", 0..=2) => (old.clock, json!(CLOCKS[n as usize])),
             ("listWidth", 260..=720) => (old.width, json!(n)),
             ("view", 0 | 1) => (old.listening as i32, json!(if n == 1 { "listening" } else { "grid" })),
-            _ => return Err(Error::other("Неверная настройка отображения")),
+            _ => return Err(Error::other(crate::i18n::tr("Неверная настройка отображения"))),
         };
         if before == n { return Ok(()); }
         self.preferences([(key, value)])
@@ -328,12 +329,12 @@ impl Profile {
         let write = || -> Result<()> {
             let folder = self.dir.join("journal");
             fs::create_dir_all(&folder)?;
-            if folder.is_symlink() { return Err(Error::other("Папка журнала заменена ссылкой")); }
+            if folder.is_symlink() { return Err(Error::other(crate::i18n::tr("Папка журнала заменена ссылкой"))); }
             let path = folder.join("journal.txt");
             let mut file = OpenOptions::new().append(true).create(true).mode(0o600)
                 .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&path)?;
             let info = file.metadata()?;
-            if !info.is_file() { return Err(Error::other("Журнал недоступен")); }
+            if !info.is_file() { return Err(Error::other(crate::i18n::tr("Журнал недоступен"))); }
             let now = time::OffsetDateTime::now_utc();
             let mut line = format!("{} {:02}:{:02}:{:02}.{:09} UTC {event}", now.date(),
                 now.hour(), now.minute(), now.second(), now.nanosecond());
@@ -356,7 +357,7 @@ impl Profile {
             }
             file.write_all(line.as_bytes())
         };
-        if let Err(e) = write() { eprintln!("Не удалось записать журнал. {e}"); }
+        if let Err(e) = write() { eprintln!("{}", crate::i18n::log_failed(&e)); }
     }
 
     pub fn reset_settings(&mut self) -> Result<()> {
@@ -395,9 +396,9 @@ impl Profile {
         let old = i32::from(self.state["journalFull"] == true) + 2 * i32::from(self.state["journalNames"] == true);
         let path = self.dir.join("journal/journal.txt");
         let size = if path.is_symlink() || path.parent().unwrap().is_symlink() {
-            Err(Error::other("Журнал недоступен"))
+            Err(Error::other(crate::i18n::tr("Журнал недоступен")))
         } else {
-            path.metadata().and_then(|s| if s.is_file() { Ok(s.len()) } else { Err(Error::other("Журнал недоступен")) })
+            path.metadata().and_then(|s| if s.is_file() { Ok(s.len()) } else { Err(Error::other(crate::i18n::tr("Журнал недоступен"))) })
         };
         if flags >= 0 && flags != old && (size.is_ok() || flags & !old == 0) {
             self.preferences([("journalFull", (flags & 1 != 0).into()), ("journalNames", (flags & 2 != 0).into())])?;
@@ -422,7 +423,7 @@ impl Profile {
         fs::create_dir_all(dir)?;
         let lock = OpenOptions::new().create(true).truncate(false).write(true).mode(0o600)
             .custom_flags(libc::O_NOFOLLOW).open(dir.join(".pereliv.lock"))?;
-        lock.try_lock().map_err(|e| Error::other(format!("Не удалось занять профиль: {e}")))?;
+        lock.try_lock().map_err(|e| Error::other(crate::i18n::lock_failed(&e)))?;
         #[cfg(target_os = "linux")]
         {
             // 0.1.1 пользуется fcntl. OFD-замок держится до закрытия именно этого дескриптора.
@@ -431,7 +432,7 @@ impl Profile {
             range.l_type = libc::F_WRLCK as _;
             range.l_whence = libc::SEEK_SET as _;
             if unsafe { libc::fcntl(lock.as_raw_fd(), libc::F_OFD_SETLK, &range) } < 0 {
-                return Err(Error::other(format!("Закрой другой плеер с этим профилем: {}", Error::last_os_error())));
+                return Err(Error::other(crate::i18n::locked(Error::last_os_error())));
             }
         }
         Ok(lock)
@@ -565,9 +566,9 @@ impl Profile {
         };
         add("Избранное", &lists["favorites"]);
         for list in lists["playlists"].as_array().into_iter().flatten() {
-            let name = list["name"].as_str().ok_or_else(|| Error::other("Нет имени плейлиста"))?;
+            let name = list["name"].as_str().ok_or_else(|| Error::other(crate::i18n::tr("Нет имени плейлиста")))?;
             if !list["paths"].is_array() {
-                return Err(Error::other(format!("Повреждён плейлист «{name}»")));
+                return Err(Error::other(crate::i18n::invalid_list(name)));
             }
             add(name, &list["paths"]);
         }
@@ -645,14 +646,14 @@ impl Profile {
 
     pub fn create(&mut self, name: &str, tracks: &[Track], order: &[usize]) -> Result<()> {
         if name.is_empty() || self.playlists.iter().any(|list| list.name == name) {
-            return Err(Error::other("Введи новое название плейлиста"));
+            return Err(Error::other(crate::i18n::tr("Введи новое название плейлиста")));
         }
         let lists = &mut self.lists;
         if lists["playlists"].is_null() { lists["playlists"] = json!([]); }
         let paths = order.iter().map(|&id| serde_json::to_value(&tracks[id].path)).collect::<serde_json::Result<Vec<_>>>()?;
         let mut item = json!({"name": name});
         item["paths"] = Value::Array(paths);
-        lists["playlists"].as_array_mut().ok_or_else(|| Error::other("Повреждены плейлисты"))?.push(item);
+        lists["playlists"].as_array_mut().ok_or_else(|| Error::other(crate::i18n::tr("Повреждены плейлисты")))?.push(item);
         let mut changed = Vec::new();
         for &id in order {
             let track = &tracks[id];
@@ -678,9 +679,9 @@ impl Profile {
     }
 
     pub fn move_track(&mut self, list: usize, from: usize, to: usize, tracks: &[Track]) -> Result<bool> {
-        let item = self.playlists.get_mut(list).ok_or_else(|| Error::other("Нет такого списка"))?;
+        let item = self.playlists.get_mut(list).ok_or_else(|| Error::other(crate::i18n::tr("Нет такого списка")))?;
         if from >= item.tracks.len() || to >= item.tracks.len() {
-            return Err(Error::other("Нет такой позиции в списке"));
+            return Err(Error::other(crate::i18n::tr("Нет такой позиции в списке")));
         }
         if from == to { return Ok(false); }
         if item.sorted.is_some() {

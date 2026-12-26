@@ -18,10 +18,10 @@ impl Session {
         if on {
             if marker.try_exists()? {
                 if marker.is_file() { return Ok(()); }
-                return Err(Error::other("Вместо портативный.txt найдена папка"));
+                return Err(Error::other(crate::i18n::tr("Вместо портативный.txt найдена папка")));
             }
             atomic(beside, MARKER, |out| writeln!(out,
-                "«Перелив» хранит память в папке «данные» рядом с плеером.\nУдалите этот файл, чтобы вернуть память в систему при следующем запуске."))
+                "{}", crate::i18n::tr("«Перелив» хранит память в папке «данные» рядом с плеером.\nУдалите этот файл, чтобы вернуть память в систему при следующем запуске.")))
         } else {
             remove_marker(&marker)
         }
@@ -52,12 +52,12 @@ fn copy_tree(from: &Path, to: &Path) -> Result<()> {
         let entry = entry?;
         let kind = entry.file_type()?;
         let name = entry.file_name();
-        let name = name.to_str().ok_or_else(|| Error::other("Неверная кодировка имени в профиле"))?;
+        let name = name.to_str().ok_or_else(|| Error::other(crate::i18n::tr("Неверная кодировка имени в профиле")))?;
         if matches!(name, OWN | BACK | COPYING | ".pereliv.lock") || name.ends_with(".tmp") { continue; }
         if kind.is_dir() {
             let dest = to.join(name);
             if !dest.try_exists()? { fs::DirBuilder::new().mode(0o700).create(&dest)?; }
-            if !dest.symlink_metadata()?.is_dir() { return Err(Error::other(format!("Занято имя {name}"))); }
+            if !dest.symlink_metadata()?.is_dir() { return Err(Error::other(crate::i18n::taken(name))); }
             copy_tree(&entry.path(), &dest)?;
         } else if kind.is_file() {
             let mut input = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(entry.path())?;
@@ -93,7 +93,7 @@ impl Profile {
         let pending = system.join(COPYING);
         let back = system.join(BACK);
         if system.starts_with(&dir) {
-            return Err(Error::other("Системная папка находится внутри портативной"));
+            return Err(Error::other(crate::i18n::tr("Системная папка находится внутри портативной")));
         }
         if on && ours && !system.try_exists()? {
             return Ok((Self::open(&dir)?, None));
@@ -102,7 +102,7 @@ impl Profile {
         let lock = Self::lock(system)?;
         if pending.try_exists()? {
             if on || !ours || fs::read(&pending)? != dir.canonicalize()?.as_os_str().as_bytes() {
-                return Err(Error::other("Прерван возврат данных. Запусти плеер из исходной портативной папки"));
+                return Err(Error::other(crate::i18n::tr("Прерван возврат данных. Запусти плеер из исходной портативной папки")));
             }
         }
         if !on && !ours { return Ok((Self::locked(system, lock)?, None)); }
@@ -114,11 +114,11 @@ impl Profile {
         let beside = &beside.canonicalize()?;
         if dir.is_symlink() || dir.try_exists()? && !ours {
             return Ok((Self::locked(system, lock)?, Some(
-                "Папка «данные» занята. Память осталась в системной папке".into())));
+                crate::i18n::tr("Папка «данные» занята. Память осталась в системной папке").into())));
         }
         let system = &system.canonicalize()?;
         if beside.starts_with(system) || system.starts_with(beside.join("данные")) {
-            return Err(Error::other("Папки профиля не должны быть вложены друг в друга"));
+            return Err(Error::other(crate::i18n::tr("Папки профиля не должны быть вложены друг в друга")));
         }
         if on {
             let part = beside.join(format!(".данные-{:x}.part", fastrand::u64(..)));
@@ -135,7 +135,7 @@ impl Profile {
             });
             match result {
                 Ok(portable) => Ok((Self::locked(&dir, portable)?, None)),
-                Err(e) => Ok((Self::locked(system, lock)?, Some(format!("Память осталась в системной папке. {e}")))),
+                Err(e) => Ok((Self::locked(system, lock)?, Some(crate::i18n::system_folder(&e)))),
             }
         } else {
             // До полного возврата не открываем системную папку с частичными данными.

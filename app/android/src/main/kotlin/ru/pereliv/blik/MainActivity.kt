@@ -42,19 +42,19 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
 
     private fun updateTips() {
         fun Button.hint(text: CharSequence) { tooltipText = if (tips) text else null }
-        elapsed.tooltipText = if (tips) "Сменить формат времени" else null
-        modes.hint("Настройки и режим воспроизведения")
+        elapsed.tooltipText = if (tips) ui(R.string.p_change_time_format) else null
+        modes.hint(ui(R.string.p_settings_and_playback_mode))
         layout.hint(layout.contentDescription)
         library.hint(library.contentDescription)
         queue.hint(queue.contentDescription)
-        shuffle.hint("Случайный порядок")
-        repeat.hint("Сменить режим повтора")
-        play.hint("Воспроизведение и пауза")
-        previous.hint("Предыдущий трек")
-        next.hint("Следующий трек")
-        sort.hint("Сортировка треков")
-        lists.hint("Сортировка треков")
-        source.tooltipText=if (tips) "Выбрать библиотеку или плейлист" else null
+        shuffle.hint(ui(R.string.p_shuffle_tracks))
+        repeat.hint(ui(R.string.p_change_repeat_mode))
+        play.hint(ui(R.string.p_play_or_pause))
+        previous.hint(ui(R.string.p_previous_track))
+        next.hint(ui(R.string.p_next_track))
+        sort.hint(ui(R.string.p_sort_tracks))
+        lists.hint(ui(R.string.p_sort_tracks))
+        source.tooltipText=if (tips) ui(R.string.p_choose_library_or_playlist) else null
     }
 
     override fun displayLook(data: JSONObject) {
@@ -287,7 +287,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             setBackgroundColor(base)
         }
         val handle=FrameLayout(this).apply {
-            contentDescription="Свернуть"
+            contentDescription=ui(R.string.p_collapse)
             setOnClickListener { dialog.dismiss() }
             addView(View(context).apply {
                 background=android.graphics.drawable.GradientDrawable().apply {
@@ -312,7 +312,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
                 setColor(theme.panel)
             }
             clipToOutline=true
-            contentDescription="Обложка крупно"
+            contentDescription=ui(R.string.p_full_size_cover)
             setOnClickListener { dialog.dismiss() }
             setOnLongClickListener { currentMenu() }
         }
@@ -357,12 +357,12 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         lines.addView(details)
         lines.setOnLongClickListener { currentMenu() }
         caption.addView(lines,LinearLayout.LayoutParams(0,-2,1f))
-        val like=glyph(caption,heart.symbol,"Избранное") { heart.callOnClick() }
+        val like=glyph(caption,heart.symbol,ui(R.string.favorite_name)) { heart.callOnClick() }
         like.large=true
         page.addView(caption)
         val progress=Wave(this).apply {
             palette(theme.line,null)
-            contentDescription="Позиция"
+            contentDescription=ui(R.string.p_position)
             setOnSeekBarChangeListener(seekEvents)
             onCoverFrame={ step,level ->
                 wave.pulse(level)
@@ -453,7 +453,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
                     state.repeat==1 -> order.firstOrNull()
                     else -> null
                 }?.let { items.getOrNull(it) }
-                upcoming.text=if (following==null) "" else "ДАЛЕЕ    "+following.title+
+                upcoming.text=if (following==null) "" else ui(R.string.p_next, following.title)+
                     (if (following.artist.isBlank()) "" else " — "+following.artist)
             }
             if (changed) {
@@ -578,6 +578,9 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         outState.putBoolean("askingMusic", askingMusic)
         outState.putString("openAudio", openAudio?.toString())
         outState.putString("journalUri", journalUri?.toString())
+        outState.putString("playlistFile", playlistFile)
+        outState.putString("transferUri", collection?.first?.toString())
+        outState.putBoolean("importing", collection?.second == true)
         if (restore != null || !sourceLoaded) return
         outState.putString("query", query.text.toString())
         outState.putBoolean("adding", adding)
@@ -716,18 +719,18 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             val position = grid.getPositionForView(this)
             if (position !in 0 until adapter.count) return info
             info.contentDescription = buildString {
-                if (isActivated) append("Текущий трек. ")
+                if (isActivated) append(ui(R.string.p_current_track))
                 append(item.title)
                 if (item.artist.isNotBlank()) append(", ").append(item.artist)
             }
             info.isClickable = true
-            info.addAction(AccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, "Воспроизвести"))
+            info.addAction(AccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, ui(R.string.p_play_label)))
             val visible = visibleOrder
             info.isLongClickable = true
-            info.addAction(AccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, "Меню трека"))
+            info.addAction(AccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, ui(R.string.p_track_menu)))
             if (!adding && query.text.isBlank()) {
-                if (position > 0) info.addAction(AccessibilityAction(R.id.move_earlier, "Переместить выше"))
-                if (position < (visible?.lastIndex ?: available-1)) info.addAction(AccessibilityAction(R.id.move_later, "Переместить ниже"))
+                if (position > 0) info.addAction(AccessibilityAction(R.id.move_earlier, ui(R.string.p_move_up)))
+                if (position < (visible?.lastIndex ?: available-1)) info.addAction(AccessibilityAction(R.id.move_later, ui(R.string.p_move_down)))
             }
             return info
         }
@@ -858,12 +861,12 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         source.visibility = if (adding) View.GONE else View.VISIBLE
         source.maxWidth=(resources.displayMetrics.widthPixels-(if (list<0) 48 else 120).dp).coerceAtLeast(92.dp)
         query.visibility = if (adding) View.VISIBLE else View.GONE
-        query.hint = if (adding) "Добавить треки" else "Поиск по библиотеке"
+        query.hint = if (adding) ui(R.string.p_add_tracks) else ui(R.string.p_search_library)
         manage.visibility = if (list >= 0) View.VISIBLE else View.GONE
-        manage.text = if (adding) "Готово" else "Действия"
+        manage.text = if (adding) ui(R.string.p_done) else ui(R.string.p_actions)
         watchBack()
         views.select(if (listening) 1 else 0)
-        source.text=playlists.getOrNull(list)?.name ?: if (showQueue) "Очередь" else "Библиотека"
+        source.text=if (list==0) ui(R.string.favorite_name) else playlists.getOrNull(list)?.name ?: if (showQueue) ui(R.string.p_queue) else ui(R.string.p_library)
         service?.let { updateHeading(if (listIndex<0 || adding) it.librarySort else it.listSort) }
         adapter.notifyDataSetChanged()
         if (adapter.count == 0) return
@@ -905,16 +908,16 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
 
     private fun updateHeading(ordering:String) {
         val heading=when (ordering.removePrefix("-")) {
-            "title" -> "Название"
-            "album" -> "Альбом"
-            "added" -> "Добавлено"
-            "own" -> "Свой порядок"
-            else -> if (resources.configuration.screenWidthDp<400) "Артист" else "Исполнитель"
+            "title" -> ui(R.string.p_title)
+            "album" -> ui(R.string.p_album)
+            "added" -> ui(R.string.p_added)
+            "own" -> ui(R.string.p_custom_order)
+            else -> if (resources.configuration.screenWidthDp<400) ui(R.string.p_artist) else ui(R.string.p_artist_label)
         }
         if (lists.text!=heading || lists.tag!=listening) {
             lists.text=heading
             lists.tag=listening
-            lists.contentDescription="Сортировка. $heading"
+            lists.contentDescription=ui(R.string.p_sort_by, heading)
         }
     }
 
@@ -924,7 +927,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         val current = if (list >= 0) player.listSort else player.librarySort
         val by = current.removePrefix("-")
         val keys=listOf("title","artist","album","added","own")
-        val labels=listOf("Название","Исполнитель","Альбом","Дата добавления","Свой порядок")
+        val labels=listOf(ui(R.string.p_title),ui(R.string.p_artist_label),ui(R.string.p_album),ui(R.string.p_date_added),ui(R.string.p_custom_order))
         look?.menu(lists,labels,keys.indexOf(by)) { i ->
             if (keys[i]!=by) player.collection("sort",list,0,keys[i])
         }
@@ -936,17 +939,17 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         val chosen=items.getOrNull(row)
         val field = EditText(this).apply {
             look?.inputField(this)
-            hint = "Название"
+            hint = ui(R.string.p_title)
             setSingleLine()
             if (op == "rename") setText(playlists[list].name)
         }
-        panelDialog(this,look).setTitle(if (op == "rename") "Переименовать" else "Новый плейлист")
+        panelDialog(this,look).setTitle(if (op == "rename") ui(R.string.p_rename) else ui(R.string.p_new_playlist))
             .setView(FrameLayout(this).apply {
                 setPadding(16.dp,8.dp,16.dp,8.dp)
                 addView(field,-1,-2)
-            }).setPositiveButton("Сохранить") { _, _ ->
+            }).setPositiveButton(ui(R.string.p_save)) { _, _ ->
                 if (row>=0 && items.getOrNull(row)!==chosen) {
-                    Toast.makeText(this,"Библиотека изменилась. Выбери трек ещё раз",Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this,ui(R.string.p_library_changed),Toast.LENGTH_SHORT).show()
                     return@setPositiveButton
                 }
                 player.collection(op, list, row, field.text.toString()) {
@@ -954,7 +957,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
                         if (created!=null) created() else show(list = player.playlists.lastIndex)
                     }
                 }
-            }.setNegativeButton("Отмена", null).show()
+            }.setNegativeButton(ui(R.string.p_cancel), null).show()
     }
 
     private fun manageList() {
@@ -965,10 +968,11 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         fun option(text: String, run: () -> Unit) {
             actions[text]=run
         }
-        option("Добавить треки…") { show(list = index, add = true) }
+        option(ui(R.string.p_add_tracks_action)) { show(list = index, add = true) }
+        option(ui(R.string.p_export_m3u_m3u8)) { selectCollection(false, list.name) }
         if (index > 0) {
-            option("Переименовать…") { promptList("rename") }
-            option("Выбрать обложку…") {
+            option(ui(R.string.p_rename_action)) { promptList("rename") }
+            option(ui(R.string.p_choose_cover)) {
                 picked = { uri ->
                     picked = null
                     java.util.concurrent.ForkJoinPool.commonPool().execute {
@@ -985,15 +989,15 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
                 }
                 choosePicture { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
             }
-            if (list.cover != null) option("Вернуть коллаж") { player.collection("cover", index) }
-            option("Удалить плейлист…") {
-                panelDialog(this,look).setTitle("Удалить «${list.name}»?")
-                    .setMessage("Файлы останутся в библиотеке")
-                    .setPositiveButton("Удалить") { _, _ ->
+            if (list.cover != null) option(ui(R.string.p_restore_collage)) { player.collection("cover", index) }
+            option(ui(R.string.p_delete_playlist)) {
+                panelDialog(this,look).setTitle(ui(R.string.p_delete_playlist_confirm, list.name))
+                    .setMessage(ui(R.string.p_files_will_stay_in_your_library))
+                    .setPositiveButton(ui(R.string.p_delete)) { _, _ ->
                         if (playlists.getOrNull(index) === list) player.collection("delete", index) {
                             if (!isDestroyed) show()
                         }
-                    }.setNegativeButton("Отмена", null).show()
+                    }.setNegativeButton(ui(R.string.p_cancel), null).show()
             }
         }
         look?.menu(manage,actions.keys.toList(),end=true,destructive=if (index>0) actions.size-1 else -1) { actions.values.elementAt(it)() }
@@ -1006,18 +1010,13 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
 
     private fun trackSummary(ids:IntArray, first:Int=0):String {
         val count=ids.size-first
-        val tracks=when {
-            count%100 in 11..14 -> "треков"
-            count%10==1 -> "трек"
-            count%10 in 2..4 -> "трека"
-            else -> "треков"
-        }
-        if (count==0) return "0 $tracks"
+        val tracks=Ui.resources.getQuantityString(R.plurals.track_count, count, count)
+        if (count==0) return tracks
         var seconds=0L
         for (i in first until ids.size) seconds+=items.getOrNull(ids[i])?.seconds ?: 0
         val minutes=(seconds+30)/60
-        val time=if (minutes>=60) "${minutes/60} ч ${minutes%60} мин" else "$minutes мин"
-        return "$count $tracks · ${time.replace(' ','\u00a0')}"
+        val time=if (minutes>=60) ui(R.string.p_time_h_min, minutes/60, minutes%60) else ui(R.string.p_time_min, minutes)
+        return "$tracks · ${time.replace(' ','\u00a0')}"
     }
 
     private fun playlistRow(position:Int, old:View?, theme:Look):LinearLayout {
@@ -1052,7 +1051,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         val summary=labels.getChildAt(1) as TextView
         val entry=if (position>0) playlists[position] else null
         row.tag=entry
-        text.text=entry?.name ?: "Новый плейлист"
+        text.text=entry?.name ?: ui(R.string.p_new_playlist)
         summary.visibility=if (entry==null) View.GONE else View.VISIBLE
         if (entry!=null && summary.tag!==entry) {
             summary.text=trackSummary(entry.tracks)
@@ -1139,12 +1138,12 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             setPadding(8.dp,0,4.dp,0)
         }
         val mix=GlyphButton(this,R.drawable.panel_shuffle).apply {
-            contentDescription="Перемешать следующие"
+            contentDescription=ui(R.string.p_shuffle_upcoming_tracks)
             palette(theme)
             setOnClickListener { service?.send(Action.SHUFFLE_UPCOMING) }
         }
         rest.addView(TextView(this).apply {
-            text="ДАЛЬШЕ"
+            text=ui(R.string.p_up_next)
             setTextColor(theme.text)
             textSize=12f
             alpha=.6f
@@ -1202,7 +1201,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
                 val remove=tile.getChildAt(tile.childCount-1) as GlyphButton
                 val favorite=drawerTab==1
                 remove.symbol=if (favorite) R.drawable.panel_heart_full else R.drawable.panel_close
-                remove.contentDescription=if (favorite) "Убрать из избранного" else "Убрать из очереди"
+                remove.contentDescription=if (favorite) ui(R.string.p_remove_from_favorites) else ui(R.string.p_remove_from_queue)
                 remove.isFocusable=false
                 remove.setOnClickListener {
                     if (position in 0 until count && getItem(position)==id && favorite==(drawerTab==1)) {
@@ -1226,8 +1225,8 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             first=if (inQueue) order.indexOf(selected)+1 else 0
             val count=data.count
             empty.text=when (drawerTab) {
-                1 -> "Отметь трек сердечком"
-                0 -> if (!inQueue) "Очередь пуста" else ""
+                1 -> ui(R.string.p_favorites_hint)
+                0 -> if (!inQueue) ui(R.string.p_the_queue_is_empty) else ""
                 else -> ""
             }
             empty.alpha=.7f
@@ -1241,19 +1240,19 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             if (inQueue) {
                 val state=service?.state
                 val origin=when(val index=state?.source ?: -1) {
-                    -2 -> "библиотеки"
-                    -1 -> "очереди"
-                    0 -> "избранного"
-                    else -> playlists.getOrNull(index)?.name?.let { "плейлиста «$it»" } ?: "очереди"
+                    -2 -> ui(R.string.p_source_library)
+                    -1 -> ui(R.string.p_source_queue)
+                    0 -> ui(R.string.p_source_favorites)
+                    else -> playlists.getOrNull(index)?.name?.let { ui(R.string.p_source_playlist, it) } ?: ui(R.string.p_source_queue)
                 }
-                title.text="Играет из: $origin".uppercase()
+                title.text=ui(R.string.p_playing_from, origin).uppercase()
                 bindTile(now,selected,0)
                 progress.max=(state?.duration?.toInt() ?: 1).coerceAtLeast(1)
                 progress.progress=state?.position?.toInt() ?: 0
                 remaining.text=trackSummary(order,first)
                 mix.visibility=if (count>1) View.VISIBLE else View.GONE
-            } else title.text=if (drawerTab==1) "Открыть избранное  ·  $count   ›"
-                else "Сохранить очередь как плейлист…"
+            } else title.text=if (drawerTab==1) ui(R.string.p_open_favorites, count)
+                else ui(R.string.p_save_queue_as_playlist)
             data.notifyDataSetChanged()
         }
         title.setOnClickListener {
@@ -1302,7 +1301,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             val to=drawerTab+direction
             if (to in 0..2) tab(to) else if (to<0) dialog.dismiss()
         }
-        listOf("Очередь","Избранное","Плейлисты").forEachIndexed { i,name ->
+        listOf(ui(R.string.p_queue),ui(R.string.favorite_name),ui(R.string.p_playlists)).forEachIndexed { i,name ->
             tabs.addView(TextView(this).apply {
                 text=name
                 textSize=12f
@@ -1352,14 +1351,19 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
     private fun listMenu() {
         val player = service ?: return
         val availableLists=player.playlists
-        val labels=mutableListOf("Библиотека · $available","Очередь · "+order.size)
-        availableLists.mapTo(labels) { "${it.name} · ${it.tracks.size}" }
+        val labels=mutableListOf(ui(R.string.p_library_count, available),ui(R.string.p_queue_count, order.size))
+        availableLists.mapIndexedTo(labels) { index, entry ->
+            val title=if (index==0) ui(R.string.favorite_name) else entry.name
+            "$title · ${entry.tracks.size}"
+        }
         val selected=if (showingQueue) 1 else if (listIndex<0) 0 else listIndex+2
+        labels.add(ui(R.string.p_import_m3u_m3u8))
         look?.menu(source,labels,selected) { index ->
             when (index) {
                 selected -> Unit
                 0 -> show()
                 1 -> show(showQueue=true)
+                labels.lastIndex -> selectCollection(true, "")
                 else -> {
                     val name=availableLists[index-2].name
                     val at=player.playlists.indexOfFirst { it.name==name }
@@ -1370,31 +1374,32 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
     }
 
     private fun collectionOptions(player: Playback, option: (String, String, Int, () -> Unit) -> Unit) {
-        if (player.shared) option("Резервные копии…", "коллекция списки документы android", R.drawable.panel_box) {
+        if (player.shared) option(ui(R.string.p_backups), ui(R.string.p_backup_keywords), R.drawable.panel_box) {
             player.copySettings { flags ->
                 if (service === player && !isFinishing && !isDestroyed) {
                     val checked = booleanArrayOf(flags and 1 != 0, flags and 2 != 0)
-                    panelDialog(this,look).setTitle("Копии коллекции и списков")
-                        .setMultiChoiceItems(arrayOf("В «Документах»", "В системной копии Android"), checked) { _, i, on ->
+                    panelDialog(this,look).setTitle(ui(R.string.p_collection_and_playlist_backups))
+                        .setMultiChoiceItems(arrayOf(ui(R.string.p_in_documents), ui(R.string.p_in_the_android_system_backup)), checked) { _, i, on ->
                             checked[i] = on
                         }
-                        .setPositiveButton("Сохранить") { _, _ ->
+                        .setPositiveButton(ui(R.string.p_save)) { _, _ ->
                             player.setCopies((if (checked[0]) 1 else 0) + (if (checked[1]) 2 else 0))
                         }
-                        .setNegativeButton("Отмена", null).show()
+                        .setNegativeButton(ui(R.string.p_cancel), null).show()
                 }
             }
         }
-        option("Импортировать коллекцию…", "списки плейлисты избранное темы", R.drawable.panel_download) { selectCollection(true) }
-        option("Экспортировать коллекцию…", "списки плейлисты избранное темы", R.drawable.panel_arrow_up) { selectCollection(false) }
-        option("Сезонные напоминания…", "уведомления праздники", R.drawable.panel_bell) {
+        option(ui(R.string.p_import_m3u_m3u8), ui(R.string.p_playlists_m3u_m3u8), R.drawable.panel_download) { selectCollection(true, "") }
+        option(ui(R.string.p_import_collection), ui(R.string.p_collection_keywords), R.drawable.panel_download) { selectCollection(true) }
+        option(ui(R.string.p_export_collection), ui(R.string.p_collection_keywords), R.drawable.panel_arrow_up) { selectCollection(false) }
+        option(ui(R.string.p_seasonal_reminders), ui(R.string.p_notifications_holidays), R.drawable.panel_bell) {
             val allowed = SeasonNote.allowed(this)
             val active = player.reminders && allowed
-            val dialog = panelDialog(this,look).setTitle("Сезонные напоминания")
-                .setMessage("В первый день праздника придёт уведомление, если тема ещё не собрана.")
-                .setNegativeButton("Отмена", null)
-            if (player.reminders) dialog.setNeutralButton("Отключить") { _, _ -> player.setReminders(false) }
-            if (!active) dialog.setPositiveButton(if (player.reminders) "Разрешить уведомления" else "Включить") { _, _ ->
+            val dialog = panelDialog(this,look).setTitle(ui(R.string.p_seasonal_reminders_label))
+                .setMessage(ui(R.string.p_reminder_hint))
+                .setNegativeButton(ui(R.string.p_cancel), null)
+            if (player.reminders) dialog.setNeutralButton(ui(R.string.p_disable)) { _, _ -> player.setReminders(false) }
+            if (!active) dialog.setPositiveButton(if (player.reminders) ui(R.string.p_allow_notifications) else ui(R.string.p_enable)) { _, _ ->
                 if (!player.reminders) player.setReminders(true)
                 if (Build.VERSION.SDK_INT >= 33 && !granted(permission.POST_NOTIFICATIONS)) {
                     requestPermissions(arrayOf(permission.POST_NOTIFICATIONS), 7)
@@ -1433,7 +1438,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
                 }
                 label.setCompoundDrawables(null,null,tick,null)
                 if (android.os.Build.VERSION.SDK_INT>=30)
-                    row.stateDescription=if (position==0) null else if (checked) "Выбран" else "Не выбран"
+                    row.stateDescription=if (position==0) null else if (checked) ui(R.string.p_selected) else ui(R.string.p_not_selected)
                 return row
             }
         }
@@ -1442,7 +1447,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         dialog.listView.setOnItemClickListener { _,row,at,_ ->
             if (service!==player || items.getOrNull(index)!==track) {
                 dialog.dismiss()
-                Toast.makeText(this,"Библиотека изменилась. Выбери трек ещё раз",Toast.LENGTH_SHORT).show()
+                Toast.makeText(this,ui(R.string.p_library_changed),Toast.LENGTH_SHORT).show()
             } else if (at==0) {
                 promptList("new_with_track",index) {
                     if (dialog.isShowing) data.notifyDataSetChanged()
@@ -1489,7 +1494,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             lines.addView(this)
         }
         if (picker) {
-            line("В ПЛЕЙЛИСТ",12f,false)
+            line(ui(R.string.p_add_to_playlist),12f,false)
             line(track.title,14f,true)
         } else {
             line(track.title,16f,true)
@@ -1513,7 +1518,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
                 if (items.getOrNull(index) === track) service?.send(action, index.toLong())
             }
         }
-        actions["Изменить трек"] = {
+        actions[ui(R.string.p_edit_track)] = {
             service?.edit(track) { snapshot ->
                 if (!isFinishing && !isDestroyed) editTrack(track, snapshot)
             }
@@ -1523,29 +1528,29 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         }
         if (index < available && playlists.isNotEmpty()) {
             val favorite = index in playlists[0].tracks
-            actions[if (favorite) "Убрать из избранного" else "В избранное"] = { membership(0, !favorite) }
+            actions[if (favorite) ui(R.string.p_remove_from_favorites) else ui(R.string.p_add_to_favorites)] = { membership(0, !favorite) }
             if (listIndex > 0 && playlists.getOrNull(listIndex)?.tracks?.contains(index)==true) {
                 val list = listIndex
-                actions["Убрать из плейлиста"] = { membership(list, false) }
+                actions[ui(R.string.p_remove_from_playlist)] = { membership(list, false) }
             }
-            actions["Добавить в плейлист"] = { choosePlaylists(index,track) }
+            actions[ui(R.string.p_add_to_playlist_label)] = { choosePlaylists(index,track) }
         }
-        if (index==selected) actions["Показать очередь"] = { drawerTab=0; openDrawer() }
+        if (index==selected) actions[ui(R.string.p_show_queue)] = { drawerTab=0; openDrawer() }
         else {
-            actions["Очередь"] = {}
-            item("Играть следующим", Action.PLAY_NEXT)
-            item("В конец очереди", Action.ADD_TO_END)
-            if (index in order) item("Убрать из очереди", Action.REMOVE)
+            actions[ui(R.string.p_queue)] = {}
+            item(ui(R.string.p_play_next), Action.PLAY_NEXT)
+            item(ui(R.string.p_add_to_end_of_queue), Action.ADD_TO_END)
+            if (index in order) item(ui(R.string.p_remove_from_queue), Action.REMOVE)
         }
         if (service?.showShops == true) {
-            actions["Где поддержать исполнителя"] = {
+            actions[ui(R.string.p_support_the_artist)] = {
                 service?.let { player ->
                     catalog = Catalog(this, player,look).also { it.search(track.artist, track.title) }
                 }
             }
         }
         if (service?.shared == true) {
-            actions["Удалить файл…"] = {
+            actions[ui(R.string.p_delete_file)] = {
                 service?.let { player ->
                     player.edit(track, fileOnly = true) { snapshot ->
                         if (!isFinishing && !isDestroyed) removeFile(player, JSONObject(snapshot))
@@ -1556,20 +1561,20 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         val labels = actions.keys.toTypedArray()
         val theme=look ?: return
         val title=trackHeader(index,track,theme,false)
-        val favorite=labels.firstOrNull { it.endsWith("избранного") || it=="В избранное" }
+        val favorite=labels.firstOrNull { it==ui(R.string.p_remove_from_favorites) || it==ui(R.string.p_add_to_favorites) }
         var queueOpen=false
         val options=labels.filter { it!=favorite }.toMutableList()
         val choices=object:ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,options) {
             override fun getView(position:Int,recycled:View?,parent:ViewGroup):View {
                 val row=super.getView(position,recycled,parent) as TextView
                 val symbol=when (options[position]) {
-                    "Изменить трек" -> R.drawable.panel_edit
-                    "Добавить в плейлист" -> R.drawable.panel_playlist_add
-                    "Очередь","Показать очередь" -> R.drawable.panel_playlist
-                    "Играть следующим" -> R.drawable.panel_play_next
-                    "В конец очереди" -> R.drawable.panel_play_last
-                    "Где поддержать исполнителя" -> R.drawable.panel_store
-                    "Удалить файл…" -> R.drawable.panel_trash
+                    ui(R.string.p_edit_track) -> R.drawable.panel_edit
+                    ui(R.string.p_add_to_playlist_label) -> R.drawable.panel_playlist_add
+                    ui(R.string.p_queue),ui(R.string.p_show_queue) -> R.drawable.panel_playlist
+                    ui(R.string.p_play_next) -> R.drawable.panel_play_next
+                    ui(R.string.p_add_to_end_of_queue) -> R.drawable.panel_play_last
+                    ui(R.string.p_support_the_artist) -> R.drawable.panel_store
+                    ui(R.string.p_delete_file) -> R.drawable.panel_trash
                     else -> R.drawable.panel_minus_circle
                 }
                 val color=if (symbol==R.drawable.panel_trash) theme.danger else theme.text
@@ -1578,7 +1583,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
                     setTint(if (symbol==R.drawable.panel_trash) theme.danger else theme.secondary)
                 }
                 row.setTextColor(color)
-                val toggle=options[position]=="Очередь"
+                val toggle=options[position]==ui(R.string.p_queue)
                 val arrow=if (!toggle) null else android.graphics.drawable.RotateDrawable().apply {
                     drawable=getDrawable(R.drawable.panel_chevron)?.mutate()?.apply { setTint(color); alpha=170 }
                     fromDegrees=if (queueOpen) 270f else 90f
@@ -1587,7 +1592,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
                     setBounds(0,0,16.dp,16.dp)
                 }
                 if (android.os.Build.VERSION.SDK_INT>=30)
-                    row.stateDescription=if (!toggle) null else if (queueOpen) "Развёрнуто" else "Свёрнуто"
+                    row.stateDescription=if (!toggle) null else if (queueOpen) ui(R.string.p_expanded) else ui(R.string.p_collapsed)
                 row.setCompoundDrawables(icon?.let(theme::feedback),null,arrow,null)
                 row.compoundDrawablePadding=12.dp
                 row.textSize=14f
@@ -1607,14 +1612,14 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
                         setLayerInset(0,16.dp,6.dp,16.dp,6.dp)
                     }
                 } else row.foreground=null
-                if (options[position]=="Изменить трек") row.text="Изменить трек…"
-                if (options[position]=="Добавить в плейлист") row.text="В плейлист…"
+                if (options[position]==ui(R.string.p_edit_track)) row.text=ui(R.string.p_edit_track_action)
+                if (options[position]==ui(R.string.p_add_to_playlist_label)) row.text=ui(R.string.p_add_to_playlist_action)
                 return row
             }
         }
         val sheet=trackSheet(title,choices,theme)
         if (favorite!=null) {
-            val icon=if (favorite=="В избранное") R.drawable.panel_heart else R.drawable.panel_heart_full
+            val icon=if (favorite==ui(R.string.p_add_to_favorites)) R.drawable.panel_heart else R.drawable.panel_heart_full
             glyph(title,icon,favorite) {
                 sheet.dismiss()
                 actions[favorite]?.invoke()
@@ -1622,7 +1627,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         }
         sheet.listView.setOnItemClickListener { _,_,i,_ ->
             val key=options[i]
-            if (key=="Очередь") {
+            if (key==ui(R.string.p_queue)) {
                 queueOpen=!queueOpen
                 if (queueOpen) options.addAll(i+1,commands.keys) else options.removeAll(commands.keys)
                 choices.notifyDataSetChanged()
@@ -1707,7 +1712,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
                     if (!player.usesMediaStore) {
                         val file = java.io.File(path)
                         Native.mediaTarget(path, row.getJSONObject("stamp").toString(), file.nameWithoutExtension)
-                        check(file.delete()) { "Не удалось удалить файл" }
+                        check(file.delete()) { ui(R.string.p_couldnt_delete_the_file) }
                     }
                     JSONObject().put("removed", path).put("moved", JSONObject())
                         .put("errors", JSONArray()).toString()
@@ -1723,17 +1728,17 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             }
         }
         val permanent = !player.usesMediaStore || player.eraseNow
-        panelDialog(this,look).setTitle(if (permanent) "Удалить файл навсегда?" else "Переместить файл в корзину?")
+        panelDialog(this,look).setTitle(if (permanent) ui(R.string.p_delete_this_file_permanently) else ui(R.string.p_move_this_file_to_the_trash))
             .setMessage(java.io.File(path).name)
-            .setPositiveButton(if (permanent) "Удалить навсегда" else "В корзину") { _, _ ->
+            .setPositiveButton(if (permanent) ui(R.string.p_delete_permanently) else ui(R.string.p_move_to_trash)) { _, _ ->
                 if (service === player) remove(if (permanent) MediaAction.DELETE else MediaAction.TRASH)
-            }.setNegativeButton("Отмена", null).show()
+            }.setNegativeButton(ui(R.string.p_cancel), null).show()
     }
 
     private fun authorize(player: Playback, rows: List<JSONObject>, operation: MediaAction = MediaAction.WRITE,
                           done: (String?) -> Unit) {
-        if (answer != null) return done("Дождись ответа системы")
-        answer = { granted -> done(if (granted) null else "Изменения отменены") }
+        if (answer != null) return done(ui(R.string.p_wait_for_the_system_to_respond))
+        answer = { granted -> done(if (granted) null else ui(R.string.p_changes_canceled)) }
         player.request(rows, operation) { ask, problem ->
             if (isDestroyed || isFinishing) return@request
             try {
@@ -1751,6 +1756,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
     }
 
     private var collection: Pair<android.net.Uri, Boolean>? = null
+    private var playlistFile: String? = null
     private var journalUri: android.net.Uri? = null
     private var openAudio: android.net.Uri? = null
 
@@ -1762,15 +1768,26 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         }
     }
 
-    private fun selectCollection(importing: Boolean): Boolean {
+    private fun selectCollection(importing: Boolean, playlist: String? = null): Boolean {
+        playlistFile = playlist
         val intent = Intent(if (importing) Intent.ACTION_OPEN_DOCUMENT else Intent.ACTION_CREATE_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
-        intent.type = if (importing) "*/*" else "application/octet-stream"
-        if (!importing) intent.putExtra(Intent.EXTRA_TITLE, collectionName)
+        // Иначе DocumentsUI при совпадении имён ставит номер после расширения.
+        intent.type = when {
+            importing -> "*/*"
+            playlist != null -> android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension("m3u8")
+                ?: "audio/x-mpegurl"
+            else -> "application/octet-stream"
+        }
+        if (!importing) intent.putExtra(Intent.EXTRA_TITLE,
+            playlist?.let { (if (listIndex==0) ui(R.string.favorite_name) else it).replace('/', '_').replace(92.toChar(), '_') + ".m3u8" } ?: ui(R.string.file_collection))
         try {
-            startActivityForResult(intent, if (importing) 4 else 5)
+            startActivityForResult(intent, when {
+                playlist != null -> if (importing) 8 else 9
+                else -> if (importing) 4 else 5
+            })
         } catch (e: ActivityNotFoundException) {
-            Toast.makeText(this, "Нет приложения для выбора файла", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, ui(R.string.p_no_file_picker_installed), Toast.LENGTH_LONG).show()
         }
         return true
     }
@@ -1782,7 +1799,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         try {
             startActivityForResult(intent, 7)
         } catch (e: ActivityNotFoundException) {
-            Toast.makeText(this, "Нет приложения для выбора файла", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, ui(R.string.p_no_file_picker_installed), Toast.LENGTH_LONG).show()
         }
     }
 
@@ -1795,7 +1812,9 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         }
         collection?.let { (uri, importing) ->
             collection = null
-            if (player.state != null) player.transfer(uri, importing)
+            val target = playlistFile
+            playlistFile = null
+            if (player.state != null) player.transfer(uri, importing, target)
             else Toast.makeText(this, player.error, Toast.LENGTH_LONG).show()
         }
         journalUri?.let { uri ->
@@ -1804,9 +1823,9 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
                 if (!isFinishing && !isDestroyed) {
                     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri)
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    try { startActivity(Intent.createChooser(send, "Поделиться журналом")) }
+                    try { startActivity(Intent.createChooser(send, ui(R.string.p_share_log))) }
                     catch (_: ActivityNotFoundException) {
-                        Toast.makeText(this, "Журнал сохранён. Некуда отправить файл", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this, ui(R.string.p_log_share_unavailable), Toast.LENGTH_LONG).show()
                     }
                 }
             }
@@ -1816,13 +1835,19 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
     @Deprecated("Системный выбор обложки и подтверждение записи")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode in 4..6 && resultCode == RESULT_OK) {
+        if ((requestCode in 4..6 || requestCode in 8..9) && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
             if (uri.scheme != ContentResolver.SCHEME_CONTENT) {
-                Toast.makeText(this, "Файл недоступен", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, ui(R.string.p_file_unavailable), Toast.LENGTH_LONG).show()
                 return
             }
-            if (requestCode == 6) journalUri = uri else collection = uri to (requestCode == 4)
+            if (requestCode == 6) journalUri = uri else {
+                if (requestCode in 8..9 && playlistFile == null) {
+                    Toast.makeText(this, ui(R.string.p_select_the_playlist_again), Toast.LENGTH_LONG).show()
+                    return
+                }
+                collection = uri to (requestCode == 4 || requestCode == 8)
+            }
             transferIfReady()
         }
         if (requestCode == 2) {
@@ -1842,12 +1867,12 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             .addCategory(Intent.CATEGORY_OPENABLE)
             .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/jpeg", "image/png", "image/webp"))
         try { startActivityForResult(intent, 1) }
-        catch (_: ActivityNotFoundException) { error("Нет приложения для выбора обложки") }
+        catch (_: ActivityNotFoundException) { error(ui(R.string.p_no_image_picker_installed)) }
     }
 
     private fun readPicture(uri: android.net.Uri): ByteArray {
-        require(uri.scheme == ContentResolver.SCHEME_CONTENT) { "Файл недоступен" }
-        val fd = contentResolver.openFileDescriptor(uri, "r") ?: error("Нет доступа к обложке")
+        require(uri.scheme == ContentResolver.SCHEME_CONTENT) { ui(R.string.p_file_unavailable) }
+        val fd = contentResolver.openFileDescriptor(uri, "r") ?: error(ui(R.string.p_cant_access_the_cover))
         return fd.use { Native.prepareCover(it.fd) }
     }
 
@@ -1868,7 +1893,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             minimumHeight=56.dp
             setPadding(0,0,0,8.dp)
         }
-        val close=glyph(top,R.drawable.panel_close,"Закрыть") { dialog.dismiss() }
+        val close=glyph(top,R.drawable.panel_close,ui(R.string.p_close)) { dialog.dismiss() }
         val captions=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
         captions.addView(TextView(this).apply {
             text=track.title
@@ -1877,10 +1902,10 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             ellipsize=TextUtils.TruncateAt.END
             setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD)
         })
-        captions.addView(TextView(this).apply { text="Изменить трек"; textSize=12f; alpha=.7f })
+        captions.addView(TextView(this).apply { text=ui(R.string.p_edit_track); textSize=12f; alpha=.7f })
         top.addView(captions,LinearLayout.LayoutParams(0,-2,1f).apply { marginEnd=8.dp })
         val save=Button(this).apply {
-            text="Сохранить"
+            text=ui(R.string.p_save)
             isAllCaps=false
             textSize=13f
         }
@@ -1890,7 +1915,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         root.addView(switch,-1,40.dp)
         val scroll=ScrollView(this)
         val body=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
-        val pages=listOf("Теги","Файл").mapIndexed { i,name ->
+        val pages=listOf(ui(R.string.p_tags),ui(R.string.p_file)).mapIndexed { i,name ->
             val part=LinearLayout(this).apply {
                 orientation=LinearLayout.VERTICAL
                 setPadding(4.dp,16.dp,4.dp,12.dp)
@@ -1968,7 +1993,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             }
             return field
         }
-        val fields = listOf("Название", "Исполнитель", "Альбом", "Год").mapIndexed { i, caption ->
+        val fields = listOf(ui(R.string.p_title), ui(R.string.p_artist_label), ui(R.string.p_album), ui(R.string.p_year)).mapIndexed { i, caption ->
             input(panel,caption,i==3).apply {
                 if (i==3) inputType=android.text.InputType.TYPE_CLASS_NUMBER
                 setText(original.getString(i))
@@ -1977,10 +2002,10 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         val file=java.io.File(tags.getString("path"))
         val row=pages[1]
         val suffix=if (file.extension.isEmpty()) "" else "."+file.extension
-        val stem=input(row,"Имя файла",suffix=suffix).apply { setText(file.nameWithoutExtension) }
+        val stem=input(row,ui(R.string.p_file_name),suffix=suffix).apply { setText(file.nameWithoutExtension) }
         val suggest = Button(this).apply {
             isAllCaps = false
-            text = "По тегам"
+            text = ui(R.string.p_from_tags)
             setOnClickListener {
                 stem.setText(Native.nameByTags(fields[1].text.toString(), fields[0].text.toString()))
             }
@@ -1999,10 +2024,10 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             })
             row.addView(line)
         }
-        file.parent?.let { fact("Папка",it.trimEnd('/')+"/") }
-        fact("Формат",file.extension.uppercase())
-        fact("Размер",tags.getString("size_label"))
-        if (track.seconds>0) fact("Длительность",clock(track.seconds))
+        file.parent?.let { fact(ui(R.string.p_folder),it.trimEnd('/')+"/") }
+        fact(ui(R.string.p_format),file.extension.uppercase())
+        fact(ui(R.string.p_size),tags.getString("size_label"))
+        if (track.seconds>0) fact(ui(R.string.p_duration),clock(track.seconds))
         val problem = TextView(this).also {
             it.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             it.visibility=View.GONE
@@ -2020,9 +2045,9 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         }
         dialog.show()
         var jpeg: ByteArray? = null
-        button(buttons, "Выбрать обложку…") {
+        button(buttons, ui(R.string.p_choose_cover)) {
             choosePicture { problem.text = it }
-        }.contentDescription = "Выбрать обложку"
+        }.contentDescription = ui(R.string.p_choose_cover_label)
         fun display(bytes: ByteArray?) {
             jpeg = bytes
             buttons.getChildAt(1).visibility=if (bytes==null && embedded || bytes!=null && bytes.isNotEmpty()) View.VISIBLE else View.GONE
@@ -2038,9 +2063,9 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
                     BitmapFactory.Options().apply { inSampleSize = 2 }))
             }
         }
-        val remove = button(buttons, "Убрать обложку") { display(if (embedded) ByteArray(0) else null) }
-        remove.contentDescription = "Убрать обложку"
-        button(buttons, "Вернуть обложку") { display(null) }.contentDescription = "Вернуть обложку"
+        val remove = button(buttons, ui(R.string.p_remove_cover)) { display(if (embedded) ByteArray(0) else null) }
+        remove.contentDescription = ui(R.string.p_remove_cover)
+        button(buttons, ui(R.string.p_restore_cover)) { display(null) }.contentDescription = ui(R.string.p_restore_cover)
         for (i in 0 until buttons.childCount) {
             val b=buttons.getChildAt(i) as Button
             b.layoutParams=LinearLayout.LayoutParams(-1,-2)
@@ -2056,7 +2081,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         val search = Button(this).apply {
             isAllCaps = false
             isEnabled = sources != null
-            text = if (sources == null) "Интернет отключён в настройках" else "Найти оригинал в каталогах"
+            text = if (sources == null) ui(R.string.p_internet_access_is_off_in_settings) else ui(R.string.p_find_original_in_catalogs)
             setOnClickListener {
                 val player = service ?: return@setOnClickListener
                 val artist = fields[1].text.toString().trim()
@@ -2069,7 +2094,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         }
         if (sources!=null) panel.addView(TextView(this).apply {
             setPadding(0,8.dp,0,0)
-            text="$sources · название, альбом, год и обложка"
+            text=ui(R.string.p_catalog_hint, sources)
             textSize=12f
             alpha=.7f
         })
@@ -2129,7 +2154,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         save.setOnClickListener {
             val player = service ?: return@setOnClickListener
             busy(true)
-            problem.text = "Сохранение…"
+            problem.text = ui(R.string.p_saving)
             val (title, artist, album, year) = fields.map { it.text.toString() }
             val name = stem.text.toString()
             if (jpeg == null && name == file.nameWithoutExtension &&
@@ -2159,9 +2184,9 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
     private fun renameFiles(player: Playback) {
         player.renamePlan { snapshot, captions, selected ->
             if (isFinishing || isDestroyed) return@renamePlan
-            val builder = panelDialog(this,look).setTitle("Назвать файлы по тегам")
+            val builder = panelDialog(this,look).setTitle(ui(R.string.p_rename_files_from_tags))
             if (captions.isEmpty()) {
-                builder.setMessage("Нет файлов для переименования").setPositiveButton("Закрыть", null).show()
+                builder.setMessage(ui(R.string.p_no_files_to_rename)).setPositiveButton(ui(R.string.p_close), null).show()
                 return@renamePlan
             }
             val choices = object : BaseAdapter() {
@@ -2187,13 +2212,13 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
                     return row
                 }
             }
-            val dialog = builder.setAdapter(choices, null).setNegativeButton("Отмена", null)
-                .setPositiveButton("Переименовать", null).show()
+            val dialog = builder.setAdapter(choices, null).setNegativeButton(ui(R.string.p_cancel), null)
+                .setPositiveButton(ui(R.string.p_rename), null).show()
             val apply = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
             var count = selected.count { it > 0 }
             fun update() {
                 apply.isEnabled = count > 0
-                apply.text = "Применить · $count"
+                apply.text = ui(R.string.p_apply_count, count)
             }
             update()
             dialog.listView.apply {
@@ -2210,10 +2235,10 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
                 dialog.dismiss()
                 fun report(total: Int, error: String?) {
                     if (isFinishing || isDestroyed) return
-                    val result = "Переименовано: $total"
+                    val result = ui(R.string.p_files_renamed, total)
                     if (error == null) Toast.makeText(this, result, Toast.LENGTH_SHORT).show()
                     else panelDialog(this,look).setTitle(result).setMessage(error)
-                        .setPositiveButton("Закрыть", null).show()
+                        .setPositiveButton(ui(R.string.p_close), null).show()
                 }
                 if (!player.usesMediaStore) player.saveFiles({ Native.rename(snapshot, selected) }, done=::report)
                 else {
@@ -2238,21 +2263,21 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             text = caption
             panel.addView(this)
         }
-        val online = check("Доступ к интернету").apply { settingIcon(R.drawable.panel_globe) }
+        val online = check(ui(R.string.p_internet_access)).apply { settingIcon(R.drawable.panel_globe) }
         online.isChecked = data.getBoolean("online")
-        panel.addView(TextView(this).apply { text = "HTTP-прокси · адрес:порт"; settingIcon(R.drawable.panel_tune); setPadding(0,8.dp,0,0) })
+        panel.addView(TextView(this).apply { text = ui(R.string.p_http_proxy_host_port); settingIcon(R.drawable.panel_tune); setPadding(0,8.dp,0,0) })
         val proxy = EditText(this).apply {
             look?.inputField(this)
-            contentDescription = "HTTP-прокси"
-            hint = "Без прокси"
+            contentDescription = ui(R.string.p_http_proxy)
+            hint = ui(R.string.p_no_proxy)
             setSingleLine()
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
             setText(data.getString("proxy"))
             panel.addView(this,LinearLayout.LayoutParams(-1,-2).apply { setMargins(30.dp,8.dp,0,8.dp) })
         }
-        val search = check("Поиск в Apple Music").apply { settingIcon(R.drawable.panel_globe_search) }
-        panel.settingHint("Для поиска передаются исполнитель и название")
-        val buy = check("Показывать, где купить трек").apply { settingIcon(R.drawable.panel_store) }
+        val search = check(ui(R.string.p_search_apple_music)).apply { settingIcon(R.drawable.panel_globe_search) }
+        panel.settingHint(ui(R.string.p_search_hint))
+        val buy = check(ui(R.string.p_show_where_to_buy_the_track)).apply { settingIcon(R.drawable.panel_store) }
         var apple = data.getBoolean("apple")
         var shops = data.getBoolean("shops")
         search.setOnClickListener { apple = search.isChecked }
@@ -2269,7 +2294,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         online.setOnClickListener { update() }
         val save=Button(this).apply {
             isAllCaps=false
-            text="Сохранить"
+            text=ui(R.string.p_save)
             tag="panelAction"
             panel.addView(this,LinearLayout.LayoutParams(-2,-2).apply { gravity=Gravity.END })
         }
@@ -2307,14 +2332,14 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         renderUpdate?.invoke(data)
         if (news == null) return
         val version = news.getString("version")
-        updateNotice.text = "Обновление $version"
+        updateNotice.text = ui(R.string.p_update, version)
         if (data.optBoolean("ring") && announced != version && updateDialog == null) {
             announced = version
             player.updateAction("shown")
-            panelDialog(this,look).setTitle("Вышло срочное обновление")
+            panelDialog(this,look).setTitle(ui(R.string.p_urgent_update_available))
                 .setMessage("$version\n${news.optString("notes")}")
-                .setPositiveButton("К обновлению") { _, _ -> showUpdates() }
-                .setNegativeButton("Позже", null).show()
+                .setPositiveButton(ui(R.string.p_view_update)) { _, _ -> showUpdates() }
+                .setNegativeButton(ui(R.string.p_later), null).show()
         }
     }
 
@@ -2326,7 +2351,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             setPadding(16.dp,0,16.dp,0)
         }
         val auto=android.widget.Switch(this).apply {
-            text="Проверять каждые 12–23 часа"
+            text=ui(R.string.p_check_every_12_23_hours)
             textSize=14f
             minHeight=48.dp
             setOnClickListener { player.updateAction(if (isChecked) "auto" else "manual") }
@@ -2346,12 +2371,12 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             setOnClickListener { run() }
             box.addView(this)
         }
-        val check=action("Проверить сейчас",R.drawable.panel_refresh) { player.updateAction("check") }
-        val releases=action("Выпуски на GitHub",R.drawable.panel_globe) {
+        val check=action(ui(R.string.p_check_now),R.drawable.panel_refresh) { player.updateAction("check") }
+        val releases=action(ui(R.string.p_github_releases),R.drawable.panel_globe) {
             if (player.updates != null) try {
                 startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/tomon-one/pereliv/releases")))
             } catch (_: ActivityNotFoundException) {
-                Toast.makeText(this, "Браузер не найден", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, ui(R.string.p_no_browser_found), Toast.LENGTH_SHORT).show()
             }
         }
         renderUpdate = { state ->
@@ -2363,23 +2388,24 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             val news = state.optJSONObject("news")
             val checked = state.optLong("checked", 0)
             status.text = buildString {
-                appendLine("Перелив ${state.getString("version")}")
-                if (news != null) appendLine("Доступна версия ${news.getString("version")}\n${news.optString("notes")}")
+                appendLine(ui(R.string.p_pereliv, state.getString("version")))
+                if (news != null) appendLine(ui(R.string.p_version_available, news.getString("version"), news.optString("notes")))
                 when {
-                    busy -> append("Проверка обновлений…")
-                    checked == 0L -> append("Проверки ещё не было")
-                    !state.getBoolean("reached") -> append(if (state.isNull("error")) "Проверка не удалась" else state.getString("error"))
+                    busy -> append(ui(R.string.p_checking_for_updates))
+                    checked == 0L -> append(ui(R.string.p_no_checks_yet))
+                    !state.getBoolean("reached") -> append(if (state.isNull("error")) ui(R.string.p_update_check_failed) else state.getString("error"))
                     else -> {
-                        if (news == null) appendLine("Обновлений нет")
-                        append("Проверено " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(checked * 1000)))
+                        if (news == null) appendLine(ui(R.string.p_up_to_date))
+                        val dates = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.DEFAULT, java.text.DateFormat.DEFAULT, Ui.locale)
+                        append(ui(R.string.p_last_checked, dates.format(java.util.Date(checked * 1000))))
                     }
                 }
             }
             releases.isEnabled = player.updates != null
             if (state.optBoolean("mark")) player.updateAction("seen")
         }
-        updateDialog = panelDialog(this,look).setTitle("Обновления")
-            .setView(ScrollView(this).apply { addView(box) }).setPositiveButton("Закрыть", null)
+        updateDialog = panelDialog(this,look).setTitle(ui(R.string.p_updates))
+            .setView(ScrollView(this).apply { addView(box) }).setPositiveButton(ui(R.string.p_close), null)
             .setOnDismissListener { renderUpdate = null; updateDialog = null }.show()
         renderUpdate?.invoke(data)
     }
@@ -2410,8 +2436,8 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             }
             fun display(n: Int) {
                 val time = value(n, ms)
-                val text = if (time % 1000 == 0) (time / 1000).toString() else (time / 1000.0).toString().replace('.', ',')
-                label.text = "$title · " + if (n == 0) "выкл." else "$text с"
+                val text = if (time % 1000 == 0) (time / 1000).toString() else java.text.NumberFormat.getInstance(Ui.locale).format(time / 1000.0)
+                label.text = "$title · " + if (n == 0) ui(R.string.p_off) else ui(R.string.p_time_s, text)
             }
             val bar = SettingSlider(this).apply {
                 max = if (ms % 1000 == 0) limit else limit + 1
@@ -2433,16 +2459,16 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             box.settingHint(description)
             return bar
         }
-        val blend = seconds("Перелив", "Конец трека звучит вместе с началом следующего", data[0], 12)
-        val back = seconds("Кнопка «Назад»", "После этого времени кнопка вернёт к началу трека", data[1], 10)
+        val blend = seconds(ui(R.string.p_crossfade), ui(R.string.p_crossfade_hint), data[0], 12)
+        val back = seconds(ui(R.string.p_previous_button), ui(R.string.p_previous_hint), data[1], 10)
         val level = android.widget.Switch(this).apply {
             settingIcon(R.drawable.panel_levels)
-            text = "Нормализация громкости"
+            text = ui(R.string.p_loudness_normalization)
             isChecked = data[2] != 0
             minHeight = 48.dp
         }
         box.addView(level)
-        box.settingHint("Тихие и громкие треки звучат примерно на одном уровне")
+        box.settingHint(ui(R.string.p_normalization_hint))
         save={
             if (service===player) player.setSound(value(blend.progress,data[0]),value(back.progress,data[1]),level.isChecked)
         }
@@ -2451,20 +2477,20 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
     }
 
     private fun about() {
-        panelDialog(this,look).setTitle("О программе")
-            .setMessage("Перелив · Блик 0.2.1\nСобрано задолго до рассвета\n\nGPL 3.0 или новее")
-            .setPositiveButton("Закрыть", null)
-            .setNegativeButton("Исходники") { _, _ ->
+        panelDialog(this,look).setTitle(ui(R.string.p_about))
+            .setMessage(ui(R.string.p_about_details))
+            .setPositiveButton(ui(R.string.p_close), null)
+            .setNegativeButton(ui(R.string.p_source_code)) { _, _ ->
                 try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/tomon-one/pereliv"))) }
                 catch (_: ActivityNotFoundException) {
-                    Toast.makeText(this, "Нет браузера", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, ui(R.string.p_no_browser_installed), Toast.LENGTH_LONG).show()
                 }
             }
-            .setNeutralButton("Лицензии") { _, _ ->
+            .setNeutralButton(ui(R.string.p_licenses)) { _, _ ->
                 val parts = Native.notices().split("\n\n" + "=".repeat(60) + "\n\n")
                 val titles = parts.map { it.substringBefore('\n') }.toTypedArray()
-                panelDialog(this,look).setTitle("Лицензии").setItems(titles) { _, i ->
-                    panelDialog(this,look).setMessage(parts[i]).setPositiveButton("Закрыть", null).show()
+                panelDialog(this,look).setTitle(ui(R.string.p_licenses)).setItems(titles) { _, i ->
+                    panelDialog(this,look).setMessage(parts[i]).setPositiveButton(ui(R.string.p_close), null).show()
                 }.show()
             }.show()
     }
@@ -2577,7 +2603,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
                 }
             }
             2 -> if (state != null) {
-                val sound=dialog.group(tab,"звук перелив переход между треками кнопка назад начало трека нормализация громкости")
+                val sound=dialog.group(tab,ui(R.string.p_sound_keywords))
                 dialog.whenShown(sound) {
                     player.soundSettings { if (design===dialog) soundControls(player,it,sound) }
                 }
@@ -2590,20 +2616,20 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
                     option(caption, checked=checked, symbol=symbol) { player.send(action) }
                 }
                 if (listIndex >= 0 && state.source != listIndex) {
-                    option("Продолжить из списка", symbol=R.drawable.panel_playlist) { player.send(Action.USE_LIST, list = listIndex) }
+                    option(ui(R.string.p_continue_from_list), symbol=R.drawable.panel_playlist) { player.send(Action.USE_LIST, list = listIndex) }
                 }
-                item("Вперемешку", Action.SHUFFLE, state.shuffled)
-                item("Перемешать следующие", Action.SHUFFLE_UPCOMING)
-                item("Без повтора", Action.REPEAT_OFF, state.repeat == 0)
-                item("Повторять все", Action.REPEAT_ALL, state.repeat == 1)
-                item("Повторять один", Action.REPEAT_ONE, state.repeat == 2)
+                item(ui(R.string.p_shuffle), Action.SHUFFLE, state.shuffled)
+                item(ui(R.string.p_shuffle_upcoming_tracks), Action.SHUFFLE_UPCOMING)
+                item(ui(R.string.p_repeat_off), Action.REPEAT_OFF, state.repeat == 0)
+                item(ui(R.string.p_repeat_all), Action.REPEAT_ALL, state.repeat == 1)
+                item(ui(R.string.p_repeat_one), Action.REPEAT_ONE, state.repeat == 2)
             }
             3 -> {
                 if (player.displayOptions!=null) {
-                    val info=dialog.group(tab,"в библиотеке треки обновить")
+                    val info=dialog.group(tab,ui(R.string.p_library_keywords))
                     val title=TextView(this).apply {
                         settingIcon(R.drawable.panel_library)
-                        text="В библиотеке"
+                        text=ui(R.string.p_in_library)
                         textSize=14f
                         setPadding(0,8.dp,0,4.dp)
                     }
@@ -2612,31 +2638,31 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
                     dialog.whenShown(info) {
                         player.librarySummary { if (design===dialog) details.text=it }
                     }
-                    option("Обновить библиотеку", symbol=R.drawable.panel_refresh) { player.refreshLibrary(false) }
+                    option(ui(R.string.p_refresh_library), symbol=R.drawable.panel_refresh) { player.refreshLibrary(false) }
                     if (player.shared) {
-                        option("Открыть файл…", symbol=R.drawable.panel_folder, action=::selectAudio)
+                        option(ui(R.string.p_open_file), symbol=R.drawable.panel_folder, action=::selectAudio)
                     }
-                    option("Перечитать теги всех файлов", symbol=R.drawable.panel_library) { player.refreshLibrary(true) }
+                    option(ui(R.string.p_reread_tags_for_all_files), symbol=R.drawable.panel_library) { player.refreshLibrary(true) }
                     if (player.readErrors.isNotEmpty())
-                        option("Ошибки чтения · "+player.readErrors.size, symbol=R.drawable.panel_alert) { errors.performClick() }
+                        option(ui(R.string.p_read_errors_count, player.readErrors.size), symbol=R.drawable.panel_alert) { errors.performClick() }
                     if (player.usesMediaStore) {
-                        dialog.choice(tab,"Удаление файлов","навсегда корзина",listOf("В корзину","Навсегда"),
+                        dialog.choice(tab,ui(R.string.p_file_deletion),ui(R.string.p_permanent_trash),listOf(ui(R.string.p_move_to_trash),ui(R.string.p_permanently)),
                             if (player.eraseNow) 1 else 0) { i ->
                             if (service===player) player.setPermanent(i==1)
                         }
                     }
                 }
                 layoutOptions?.let { prefs ->
-                    val height=dialog.group(tab,"высота строки прослушивание список компактные строки")
+                    val height=dialog.group(tab,ui(R.string.p_row_height_keywords))
                     dialog.whenShown(height) {
                         val caption=TextView(this).apply {
                             settingIcon(R.drawable.panel_line_spacing)
-                            text="Высота строки · ${prefs.row}"
+                            text=ui(R.string.p_row_height, prefs.row)
                             setPadding(0,8.dp,0,0)
                         }
                         height.addView(caption)
                         height.addView(SettingSlider(this).apply {
-                            contentDescription="Высота строки"
+                            contentDescription=ui(R.string.p_row_height_label)
                             max=24
                             progress=(prefs.row-36).coerceIn(0,24)
                             setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
@@ -2648,7 +2674,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
                                     if (listening) arrange()
                                 }
                                 override fun onProgressChanged(view:SeekBar,n:Int,user:Boolean) {
-                                    caption.text="Высота строки · "+(36+n)
+                                    caption.text=ui(R.string.p_row_height, 36+n)
                                     if (user && !dragging) set(36+n)
                                 }
                                 override fun onStartTrackingTouch(view:SeekBar) {dragging=true}
@@ -2657,8 +2683,8 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
                         },-1,48.dp)
                         look?.apply(height)
                     }
-                    val choices=listOf("Автоматически","2","3","4","5","6","7","8")
-                    dialog.choice(tab,"Столбцы сетки","колонки библиотека",choices,(prefs.columns-1).coerceIn(0,7)) { i ->
+                    val choices=listOf(ui(R.string.p_automatic),"2","3","4","5","6","7","8")
+                    dialog.choice(tab,ui(R.string.p_grid_columns),ui(R.string.p_columns_library),choices,(prefs.columns-1).coerceIn(0,7)) { i ->
                         if (service===player) {
                             prefs.columns=if (i==0) 0 else i+1
                             player.saveLayout("columns",prefs.columns)
@@ -2667,88 +2693,93 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
                     }
                 }
                 if (!player.shared) {
-                    option("Открыть папку Music", symbol=R.drawable.panel_folder) {
+                    option(ui(R.string.p_open_music_folder), symbol=R.drawable.panel_folder) {
                         if (service?.state?.playing == true) {
-                            Toast.makeText(this, "Сначала поставь воспроизведение на паузу", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(this, ui(R.string.p_pause_playback_first), Toast.LENGTH_SHORT).show()
                             return@option
                         }
                         requestMusic()
                     }
                 } else if (photoAccess() != PhotoAccess.FULL) {
-                    option("Обложки из папок…", "доступ к фото", symbol=R.drawable.panel_image) {
-                        panelDialog(this,look).setTitle("Доступ к фото")
-                            .setMessage("Нужен для обложек в папках альбомов. Встроенные обложки видны и без него.")
-                            .setPositiveButton("Продолжить") { _, _ ->
+                    option(ui(R.string.p_folder_covers), ui(R.string.p_photo_access), symbol=R.drawable.panel_image) {
+                        panelDialog(this,look).setTitle(ui(R.string.p_photo_access_label))
+                            .setMessage(ui(R.string.p_photo_access_hint))
+                            .setPositiveButton(ui(R.string.p_continue)) { _, _ ->
                                 val photos = if (Build.VERSION.SDK_INT >= 34)
                                     arrayOf(permission.READ_MEDIA_IMAGES, permission.READ_MEDIA_VISUAL_USER_SELECTED)
                                 else arrayOf(permission.READ_MEDIA_IMAGES)
                                 requestPermissions(photos, 6)
                             }
-                            .setNegativeButton("Отмена", null).show()
+                            .setNegativeButton(ui(R.string.p_cancel), null).show()
                     }
                 }
-                if (state != null) option("Назвать файлы по тегам", symbol=R.drawable.panel_rename) {
+                if (state != null) option(ui(R.string.p_rename_files_from_tags), symbol=R.drawable.panel_rename) {
                     service?.let(::renameFiles)
                 }
             }
             4 -> {
                 if (state!=null) {
-                    val network=dialog.group(tab,"доступ к интернету http прокси поиск в Apple Music купить трек")
+                    val network=dialog.group(tab,ui(R.string.p_network_keywords))
                     dialog.whenShown(network) {
                         player.networkSettings { if (design===dialog) networkControls(player,it,network,dialog) }
                     }
                 }
             }
             5 -> {
+                dialog.choice(tab,ui(R.string.language),ui(R.string.language_search),
+                    Ui.options(),Ui.selected(this)) { index ->
+                    Ui.select(this,index)
+                    Toast.makeText(this,ui(R.string.language_restart),Toast.LENGTH_LONG).show()
+                }
                 if (player.displayOptions != null) {
-                    option("Очистить данные…", "кэш обложек замеры громкости свой порядок избранное плейлисты", symbol=R.drawable.panel_broom) {
-                        val labels = arrayOf("Кэш обложек", "Замеры громкости", "Свой порядок", "Избранное", "Плейлисты")
+                    option(ui(R.string.p_clear_data), ui(R.string.p_clear_data_keywords), symbol=R.drawable.panel_broom) {
+                        val labels = arrayOf(ui(R.string.p_cover_cache), ui(R.string.p_loudness_measurements), ui(R.string.p_custom_order), ui(R.string.favorite_name), ui(R.string.p_playlists))
                         val selected = booleanArrayOf(true, false, false, false, false)
-                        panelDialog(this,look).setTitle("Что очистить?")
+                        panelDialog(this,look).setTitle(ui(R.string.p_what_should_be_cleared))
                             .setMultiChoiceItems(labels, selected) { box, i, on ->
                                 selected[i] = on
                                 (box as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = selected.any { it }
                             }
-                            .setPositiveButton("Очистить") { _, _ ->
+                            .setPositiveButton(ui(R.string.p_clear)) { _, _ ->
                                 val picked = labels.indices.filter { selected[it] }
                                 val mask = picked.sumOf { 1 shl it }
                                 if (mask in 1..3) player.clearData(mask)
-                                else if (mask > 0) panelDialog(this,look).setTitle("Удалить безвозвратно?")
-                                    .setMessage(picked.joinToString("\n") { labels[it] } + "\n\nМузыкальные файлы сохранятся.")
-                                    .setPositiveButton("Удалить") { _, _ -> player.clearData(mask) }
-                                    .setNegativeButton("Отмена", null).show()
-                            }.setNegativeButton("Отмена", null).show()
+                                else if (mask > 0) panelDialog(this,look).setTitle(ui(R.string.p_clear_data_confirm))
+                                    .setMessage(picked.joinToString("\n") { labels[it] } + ui(R.string.p_your_music_files_will_be_kept))
+                                    .setPositiveButton(ui(R.string.p_delete)) { _, _ -> player.clearData(mask) }
+                                    .setNegativeButton(ui(R.string.p_cancel), null).show()
+                            }.setNegativeButton(ui(R.string.p_cancel), null).show()
                     }
-                    option("Сбросить все настройки…", "данные по умолчанию", symbol=R.drawable.panel_reset) {
-                        panelDialog(this,look).setTitle("Сбросить настройки?")
-                            .setMessage("Музыка, очередь, списки и темы сохранятся. Доступ к интернету включится.")
-                            .setPositiveButton("Сбросить") { _, _ -> dialog.dismiss(true); player.resetSettings() }
-                            .setNegativeButton("Отмена", null).show()
+                    option(ui(R.string.p_reset_all_settings), ui(R.string.p_data_defaults), symbol=R.drawable.panel_reset) {
+                        panelDialog(this,look).setTitle(ui(R.string.p_reset_settings))
+                            .setMessage(ui(R.string.p_reset_hint))
+                            .setPositiveButton(ui(R.string.p_reset)) { _, _ -> dialog.dismiss(true); player.resetSettings() }
+                            .setNegativeButton(ui(R.string.p_cancel), null).show()
                     }
                 }
-                if (player.displayOptions != null) option("Журнал плеера…", "подробность имена файлов адреса запросов поделиться данные", symbol=R.drawable.panel_receipt) {
+                if (player.displayOptions != null) option(ui(R.string.p_player_log), ui(R.string.p_log_keywords), symbol=R.drawable.panel_receipt) {
                     player.journal { data ->
                         if (service !== player) return@journal
                         val flags = data.getInt("flags")
                         val selected = booleanArrayOf(flags and 1 != 0, flags and 2 != 0)
-                        val size = android.text.format.Formatter.formatShortFileSize(this, data.getLong("size"))
-                        panelDialog(this,look).setTitle("Журнал · $size")
-                            .setMultiChoiceItems(arrayOf("Подробно", "Имена файлов и адреса запросов в подробном журнале"), selected) { _, i, on -> selected[i] = on }
-                            .setPositiveButton("Применить") { _, _ ->
+                        val size = android.text.format.Formatter.formatShortFileSize(Ui.context, data.getLong("size"))
+                        panelDialog(this,look).setTitle(ui(R.string.p_log, size))
+                            .setMultiChoiceItems(arrayOf(ui(R.string.p_verbose), ui(R.string.p_detailed_log_hint)), selected) { _, i, on -> selected[i] = on }
+                            .setPositiveButton(ui(R.string.p_apply)) { _, _ ->
                                 player.journal((if (selected[0]) 1 else 0) + (if (selected[1]) 2 else 0))
                             }
-                            .setNeutralButton("Сохранить и поделиться") { _, _ ->
+                            .setNeutralButton(ui(R.string.p_save_and_share)) { _, _ ->
                                 val file = Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain")
                                     .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE, "journal.txt")
                                 try { startActivityForResult(file, 6) }
                                 catch (_: ActivityNotFoundException) {
-                                    Toast.makeText(this, "Нет приложения для выбора файла", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(this, ui(R.string.p_no_file_picker_installed), Toast.LENGTH_LONG).show()
                                 }
-                            }.setNegativeButton("Отмена", null).show()
+                            }.setNegativeButton(ui(R.string.p_cancel), null).show()
                     }
                 }
-                option("О программе…", "версия лицензии исходники GPL", symbol=R.drawable.panel_badge) { about() }
-                if (player.updates != null) option("Обновления…", "проверять автоматически проверка версия выпуски GitHub", symbol=R.drawable.panel_update) {
+                option(ui(R.string.p_about_action), ui(R.string.p_about_keywords), symbol=R.drawable.panel_badge) { about() }
+                if (player.updates != null) option(ui(R.string.p_updates_action), ui(R.string.p_updates_keywords), symbol=R.drawable.panel_update) {
                     showUpdates()
                 }
             }
@@ -2757,12 +2788,17 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Ui.start(application)
         // До первой выдачи библиотеки выбор хранится только в настройках.
         restore = savedInstanceState?.takeIf { it.containsKey("queue") }
         askingMusic = savedInstanceState?.getBoolean("askingMusic") == true
         openAudio = if (savedInstanceState == null) intent.takeIf { it.action == Intent.ACTION_VIEW }?.data
             else savedInstanceState.getString("openAudio")?.let(android.net.Uri::parse)
         journalUri = savedInstanceState?.getString("journalUri")?.let(android.net.Uri::parse)
+        playlistFile = savedInstanceState?.getString("playlistFile")
+        collection = savedInstanceState?.getString("transferUri")?.let {
+            android.net.Uri.parse(it) to savedInstanceState.getBoolean("importing")
+        }
         val root = object:ThemeLayout(this@MainActivity) {
             override fun onMeasure(width:Int,height:Int) {
                 // Клавиатура уже уменьшила окно. Освобождаем место до измерения списка.
@@ -2788,14 +2824,14 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             gravity=Gravity.CENTER_VERTICAL
             setBackgroundColor(0x16000000)
         }
-        sort=glyph(tabs,R.drawable.panel_chevron,"Порядок") { sortMenu() }.apply { rotation=90f }
-        direction=glyph(tabs,R.drawable.panel_arrow_up,"В обратном порядке") {
+        sort=glyph(tabs,R.drawable.panel_chevron,ui(R.string.p_order)) { sortMenu() }.apply { rotation=90f }
+        direction=glyph(tabs,R.drawable.panel_arrow_up,ui(R.string.p_reverse_order)) {
             val player=service ?: return@glyph
             val list=if (adding) -1 else listIndex
             val current=if (list>=0) player.listSort else player.librarySort
             player.collection("sort",list,if (current.startsWith("-")) 0 else 1,current.removePrefix("-"))
         }
-        lists=button(tabs,"Библиотека") { sortMenu() }.apply {
+        lists=button(tabs,ui(R.string.p_library)) { sortMenu() }.apply {
             background=null
             minWidth=0
             textSize=13f
@@ -2810,16 +2846,16 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         sort.layoutParams.width=if (narrow) 22.dp else 24.dp
         direction.layoutParams.width=if (narrow) 30.dp else 34.dp
         views=SwitchStrip(this)
-        library=glyph(views,R.drawable.panel_grid,"Сетка",true) { setView(false,false) }
-        layout=glyph(views,R.drawable.panel_album,"Прослушивание",true) { setView(true,false) }
+        library=glyph(views,R.drawable.panel_grid,ui(R.string.p_grid),true) { setView(false,false) }
+        layout=glyph(views,R.drawable.panel_album,ui(R.string.p_listening),true) { setView(true,false) }
         views.select(0)
         tabs.addView(views,if (narrow) 70.dp else 82.dp,38.dp)
-        search=glyph(tabs,R.drawable.panel_search,"Поиск") {
+        search=glyph(tabs,R.drawable.panel_search,ui(R.string.p_search)) {
             if (expanded || showingQueue || listIndex>=0) show()
             searchMode(!searching)
         }
-        queue=glyph(tabs,R.drawable.panel_playlist,"Очередь, избранное и плейлисты") { openDrawer() }
-        modes=glyph(tabs,R.drawable.panel_settings,"Настройки") { modeMenu() }
+        queue=glyph(tabs,R.drawable.panel_playlist,ui(R.string.p_queue_favorites_and_playlists)) { openDrawer() }
+        modes=glyph(tabs,R.drawable.panel_settings,ui(R.string.p_settings)) { modeMenu() }
         // Сначала показываем нажатие. Если палец ещё на кнопке, готовим окно до отпускания.
         val prepare=Runnable {
             val theme=look ?: return@Runnable
@@ -2851,7 +2887,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         root.addView(View(this).apply { setBackgroundColor(0x22808080) },-1,1.dp)
         tools = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         source=TextView(this).apply {
-            text="Библиотека"
+            text=ui(R.string.p_library)
             setSingleLine()
             ellipsize=TextUtils.TruncateAt.END
             isFocusable=true
@@ -2877,7 +2913,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             afterChange { filterLibrary() }
         }
         tools.addView(query, LinearLayout.LayoutParams(0,40.dp,3f).apply { setMargins(12.dp,0,12.dp,0) })
-        manage = button(tools, "Действия") { if (adding) show(list = listIndex) else manageList() }
+        manage = button(tools, ui(R.string.p_actions)) { if (adding) show(list = listIndex) else manageList() }
         manage.layoutParams=LinearLayout.LayoutParams(0,-1,1f).apply { marginEnd=8.dp }
         manage.background=null
         manage.stateListAnimator=null
@@ -2889,9 +2925,9 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             visibility = View.GONE
             setOnClickListener {
                 val messages = service?.readErrors ?: return@setOnClickListener
-                panelDialog(this@MainActivity,look).setTitle("Ошибки чтения")
+                panelDialog(this@MainActivity,look).setTitle(ui(R.string.p_read_errors_label))
                     .setAdapter(ArrayAdapter(context, android.R.layout.simple_list_item_1, messages), null)
-                    .setPositiveButton("Закрыть", null).show()
+                    .setPositiveButton(ui(R.string.p_close), null).show()
             }
         }
         root.addView(errors)
@@ -2932,7 +2968,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             setOnItemClickListener { _, _, index, _ ->
                 if (adding) {
                     service?.collection("add", listIndex, trackIndex(index)) {
-                        Toast.makeText(this@MainActivity, "Трек в списке", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this@MainActivity, ui(R.string.p_track_added_to_playlist), Toast.LENGTH_SHORT).show()
                     }
                     return@setOnItemClickListener
                 }
@@ -2961,7 +2997,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         val body = LinearLayout(this)
         artwork = ImageView(this).apply {
             visibility = View.GONE
-            contentDescription = "Обложка крупно"
+            contentDescription = ui(R.string.p_full_size_cover)
             setOnClickListener { setView(listening, !expanded) }
             setOnLongClickListener { currentMenu() }
         }
@@ -2978,7 +3014,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         val status=LinearLayout(this).apply { setPadding(16.dp,0,16.dp,0) }
         status.gravity = Gravity.CENTER_VERTICAL
         small = ImageView(this).apply {
-            contentDescription = "Сейчас играет"
+            contentDescription = ui(R.string.p_now_playing)
             setOnClickListener { setView(listening, !expanded) }
             setOnLongClickListener { currentMenu() }
             background=android.graphics.drawable.GradientDrawable().apply {
@@ -3001,7 +3037,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         }
         label = TextView(this).apply {
             textSize=13f
-            text = "Загрузка библиотеки…"
+            text = ui(R.string.p_loading_library)
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
         }
@@ -3030,22 +3066,22 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             }
         }
         status.addView(elapsed)
-        heart=glyph(status,R.drawable.panel_heart,"В избранное") {
+        heart=glyph(status,R.drawable.panel_heart,ui(R.string.p_add_to_favorites)) {
             val favorites=playlists.firstOrNull()?.tracks ?: return@glyph
             if (selected in 0 until available) service?.collection(if (selected in favorites) "remove" else "add",0,selected)
         }
-        glyph(status,R.drawable.panel_volume,"Громкость") {
+        glyph(status,R.drawable.panel_volume,ui(R.string.p_volume)) {
             getSystemService(android.media.AudioManager::class.java).adjustStreamVolume(
                 android.media.AudioManager.STREAM_MUSIC,android.media.AudioManager.ADJUST_SAME,android.media.AudioManager.FLAG_SHOW_UI)
         }
         seek = object : Wave(this) {
             override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
                 super.onInitializeAccessibilityNodeInfo(info)
-                val time = "${clock(progress / 1000)} из ${clock(max / 1000)}"
+                val time = ui(R.string.p_time_of, clock(progress / 1000), clock(max / 1000))
                 if (Build.VERSION.SDK_INT >= 30) {
-                    info.contentDescription = "Позиция"
+                    info.contentDescription = ui(R.string.p_position)
                     info.stateDescription = time
-                } else info.contentDescription = "Позиция, $time"
+                } else info.contentDescription = ui(R.string.p_position_label, time)
             }
         }.apply {
             setOnSeekBarChangeListener(seekEvents)
@@ -3058,13 +3094,13 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         val controls=LinearLayout(this).apply {
             gravity=Gravity.CENTER
         }
-        shuffle=glyph(controls,R.drawable.panel_shuffle,"Вперемешку",true) { service?.send(Action.SHUFFLE) }
-        previous=glyph(controls,R.drawable.panel_skip_previous,"Предыдущий трек",true) { service?.send(Action.PREVIOUS) }
-        play=glyph(controls,R.drawable.panel_play,"Играть",true) {
+        shuffle=glyph(controls,R.drawable.panel_shuffle,ui(R.string.p_shuffle),true) { service?.send(Action.SHUFFLE) }
+        previous=glyph(controls,R.drawable.panel_skip_previous,ui(R.string.p_previous_track),true) { service?.send(Action.PREVIOUS) }
+        play=glyph(controls,R.drawable.panel_play,ui(R.string.p_play),true) {
             service?.send(if (service?.state?.playing == true) Action.PAUSE else Action.PLAY)
         }
-        next=glyph(controls,R.drawable.panel_skip_next,"Следующий трек",true) { service?.send(Action.NEXT) }
-        repeat=glyph(controls,R.drawable.panel_repeat,"Без повтора",true) {
+        next=glyph(controls,R.drawable.panel_skip_next,ui(R.string.p_next_track),true) { service?.send(Action.NEXT) }
+        repeat=glyph(controls,R.drawable.panel_repeat,ui(R.string.p_repeat_off),true) {
             service?.send(when (service?.state?.repeat) {
                 0 -> Action.REPEAT_ALL
                 1 -> Action.REPEAT_ONE
@@ -3108,7 +3144,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             1 -> time
             else -> "$time / ${clock((length / 1000).toInt())}"
         }
-        elapsed.contentDescription = "${elapsed.text}. Сменить формат времени"
+        elapsed.contentDescription = ui(R.string.p_change_time_format_label, elapsed.text)
     }
 
     private fun glyph(row: LinearLayout,icon: Int,description: String,transport: Boolean=false,action: () -> Unit) =
@@ -3165,18 +3201,18 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             })
         }
         if (service?.lostAccess == true) {
-            line("Нет доступа к Music", true)
-            line("Разреши доступ к музыке, чтобы вернуть библиотеку. Плейлисты и статистика сохранены.")
+            line(ui(R.string.p_no_access_to_music), true)
+            line(ui(R.string.p_restore_library_hint))
         } else {
-            line("ПЕРЕЛИВ")
-            line("Плеер для музыки из своих файлов. Здесь есть библиотека, плейлисты, избранное и темы.",true)
-            line("Удерживай трек, чтобы открыть меню. Настройки — шестерёнка вверху справа.")
+            line(ui(R.string.p_pereliv_label))
+            line(ui(R.string.p_welcome_description),true)
+            line(ui(R.string.p_welcome_gestures))
         }
         if (Build.VERSION.SDK_INT>=33) {
-            line("Доступ к музыке и аудио нужен для поиска и воспроизведения треков из папки Music.",true)
-            line("Фото и видео — для обложек из папок альбомов. Можно отказать.")
-            line("Уведомления — для сезонных напоминаний. Их можно разрешить позже.")
-        } else line("Чтобы открыть музыку из папки Music, разреши доступ к файлам и медиа.",true)
+            line(ui(R.string.p_welcome_music),true)
+            line(ui(R.string.p_welcome_photos))
+            line(ui(R.string.p_welcome_notifications))
+        } else line(ui(R.string.p_welcome_storage),true)
         val stacked=resources.configuration.screenWidthDp < 340*resources.configuration.fontScale
         val actions=LinearLayout(this).apply { if (stacked) orientation=LinearLayout.VERTICAL }
         fun action(title:String,primary:Boolean,run:()->Unit) {
@@ -3197,8 +3233,8 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
                 if (primary) marginStart=8.dp
             })
         }
-        action("Демо без звука",false) { service?.openLibrary(demo=true) }
-        action("Открыть Music",true) { requestMusic() }
+        action(ui(R.string.p_silent_demo),false) { service?.openLibrary(demo=true) }
+        action(ui(R.string.p_open_music),true) { requestMusic() }
         dialog.setContentView(LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
             addView(ScrollView(context).apply { addView(body) },LinearLayout.LayoutParams(-1,-2,1f))
@@ -3239,9 +3275,9 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         if (results.isEmpty()) return
         if (code == 7) {
             if (SeasonNote.allowed(this)) service?.checkReminders()
-            else panelDialog(this,look).setMessage("Уведомления отключены в настройках Android")
-                .setPositiveButton("Настройки") { _, _ -> notificationSettings() }
-                .setNegativeButton("Закрыть", null).show()
+            else panelDialog(this,look).setMessage(ui(R.string.p_notifications_are_off_in_android_settings))
+                .setPositiveButton(ui(R.string.p_settings)) { _, _ -> notificationSettings() }
+                .setNegativeButton(ui(R.string.p_close), null).show()
             return
         }
         val missing = when (code) {
@@ -3250,12 +3286,12 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             else -> return
         }
         if (missing) {
-            val message = if (code == 3) "Нет доступа к музыке" else "Доступны только встроенные обложки"
+            val message = if (code == 3) ui(R.string.p_no_music_access) else ui(R.string.p_only_embedded_covers_are_available)
             panelDialog(this,look).setMessage(message)
-                .setPositiveButton("Настройки") { _, _ ->
+                .setPositiveButton(ui(R.string.p_settings)) { _, _ ->
                     startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                         android.net.Uri.parse("package:$packageName")))
-                }.setNegativeButton("Закрыть", null).show()
+                }.setNegativeButton(ui(R.string.p_close), null).show()
         }
     }
 
@@ -3352,7 +3388,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         service = null
         refreshUpdates()
         seek.suspendFrames()
-        playerMessage("Служба воспроизведения остановлена")
+        playerMessage(ui(R.string.p_playback_service_stopped))
         elapsed.text = ""
     }
 
@@ -3365,12 +3401,12 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         val plan = player.recovery
         if (plan != null && plan !== offered) {
             offered = plan
-            playerMessage("Запись прервалась. Копия сохранена")
+            playerMessage(ui(R.string.p_save_interrupted_a_backup_was_kept))
             val path = plan.getJSONObject("edit").getString("path")
             val reason = plan.optString("recoveryError")
-            panelDialog(this,look).setTitle("Завершить запись файла?")
+            panelDialog(this,look).setTitle(ui(R.string.p_finish_saving_this_file))
                 .setMessage(if (reason.isEmpty()) path else "$reason\n\n$path")
-                .setPositiveButton("Продолжить") { _, _ ->
+                .setPositiveButton(ui(R.string.p_continue)) { _, _ ->
                     val row = plan.getJSONArray("rows").getJSONObject(0)
                     fun resumeWrite(error:String?) {
                         if (error != null) {
@@ -3383,13 +3419,13 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
                     }
                     if (player.usesMediaStore) authorize(player, listOf(row), done=::resumeWrite)
                     else resumeWrite(null)
-                }.setNegativeButton("Позже") { _, _ -> player.postponeRecovery() }
+                }.setNegativeButton(ui(R.string.p_later)) { _, _ -> player.postponeRecovery() }
                 .setOnCancelListener { player.postponeRecovery() }.show()
         }
         if (errors.tag !== player.readErrors) {
             errors.tag = player.readErrors
             errors.visibility = if (player.readErrors.isEmpty()) View.GONE else View.VISIBLE
-            errors.text = "Ошибки чтения · ${player.readErrors.size}"
+            errors.text = ui(R.string.p_read_errors_count, player.readErrors.size)
         }
         player.error?.let {
             seek.suspendFrames()
@@ -3402,7 +3438,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
                 available = 0
                 seek.position(0, 0f, true)
                 play.symbol=R.drawable.panel_play
-                play.contentDescription="Играть"
+                play.contentDescription=ui(R.string.p_play)
                 show(remember = false)
             }
             playerMessage(it)
@@ -3455,7 +3491,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             if (listIndex >= 0) {
                 if (listIndex >= playlists.size) show()
                 else {
-                    source.text = playlists[listIndex].name
+                    source.text = if (listIndex==0) ui(R.string.favorite_name) else playlists[listIndex].name
                     saveBrowsePlaylist()
                 }
             }
@@ -3482,7 +3518,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         if (shuffle.isActivated != state.shuffled) {
             shuffle.isActivated = state.shuffled
             shuffle.setTextColor(if (state.shuffled) accent else labelColor)
-            shuffle.contentDescription = if (state.shuffled) "Вперемешку включено" else "Вперемешку"
+            shuffle.contentDescription = if (state.shuffled) ui(R.string.p_shuffle_on) else ui(R.string.p_shuffle)
         }
         if (repeat.tag != state.repeat) {
             repeat.tag = state.repeat
@@ -3490,9 +3526,9 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             repeat.isActivated=state.repeat!=0
             repeat.setTextColor(if (state.repeat == 0) labelColor else accent)
             repeat.contentDescription = when (state.repeat) {
-                1 -> "Повторять все"
-                2 -> "Повторять один"
-                else -> "Без повтора"
+                1 -> ui(R.string.p_repeat_all)
+                2 -> ui(R.string.p_repeat_one)
+                else -> ui(R.string.p_repeat_off)
             }
         }
         if (libraryChanged || changed || displayedSource != state.source || displayedSeconds < 0) {
@@ -3506,7 +3542,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         }
         val lastSecond = displayedSeconds
         displayTime(state)
-        val caption = if (state.playing) "Пауза" else "Играть"
+        val caption = if (state.playing) ui(R.string.p_pause) else ui(R.string.p_play)
         if (play.contentDescription!=caption) {
             play.contentDescription=caption
             play.symbol=if (state.playing) R.drawable.panel_pause else R.drawable.panel_play
@@ -3520,7 +3556,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             heart.tag=favorites
             val liked=favorites!=null && selected in favorites.tracks
             heart.symbol=if (liked) R.drawable.panel_heart_full else R.drawable.panel_heart
-            heart.contentDescription=if (liked) "Убрать из избранного" else "В избранное"
+            heart.contentDescription=if (liked) ui(R.string.p_remove_from_favorites) else ui(R.string.p_add_to_favorites)
             heart.isEnabled=selected in 0 until available
         }
         design?.playback(items.getOrNull(selected),small.drawable,state)

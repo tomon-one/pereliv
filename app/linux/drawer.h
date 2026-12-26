@@ -48,12 +48,12 @@ class Drawer final : public QWidget {
     QLineEdit *nameField(int index) {
         const auto original=index>0 ? w.source.itemText(index+1) : QString{};
         auto *name=new QLineEdit(original,&content);
-        name->setAccessibleName("Имя плейлиста");
-        name->setPlaceholderText("Имя плейлиста");
+        name->setAccessibleName(uiText("Имя плейлиста"));
+        name->setPlaceholderText(uiText("Имя плейлиста"));
         name->setFixedHeight(36);
         name->setStyleSheet("padding-left:14px;border:1px solid "+w.themePalette.link().color().name());
         auto *ok=name->addAction(QIcon(glyph("check",w.fg,17,devicePixelRatioF())),QLineEdit::TrailingPosition);
-        ok->setText(index>0 ? "Сохранить имя" : "Создать плейлист");
+        ok->setText(index>0 ? uiText("Сохранить имя") : uiText("Создать плейлист"));
         ok->setEnabled(false);
         connect(name,&QLineEdit::textChanged,name,[ok,original](const QString &text){
             ok->setEnabled(!text.trimmed().isEmpty() && text.trimmed()!=original);
@@ -121,11 +121,11 @@ class Drawer final : public QWidget {
                 p.restore();
                 return;
             }
-            if (history) caption(p,QRect(r.x()+16,r.y()-29,r.width()-32,20),"ОТЫГРАНО",w.muted,12,true);
+            if (history) caption(p,QRect(r.x()+16,r.y()-29,r.width()-32,20),uiText("ОТЫГРАНО"),w.muted,12,true);
             if (now) {
                 p.drawRoundedRect(r.adjusted(8,40,-8,-44),12,12);
                 caption(p,r.adjusted(16,16,-16,-124),d.origin,w.muted,12,true);
-                caption(p,r.adjusted(16,118,-16,-4),"ДАЛЬШЕ",w.muted,12,true);
+                caption(p,r.adjusted(16,118,-16,-4),uiText("ДАЛЬШЕ"),w.muted,12,true);
                 caption(p,r.adjusted(100,118,-48,-4),d.further,w.muted,12,false,Qt::AlignRight);
                 if (d.model.ids.size()-pos>2)
                     p.drawPixmap(r.right()-34,r.top()+126,glyph("shuffle",w.muted,18,w.devicePixelRatioF()));
@@ -215,8 +215,8 @@ class Drawer final : public QWidget {
         else QWidget::keyPressEvent(e);
     }
     static QString details(int n,qint64 seconds) {
-        const QString duration=seconds>=3600 ? QString("%1 ч %2 мин").arg(seconds/3600).arg(seconds/60%60)
-            : QString("%1 мин").arg(seconds/60);
+        const QString duration=seconds>=3600 ? QString(uiText("%1 ч %2 мин")).arg(seconds/3600).arg(seconds/60%60)
+            : QString(uiText("%1 мин")).arg(seconds/60);
         return trackCount(n)+(n ? " · "+duration : "");
     }
     void select(int next,bool reset=false) {
@@ -270,7 +270,7 @@ public:
             #listsDrawer #orderBy {text-align:left;color:%2;font-weight:600;padding-left:4px}
             #listsDrawer #insert {text-align:left;font-size:14px}
         )").arg(w.muted.name(),w.fg.name(),ui::rule(w.darkMode),w.panelColor.name(),ui::danger(w.darkMode).name()));
-        const QStringList names{"Очередь","Избранное","Плейлисты"};
+        const QStringList names{uiText("Очередь"),uiText("Избранное"),uiText("Плейлисты")};
         for (int i=0;i<3;++i) {
             auto &b=tabs[i];
             b.setParent(&sheet);
@@ -285,13 +285,13 @@ public:
         plus=w.playlistPlus();
         add.setIcon(plus);
         add.setIconSize(QSize(48,48));
-        add.setText("   Добавить треки");
+        add.setText(uiText("   Добавить треки"));
         add.setObjectName("insert");
         add.setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         remove.setObjectName("removeList");
-        remove.setText("Удалить");
+        remove.setText(uiText("Удалить"));
         sort.setObjectName("orderBy");
-        collage.setToolTip("Обложка плейлиста");
+        collage.setToolTip(uiText("Обложка плейлиста"));
         connect(&collage,&QToolButton::clicked,this,[this]{w.listMenu(list,&collage);});
         connect(&remove,&QToolButton::clicked,this,[this]{w.deletePlaylist(list);});
         connect(&sort,&QToolButton::clicked,this,[this] {
@@ -302,11 +302,11 @@ public:
         });
         connect(&add,&QToolButton::clicked,this,[this]{w.source.setCurrentIndex(list+1); w.setAdding(true);});
         w.icon(previous,"back",w.muted,18);
-        previous.setToolTip("Ко всем плейлистам");
-        play.setText("Включить");
+        previous.setToolTip(uiText("Ко всем плейлистам"));
+        play.setText(uiText("Включить"));
         play.setObjectName("playList");
         w.icon(more,"edit",w.muted,18);
-        more.setToolTip("Действия со списком");
+        more.setToolTip(uiText("Действия со списком"));
         summary.setParent(&content);
         summary.setTextFormat(Qt::PlainText);
         summary.setStyleSheet("font-size:14px;font-weight:500");
@@ -319,8 +319,8 @@ public:
         empty.setStyleSheet("color:"+w.muted.name());
         connect(&previous,&QToolButton::clicked,this,[this]{select(allLists);});
         connect(&play,&QToolButton::clicked,this,[this]{ if (!model.ids.isEmpty()) tracks.action(0,-1); });
-        more.setToolTip("Переименовать");
-        more.setAccessibleName("Переименовать");
+        more.setToolTip(uiText("Переименовать"));
+        more.setAccessibleName(uiText("Переименовать"));
         connect(&more,&QToolButton::clicked,this,[this]{
             if (renaming || list<=0) return;
             summary.hide();
@@ -454,8 +454,8 @@ public:
         const int offset=tracks.isHidden() ? offsets[tab] : tracks.verticalScrollBar()->value();
         const int selected=list;
         const auto by=w.listSort;
-        const QString label=by=="title" ? "Название" : by=="album" ? "Альбом" : by=="artist" ? "Исполнитель" :
-            by=="added" ? "Дата добавления" : list==0 ? "Дата отметки" : "Как в плейлисте";
+        const QString label=by=="title" ? uiText("Название") : by=="album" ? uiText("Альбом") : by=="artist" ? uiText("Исполнитель") :
+            by=="added" ? uiText("Дата добавления") : list==0 ? uiText("Дата отметки") : uiText("Как в плейлисте");
         sort.setText(label);
         w.dropdown(sort);
         sort.setFixedWidth(sort.sizeHint().width());
@@ -477,7 +477,7 @@ public:
                     auto &list=guard->playlists;
                     const int top=list.verticalScrollBar()->value();
                     list.clear();
-                    list.addItem("Новый плейлист");
+                    list.addItem(uiText("Новый плейлист"));
                     list.addItems(names);
                     list.verticalScrollBar()->setValue(top);
                 });
@@ -506,7 +506,7 @@ public:
                 d.summary.setVisible(!d.renaming && d.sort.isVisible());
                 d.play.setVisible(d.sort.isVisible());
                 d.empty.setVisible(rows.isEmpty());
-                d.empty.setText(d.list<0 ? "Очередь пуста" : d.list==0 ? "Отметьте трек сердечком" : "Пусто. Добавь треки из библиотеки");
+                d.empty.setText(d.list<0 ? uiText("Очередь пуста") : d.list==0 ? uiText("Отметьте трек сердечком") : uiText("Пусто. Добавь треки из библиотеки"));
                 d.play.setEnabled(!rows.isEmpty());
                 if (d.list>=0) {
                     const auto details=QString(meta).replace(" · ",", ");

@@ -43,7 +43,11 @@ enum class Action {
 internal fun Exception.reason() = message?.removePrefix("Rust error: ") ?: toString()
 
 internal object Native {
-    init { System.loadLibrary("pereliv_session") }
+    init {
+        System.loadLibrary("pereliv_session")
+        setLanguage(Ui.locale.language)
+    }
+    external fun setLanguage(code:String)
     external fun resetSettings()
     external fun journal(flags: Int): String
     external fun notices(): String
@@ -90,8 +94,8 @@ internal object Native {
     external fun currentAlbum(index:Int):String
     external fun order(list: Int = -1): IntArray
     external fun listName(index: Int): String?
-    external fun importCollection(path: String): ImportResult
-    external fun exportCollection(): ByteArray
+    external fun importCollection(path: String, origin: String): ImportResult
+    external fun exportCollection(playlist: String = ""): ByteArray
     external fun collection(op: String, list: Int, row: Int, text: String, jpeg: ByteArray? = null): IntArray
     external fun listCover(list: Int): String?
     external fun sorting(lists: Boolean): String
@@ -178,12 +182,12 @@ class Playback : Service() {
         // вывести уведомление, команду поставить после открытия профиля.
         if (!started) {
             startForeground(1, Notification.Builder(this, "playback")
-                .setSmallIcon(android.R.drawable.ic_media_play).setContentTitle("Открытие библиотеки…")
+                .setSmallIcon(android.R.drawable.ic_media_play).setContentTitle(ui(R.string.p_opening_library))
                 .setContentIntent(media.controller.sessionActivity).build())
         }
         worker.post {
             if (closed) return@post
-            if (workerTracks.isEmpty()) report("Открой плеер, чтобы проверить библиотеку")
+            if (workerTracks.isEmpty()) report(ui(R.string.p_open_to_check_library))
             else {
                 val command = if (action == "TOGGLE") {
                     if (widgetPlaying) Action.PAUSE else Action.PLAY
@@ -219,7 +223,7 @@ class Playback : Service() {
                 playerIntent(), PendingIntent.FLAG_IMMUTABLE))
         }
         getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel("playback", "Воспроизведение", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel("playback", ui(R.string.p_playback), NotificationManager.IMPORTANCE_LOW)
         )
         openLibrary()
     }
@@ -252,12 +256,12 @@ class Playback : Service() {
                         if (file.isFile) continue
                         val temp = File(filesDir, "$name.part")
                         assets.open(name).use { input -> temp.outputStream().use { input.copyTo(it) } }
-                        check(temp.renameTo(file)) { "Не удалось записать $name" }
+                        check(temp.renameTo(file)) { ui(R.string.p_couldnt_save, name) }
                     }
                 }
                 if (shared && files.pending) {
                     val plan = try { files.recovery() } catch (e: Exception) {
-                        report("Запись прервалась. ${e.reason()}")
+                        report(ui(R.string.p_save_interrupted_reason, e.reason()))
                         reload(null)
                         return@post
                     }
@@ -274,7 +278,7 @@ class Playback : Service() {
     }
 
     internal fun openAudio(uri: android.net.Uri) {
-        if (!shared) return report("Для воспроизведения открой Music")
+        if (!shared) return report(ui(R.string.p_open_music_to_play_tracks))
         images.post {
             try {
                 val file = audioFile(uri)
@@ -287,7 +291,7 @@ class Playback : Service() {
                     try {
                         if (focus == null && !requestFocus()) {
                             discardCopy()
-                            report("Звук занят другим приложением или звонком")
+                            report(ui(R.string.p_audio_in_use))
                             return@play
                         }
                         val count = Native.openFile(file.path)
@@ -304,7 +308,7 @@ class Playback : Service() {
                     }
                 }
                 if (!posted) discardCopy()
-            } catch (e: Exception) { report("Не удалось открыть трек. ${e.reason()}") }
+            } catch (e: Exception) { report(ui(R.string.p_couldnt_open_the_track, e.reason())) }
         }
     }
 
@@ -317,7 +321,7 @@ class Playback : Service() {
                     if (it.moveToFirst()) it.getString(0) else null
                 }
             } else null
-            else -> error("Нужен локальный аудиофайл")
+            else -> error(ui(R.string.p_select_a_local_audio_file))
         }
         if (direct != null) {
             val file = File(direct).canonicalFile
@@ -325,7 +329,7 @@ class Playback : Service() {
                 && file.isFile && file.canRead()
                 && (uri.scheme == "file" || Native.supportsAudio(file.extension))) return file
         }
-        check(uri.scheme == "content") { "Файл недоступен" }
+        check(uri.scheme == "content") { ui(R.string.p_file_unavailable) }
         // У стороннего поставщика нет общего пути. Сохраняем отдельную копию для очереди.
         val column = android.provider.OpenableColumns.DISPLAY_NAME
         val name = contentResolver.query(uri, arrayOf(column), null, null, null)?.use {
@@ -334,14 +338,14 @@ class Playback : Service() {
         val extension = name?.let { File(it).extension }.orEmpty().ifEmpty {
             android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(contentResolver.getType(uri)).orEmpty()
         }
-        val input = contentResolver.openInputStream(uri) ?: error("Файл недоступен")
+        val input = contentResolver.openInputStream(uri) ?: error(ui(R.string.p_file_unavailable))
         return input.buffered().use { stream ->
             // Поставщик может отдать ZVELL без расширения и с типом application/octet-stream.
             val suffix = if (Native.supportsAudio(extension)) extension else {
                 stream.mark(4)
                 val zvell = "ZVLG".all { stream.read() == it.code }
                 stream.reset()
-                check(zvell && Native.supportsAudio("zvell")) { "Неизвестный формат трека" }
+                check(zvell && Native.supportsAudio("zvell")) { ui(R.string.p_unknown_audio_format) }
                 "zvell"
             }
             val copy = File.createTempFile("opened-", ".$suffix", cacheDir)
@@ -478,7 +482,7 @@ class Playback : Service() {
                     }
                     changed()
                 }
-            } catch (e: Exception) { report("Обложки не обновились. ${e.reason()}") }
+            } catch (e: Exception) { report(ui(R.string.p_couldnt_update_covers, e.reason())) }
         }
     }
 
@@ -494,7 +498,7 @@ class Playback : Service() {
             try {
                 val saved = Native.eraseNow(if (on) 1 else 0)
                 main.post { eraseNow = saved }
-            } catch (e: Exception) { report("Способ удаления не сохранён. ${e.reason()}") }
+            } catch (e: Exception) { report(ui(R.string.p_couldnt_save_deletion_settings, e.reason())) }
         }
     }
 
@@ -511,7 +515,7 @@ class Playback : Service() {
         worker.post {
             if (closed) return@post
             if (saving || shared && files.pending) {
-                report("Сначала заверши изменение файлов")
+                report(ui(R.string.p_finish_editing_files_first))
                 return@post
             }
             worker.removeCallbacks(rescan)
@@ -528,7 +532,7 @@ class Playback : Service() {
                 }
                 contentResolver.registerContentObserver(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, observer)
                 audioChanges = observer
-            } catch (e: SecurityException) { report("Нет доступа к изменениям медиатеки. ${e.reason()}") }
+            } catch (e: SecurityException) { report(ui(R.string.p_cant_access_media_library_changes, e.reason())) }
             if (foldersChanged || watchers.isEmpty()) watchFolders()
             val items = if (!opened) {
                 if (shared) photos = photoAccess()
@@ -544,7 +548,7 @@ class Playback : Service() {
                 loadLook()
                 updateReminders()
                 if (shared) try { watchCollection() }
-                catch (e: Exception) { report("Копирование недоступно. ${e.reason()}") }
+                catch (e: Exception) { report(ui(R.string.p_backup_unavailable, e.reason())) }
                 List(count) { Native.track(it) }
             } else {
                 Native.refresh(change, reread)?.let { reuse ->
@@ -553,7 +557,7 @@ class Playback : Service() {
             }
             if (items != null) workerTracks = items
             publishErrors()
-            if (manual) report(if (reread) "Теги перечитаны" else "Библиотека обновлена")
+            if (manual) report(if (reread) ui(R.string.p_tags_reloaded) else ui(R.string.p_library_refreshed))
             if (shared && change != null && files.pending) {
                 files.finish()
                 main.post { recovery = null }
@@ -626,11 +630,11 @@ class Playback : Service() {
     fun saveFiles(write: () -> String, recovering: Boolean = false, done: (Int, String?) -> Unit) {
         worker.post {
             if (!recovering && shared && files.pending) {
-                main.post { done(0, "Сначала заверши прерванную запись") }
+                main.post { done(0, ui(R.string.p_finish_the_interrupted_save_first)) }
                 return@post
             }
             if (saving) {
-                main.post { done(0, "Дождись сохранения файлов") }
+                main.post { done(0, ui(R.string.p_wait_for_files)) }
                 return@post
             }
             saving = true
@@ -750,7 +754,7 @@ class Playback : Service() {
     fun saveLayout(key: String, value: Int) {
         worker.post {
             if (opened && !closed) try { Native.setLayout(key, value) }
-            catch (e: Exception) { report("Вид библиотеки не сохранён. ${e.reason()}") }
+            catch (e: Exception) { report(ui(R.string.p_couldnt_save_the_library_view, e.reason())) }
         }
     }
 
@@ -768,7 +772,7 @@ class Playback : Service() {
                 listeners.forEach { it.displayLook(next) }
             }
         } catch (e: Exception) {
-            report("Облик. ${e.reason()}")
+            report(ui(R.string.p_appearance_error, e.reason()))
             main.post { look?.let { data -> listeners.forEach { it.displayLook(data) } } }
         }
     }
@@ -794,7 +798,7 @@ class Playback : Service() {
         try {
             if (setting != null) missingSeasons = Native.reminders(setting)
             SeasonNote.schedule(this, missingSeasons)
-        } catch (e: Exception) { report("Напоминания не обновились. ${e.reason()}") }
+        } catch (e: Exception) { report(ui(R.string.p_couldnt_update_reminders, e.reason())) }
     }
 
     var showShops = false
@@ -821,7 +825,7 @@ class Playback : Service() {
             else packageManager.getInstallerPackageName(packageName)
             installer == "com.android.vending"
         } catch (e: Exception) {
-            report("Не удалось определить источник установки. Проверка обновлений отключена")
+            report(ui(R.string.p_unknown_installation_source_update_checks_disabled))
             true
         }
     }
@@ -894,7 +898,7 @@ class Playback : Service() {
             showShops = online && shops
             catalogs = when {
                 !online -> null
-                apple -> "Apple Music и Deezer"
+                apple -> ui(R.string.p_apple_music_and_deezer)
                 else -> "Deezer"
             }
         }
@@ -919,7 +923,7 @@ class Playback : Service() {
     fun setSound(blendMs: Int, backMs: Int, leveling: Boolean) {
         worker.post {
             try { Native.setSound(blendMs, backMs, leveling) }
-            catch (e: Exception) { report("Настройки звука не сохранены. ${e.reason()}") }
+            catch (e: Exception) { report(ui(R.string.p_couldnt_save_audio_settings, e.reason())) }
         }
     }
 
@@ -954,7 +958,7 @@ class Playback : Service() {
                 if (previous == flags) return@post
                 backupFlags = Native.backups(flags)
                 if (previous and 2 != 0 && flags and 2 == 0) images.post {
-                    if (androidCopy.exists() && !androidCopy.delete()) report("Не удалось убрать копию Android")
+                    if (androidCopy.exists() && !androidCopy.delete()) report(ui(R.string.p_couldnt_remove_the_android_backup))
                 }
                 // Запись look.json вызовет тот же обработчик, что и изменение списков.
             } catch (e: Exception) { report(e.reason()) }
@@ -970,7 +974,7 @@ class Playback : Service() {
             images.post {
                 fun store(file: File) {
                     val parent = checkNotNull(file.parentFile)
-                    if (!parent.isDirectory && !parent.mkdirs()) error("Нет доступа к папке $parent")
+                    if (!parent.isDirectory && !parent.mkdirs()) error(ui(R.string.p_cant_access_folder, parent))
                     val temp = File.createTempFile("collection-", ".tmp", if (file == androidCopy) filesDir else parent)
                     try {
                         temp.outputStream().use { out -> out.write(bytes); out.fd.sync() }
@@ -978,14 +982,14 @@ class Playback : Service() {
                     } finally { temp.delete() }
                 }
                 if (flags and 2 != 0) try { store(androidCopy) }
-                catch (e: Exception) { report("Копия Android не записана. ${e.reason()}") }
+                catch (e: Exception) { report(ui(R.string.p_couldnt_save_the_android_backup, e.reason())) }
                 if (flags and 1 != 0) try {
                     // Android может не разрешить замену файла прежней установки.
                     try { store(documents) } catch (e: android.system.ErrnoException) {
                         if (documents == spare) throw e
                         store(spare)
                     }
-                } catch (e: Exception) { report("Копия в «Документах» не записана. ${e.reason()}") }
+                } catch (e: Exception) { report(ui(R.string.p_couldnt_save_the_backup_to_documents, e.reason())) }
             }
         } catch (e: Exception) { report(e.reason()) }
     }
@@ -999,32 +1003,33 @@ class Playback : Service() {
             if (!opened || closed) return@post
             try {
                 Native.resetSettings()
+                Ui.select(this,0)
                 val display = Display(Native.layout())
                 main.post { displayOptions = display; eraseNow = false; changed() }
                 setAccess(true, true, false)
                 if (shared) backupFlags = Native.backups()
                 loadLook()
                 updateReminders()
-                report("Настройки сброшены")
-            } catch (e: Exception) { report("Не все настройки сброшены. ${e.reason()}") }
+                report(ui(R.string.p_settings_reset))
+            } catch (e: Exception) { report(ui(R.string.p_some_settings_couldnt_be_reset, e.reason())) }
         }
     }
 
     fun clearData(mask: Int) {
         fun done() {
-            if (mask and 1 == 0) return report("Данные очищены")
+            if (mask and 1 == 0) return report(ui(R.string.p_data_cleared))
             images.post {
                 try {
                     val folder = File(cache)
                     if (folder.exists()) {
                         check(!android.system.OsConstants.S_ISLNK(android.system.Os.lstat(cache).st_mode))
-                        val files = folder.listFiles() ?: error("Кэш недоступен")
+                        val files = folder.listFiles() ?: error(ui(R.string.p_cache_unavailable))
                         for (file in files) if (file.name.endsWith(".thumb") && !file.delete())
-                            error("Не удалось удалить миниатюру")
+                            error(ui(R.string.p_couldnt_remove_the_thumbnail))
                     }
                     thumbnails.evictAll()
-                    report("Данные очищены")
-                } catch (e: Exception) { report("Не весь кэш очищен. ${e.reason()}") }
+                    report(ui(R.string.p_data_cleared))
+                } catch (e: Exception) { report(ui(R.string.p_some_cache_files_couldnt_be_cleared, e.reason())) }
             }
         }
         if (mask == 1) done() else collection("clear", mask, done = ::done)
@@ -1043,7 +1048,7 @@ class Playback : Service() {
         journal { data ->
             images.post {
                 try {
-                    val out = contentResolver.openOutputStream(uri, "wt") ?: error("Файл недоступен")
+                    val out = contentResolver.openOutputStream(uri, "wt") ?: error(ui(R.string.p_file_unavailable))
                     out.use { File(data.getString("path")).inputStream().use { input -> input.copyTo(it) } }
                     main.post { if (!closed) ready() }
                 } catch (e: Exception) { report(e.reason()) }
@@ -1051,15 +1056,21 @@ class Playback : Service() {
         }
     }
 
-    fun transfer(uri: android.net.Uri, importing: Boolean) {
+    fun transfer(uri: android.net.Uri, importing: Boolean, playlist: String?) {
         // Провайдер документов может быть сетевым. Поток команд работает только с локальными данными.
         if (importing) {
             images.post {
                 try {
                     val file = File.createTempFile("collection-", ".tmp", cacheDir)
                     try {
+                        val origin = if (playlist == null) "" else {
+                            val column = android.provider.OpenableColumns.DISPLAY_NAME
+                            contentResolver.query(uri, arrayOf(column), null, null, null)?.use {
+                                if (it.moveToFirst()) it.getString(0)?.let { name -> File(name).name } else null
+                            }?.takeIf { it.isNotBlank() } ?: "Playlist.m3u8"
+                        }
                         readCollection(uri, file)
-                        check(worker.post { importFile(file, ::report) }) { "Служба остановлена" }
+                        check(worker.post { importFile(file, origin, ::report) }) { ui(R.string.p_service_stopped) }
                     } catch (e: Exception) {
                         file.delete()
                         throw e
@@ -1070,12 +1081,12 @@ class Playback : Service() {
         }
         worker.post {
             try {
-                val bytes = Native.exportCollection()
+                val bytes = Native.exportCollection(playlist.orEmpty())
                 images.post {
                     try {
-                        val out = contentResolver.openOutputStream(uri, "wt") ?: error("Файл недоступен")
+                        val out = contentResolver.openOutputStream(uri, "wt") ?: error(ui(R.string.p_file_unavailable))
                         out.use { it.write(bytes) }
-                        report("Коллекция сохранена")
+                        report(if (playlist == null) ui(R.string.p_collection_saved) else ui(R.string.p_playlist_saved))
                     } catch (e: Exception) { report(e.reason()) }
                 }
             } catch (e: Exception) { report(e.reason()) }
@@ -1083,7 +1094,7 @@ class Playback : Service() {
     }
 
     private fun readCollection(uri: android.net.Uri, file: File) {
-        val stream = contentResolver.openInputStream(uri) ?: error("Файл недоступен")
+        val stream = contentResolver.openInputStream(uri) ?: error(ui(R.string.p_file_unavailable))
         stream.use { input ->
             file.outputStream().use { out ->
                 val buffer = ByteArray(32768)
@@ -1092,20 +1103,21 @@ class Playback : Service() {
                     val n = input.read(buffer)
                     if (n < 0) break
                     total += n
-                    check(total <= 64 * 1024 * 1024) { "Файл больше 64 МиБ" }
+                    check(total <= 64 * 1024 * 1024) { ui(R.string.p_file_exceeds_64_mib) }
                     out.write(buffer, 0, n)
                 }
             }
         }
     }
 
-    private fun importFile(file: File, report: (String) -> Unit) {
+    private fun importFile(file: File, origin: String, report: (String) -> Unit) {
         try {
-            val result = Native.importCollection(file.path)
+            val result = Native.importCollection(file.path, origin)
+            if (origin.isNotEmpty()) publishLists = true
             if (result.order.isNotEmpty()) {
                 workerTracks = List(workerTracks.size) { i -> workerTracks[result.order.getOrNull(i) ?: i] }
             }
-            publishLibrary = true
+            if (origin.isEmpty()) publishLibrary = true
             execute(Action.POLL, 0)
             report(result.message)
         } catch (e: Exception) {
@@ -1113,8 +1125,10 @@ class Playback : Service() {
         } finally {
             file.delete()
             // Даже при ошибке списков темы могли сохраниться.
-            loadLook()
-            updateReminders()
+            if (origin.isEmpty()) {
+                loadLook()
+                updateReminders()
+            }
         }
     }
 
@@ -1217,7 +1231,7 @@ class Playback : Service() {
             if (focus == null) when (action) {
                 Action.PLAY, Action.SELECT, Action.PLAY_LIST, Action.PLAY_QUEUED,
                 Action.PLAY_WIDGET, Action.PREVIOUS, Action.NEXT -> if (!requestFocus()) {
-                    report("Звук занят другим приложением или звонком")
+                    report(ui(R.string.p_audio_in_use))
                     return
                 }
                 else -> Unit
@@ -1259,7 +1273,7 @@ class Playback : Service() {
                     if (order != null) queue = order
                     if (tracks.isEmpty()) {
                         state = null
-                        error = "Нет доступных треков"
+                        error = ui(R.string.p_no_tracks_available)
                         currentCover = null
                         cancelCover(media)
                         media.setMetadata(null)
@@ -1364,13 +1378,13 @@ class Playback : Service() {
 
     private fun update(next: State, action: Action, changed: Boolean) {
         tracks.getOrNull(next.skipped)?.let {
-            Toast.makeText(this, "Не открылся трек «${it.title}»", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, ui(R.string.p_couldnt_open, it.title), Toast.LENGTH_SHORT).show()
         }
         val restarted = next.position < (state?.position ?: 0L)
         val refresh = changed || next.playing != state?.playing
         val heldChanged = next.held != state?.held
         state = next
-        error = if (next.outputLost) "Нет выхода звука" else null
+        error = if (next.outputLost) ui(R.string.p_no_audio_output) else null
         changed()
         if (!refresh && !restarted && !heldChanged) when (action) {
             Action.POLL, Action.DUCK, Action.GAIN, Action.HOLD -> return
@@ -1421,10 +1435,10 @@ class Playback : Service() {
             .setContentTitle(item.title).setContentText(item.artist)
             .setLargeIcon(currentCover).setOnlyAlertOnce(true)
         if (Build.VERSION.SDK_INT < 33) {
-            notification.addAction(control(Action.PREVIOUS, android.R.drawable.ic_media_previous, "Назад"))
-            notification.addAction(if (playing) control(Action.PAUSE, android.R.drawable.ic_media_pause, "Пауза")
-                else control(Action.PLAY, android.R.drawable.ic_media_play, "Играть"))
-            notification.addAction(control(Action.NEXT, android.R.drawable.ic_media_next, "Дальше"))
+            notification.addAction(control(Action.PREVIOUS, android.R.drawable.ic_media_previous, ui(R.string.p_back)))
+            notification.addAction(if (playing) control(Action.PAUSE, android.R.drawable.ic_media_pause, ui(R.string.p_pause))
+                else control(Action.PLAY, android.R.drawable.ic_media_play, ui(R.string.p_play)))
+            notification.addAction(control(Action.NEXT, android.R.drawable.ic_media_next, ui(R.string.p_notification_next)))
             style.setShowActionsInCompactView(0, 1, 2)
         }
         startForeground(1, notification.setStyle(style).build())
@@ -1473,7 +1487,7 @@ internal fun readThumbnail(item: Track, cache: String, side: Int, rowPixels: Int
         options.inJustDecodeBounds = true
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
         val size = maxOf(options.outWidth, options.outHeight)
-        check(size in 1..2048) { "Недопустимый размер GIF или BMP" }
+        check(size in 1..2048) { ui(R.string.p_invalid_gif_or_bmp_size) }
         options.inJustDecodeBounds = false
         options.inSampleSize = 1
         while (size / options.inSampleSize >= 2 * side) options.inSampleSize *= 2
@@ -1481,5 +1495,5 @@ internal fun readThumbnail(item: Track, cache: String, side: Int, rowPixels: Int
             options.inSampleSize *= 2
     }
     return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-        ?: error("Не удалось прочитать миниатюру")
+        ?: error(ui(R.string.p_couldnt_read_the_thumbnail))
 }

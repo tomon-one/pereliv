@@ -29,7 +29,7 @@ impl Update {
         match tags::write_track_gain_if(path, self.gain, sound, expected, active) {
             Ok(stat) => match Stamp::from_metadata(&stat) {
                 Ok(new) => self.stamp = new,
-                Err(error) => eprintln!("Не удалось обновить данные {}: {error}", path.display()),
+                Err(error) => eprintln!("{}", crate::i18n::update_failed(&error, path.display())),
             },
             Err(TagError::Busy) => self.write_later = true,
             Err(TagError::ReadOnly | TagError::Unsupported) => {}
@@ -99,7 +99,7 @@ impl Sweep {
                         Ok(Some((m, sound))) => (m.gain_db(), sound),
                         Ok(None) => break,
                         Err(error) => {
-                            eprintln!("Не удалось измерить громкость {}: {error}", path.display());
+                            eprintln!("{}", crate::i18n::loudness(&error, path.display()));
                             continue;
                         }
                     }
@@ -140,7 +140,7 @@ impl Sweep {
         match worker {
             Ok(worker) => Some(Self { control, results, worker: Some(worker) }),
             Err(error) => {
-                eprintln!("Не удалось начать замер громкости: {error}");
+                eprintln!("{}", crate::i18n::measure_failed(&error));
                 None
             }
         }
@@ -157,7 +157,7 @@ impl Sweep {
         if let Some(worker) = self.worker.take() {
             #[cfg(target_os = "android")]
             worker.thread().unpark();
-            if worker.join().is_err() { eprintln!("Прерван замер громкости"); }
+            if worker.join().is_err() { eprintln!("{}", crate::i18n::tr("Прерван замер громкости")); }
         }
     }
 }

@@ -31,8 +31,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 private val directions = listOf("up","down","right","left","rise","fall","round")
-private val labels = listOf("Снизу вверх","Сверху вниз","Слева направо","Справа налево",
-    "Из угла вверх","Из угла вниз","Из середины")
 private val orientations = arrayOf(Orientation.BOTTOM_TOP,Orientation.TOP_BOTTOM,Orientation.LEFT_RIGHT,
     Orientation.RIGHT_LEFT,Orientation.BL_TR,Orientation.TL_BR,Orientation.TOP_BOTTOM)
 
@@ -709,7 +707,7 @@ internal class Look(context: Context, val data: JSONObject, previous: Look?) {
         previous?.season == season -> previous.scene
         else -> Native.scene(season).let {
             BitmapFactory.decodeByteArray(it,0,it.size) ?: run {
-                Toast.makeText(context,"Не удалось открыть рисунок сезонной темы",Toast.LENGTH_SHORT).show()
+                Toast.makeText(context,ui(R.string.p_couldnt_open_seasonal_artwork),Toast.LENGTH_SHORT).show()
                 null
             }
         }
@@ -1130,15 +1128,17 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
         cards[tab].addView(row)
     }
 
+    private val labels = listOf(ui(R.string.p_bottom_to_top),ui(R.string.p_top_to_bottom),ui(R.string.p_left_to_right),ui(R.string.p_right_to_left),
+        ui(R.string.p_diagonally_up),ui(R.string.p_diagonally_down),ui(R.string.p_from_the_center))
     private val shades = listOf("system","light","dark")
-    private val shadeNames = listOf("Система","Светлая","Тёмная")
+    private val shadeNames = listOf(ui(R.string.system_default),ui(R.string.p_light),ui(R.string.p_dark))
     private val tints = listOf("none","light","fair","strong")
-    private val tintNames = listOf("нет","слегка","заметно","сильно")
+    private val tintNames = listOf(ui(R.string.p_none),ui(R.string.p_subtle),ui(R.string.p_medium),ui(R.string.p_strong))
     private val shade:Button = settingButton { chooseShade() }
     private fun chooseShade()=select(shade.parent as View,shadeNames,shades.indexOf(data.getString("shade"))) {
         change("shade",shades[it])
     }
-    private val palette = label("Цвет")
+    private val palette = label(ui(R.string.p_color))
     private val colors = LinearLayout(context).apply {
         orientation=LinearLayout.VERTICAL
         form.addView(this)
@@ -1147,21 +1147,21 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
     private val seasons = LinearLayout(context).apply { orientation=LinearLayout.VERTICAL }
     private fun addRemoveButton() {
         val button=Button(context)
-        button.text="Удалить"
+        button.text=ui(R.string.p_delete)
         button.isAllCaps=false
         button.setOnClickListener { removeTheme() }
         actions.addView(button,LinearLayout.LayoutParams(-1,-2))
     }
     private fun removeTheme() {
         val name = look.active.getString("name")
-        panelDialog(owner,look).setMessage("Удалить тему «$name»?").setPositiveButton("Удалить") { _,_ ->
+        panelDialog(owner,look).setMessage(ui(R.string.p_delete_theme, name)).setPositiveButton(ui(R.string.p_delete)) { _,_ ->
             change("remove",name)
-        }.setNegativeButton("Отменить",null).show()
+        }.setNegativeButton(ui(R.string.p_cancel_label),null).show()
     }
     private val tint:Button = settingButton { chooseTint() }
     private fun chooseTint()=select(tint.parent as View,tintNames,data.getInt("tint")) { change("tint",tints[it]) }
-    private val runs = check("Градиент фона","runs")
-    private val samples = label("Направление градиента").apply {
+    private val runs = check(ui(R.string.p_background_gradient),"runs")
+    private val samples = label(ui(R.string.p_gradient_direction)).apply {
         minHeight=48.dp
         gravity=Gravity.CENTER_VERTICAL
         isFocusable=true
@@ -1197,15 +1197,15 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
             setBounds(0,0,52.dp,28.dp)
         }
     }
-    private val blur = check("Размытие стекла","blur")
+    private val blur = check(ui(R.string.p_glass_blur),"blur")
     private val amount = label("")
     private val veil = SettingSlider(context).apply {
-        contentDescription = "Непрозрачность стекла"
+        contentDescription = ui(R.string.p_glass_opacity)
         max = 15
         setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             var dragging = false
             override fun onProgressChanged(bar: SeekBar, n: Int, user: Boolean) {
-                amount.text = "Непрозрачность стекла · ${85+n} %"
+                amount.text = ui(R.string.p_glass_opacity_value, 85+n)
                 if (user && !dragging) change("veil",(85+n)/100.0)
             }
             override fun onStartTrackingTouch(bar: SeekBar) { dragging = true }
@@ -1216,10 +1216,10 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
         })
         form.addView(this,-1,48.dp)
     }
-    private val motion = check("Анимации","motion")
-    private val tips = check("Подсказки по долгому нажатию","tips")
+    private val motion = check(ui(R.string.p_animations),"motion")
+    private val tips = check(ui(R.string.p_long_press_tooltips),"tips")
 
-    private val titles=listOf("Облик","Коллекция","Воспроизведение","Библиотека","Сеть","Данные плеера")
+    private val titles=listOf(ui(R.string.p_appearance),ui(R.string.p_collection),ui(R.string.p_playback),ui(R.string.p_library),ui(R.string.p_network),ui(R.string.p_player_data))
     private val icons=listOf(R.drawable.panel_brush,R.drawable.panel_sparkles,R.drawable.panel_play,
         R.drawable.panel_library,R.drawable.panel_globe,R.drawable.panel_box)
     private val tabs=SwitchStrip(context,true)
@@ -1236,7 +1236,7 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
     private val content=ScrollView(context)
     private val page=LinearLayout(context).apply { orientation=LinearLayout.VERTICAL }
     private val cards=List(titles.size) { if (it==0) form else LinearLayout(context).apply { orientation=LinearLayout.VERTICAL } }
-    private val empty=TextView(context).apply { text="Ничего не найдено" }
+    private val empty=TextView(context).apply { text=ui(R.string.p_no_results) }
     private val sample=LinearLayout(context).apply { orientation=LinearLayout.VERTICAL }
     private val cover=ImageView(context)
     private val title=TextView(context)
@@ -1312,7 +1312,7 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
                 val row=card.getChildAt(j)
                 val tag=row.tag as? String
                 if (tag==null && i==0) {
-                    found=found || words.all { it in "облик цвет темы фон градиент направление палитра светлая темная система своя тема размытие непрозрачность стекла анимации интерфейс подсказки по долгому нажатию удержание кнопок" }
+                    found=found || words.all { it in ui(R.string.p_appearance_keywords) }
                     continue
                 }
                 val match=words.all { it in (titles[i].lowercase()+" "+tag.orEmpty()) }
@@ -1384,7 +1384,7 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
         trackBar.progress=state.position.toInt()
         (keys.getChildAt(2) as GlyphButton).apply {
             symbol=if (state.playing) R.drawable.panel_pause else R.drawable.panel_play
-            contentDescription=if (state.playing) "Пауза" else "Играть"
+            contentDescription=if (state.playing) ui(R.string.p_pause) else ui(R.string.p_play)
         }
         keys.getChildAt(0).isActivated=state.shuffled
         (keys.getChildAt(4) as GlyphButton).apply {
@@ -1422,20 +1422,20 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
         content.isVerticalScrollBarEnabled=false
         val top=LinearLayout(context).apply { gravity=Gravity.CENTER_VERTICAL }
         val back=GlyphButton(context,R.drawable.panel_back)
-        back.contentDescription="Назад"
+        back.contentDescription=ui(R.string.p_back)
         back.setOnClickListener { dismiss(true) }
         top.addView(back,48.dp,48.dp)
         top.addView(TextView(context).apply {
-            text="Настройки"
+            text=ui(R.string.p_settings)
             setTypeface(Typeface.DEFAULT,Typeface.BOLD)
             textSize=16f
         },LinearLayout.LayoutParams(0,-2,1f))
         val find=GlyphButton(context,R.drawable.panel_search)
-        find.contentDescription="Поиск по настройкам"
+        find.contentDescription=ui(R.string.p_search_settings)
         find.setOnClickListener {
             val search=search ?: EditText(context).also { search ->
                 this.search=search
-                search.hint="Поиск по настройкам"
+                search.hint=ui(R.string.p_search_settings)
                 search.isSingleLine=true
                 search.visibility=View.GONE
                 search.addTextChangedListener(object:android.text.TextWatcher {
@@ -1451,7 +1451,7 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
             search.visibility=if (open) View.VISIBLE else View.GONE
             rail.visibility=if (open) View.GONE else View.VISIBLE
             find.symbol=if (open) R.drawable.panel_close else R.drawable.panel_search
-            find.contentDescription=if (open) "Закрыть поиск" else "Поиск по настройкам"
+            find.contentDescription=if (open) ui(R.string.p_close_search) else ui(R.string.p_search_settings)
             if (open) {
                 search.requestFocus()
                 context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
@@ -1471,7 +1471,7 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
         page.setPadding(pad,8.dp,pad,12.dp)
         for ((i,name) in titles.withIndex()) {
             val tab=TextView(context,null,0).apply {
-                text=when(i) { 2 -> "Звук"; 5 -> "Данные"; else -> name }
+                text=when(i) { 2 -> ui(R.string.p_sound); 5 -> ui(R.string.p_data); else -> name }
                 contentDescription=name
                 textSize=13f
                 gravity=Gravity.CENTER
@@ -1505,7 +1505,7 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
             cards[i].setPadding(pad,4.dp,pad,4.dp)
             page.addView(cards[i])
         }
-        seasons.tag="сезонные темы календарь праздники"
+        seasons.tag=ui(R.string.p_seasonal_keywords)
         cards[1].addView(seasons)
         page.addView(empty)
         val info=LinearLayout(context).apply { gravity=Gravity.CENTER_VERTICAL }
@@ -1526,7 +1526,7 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
         sample.addView(keys,-1,40.dp)
         content.addView(page)
         root.addView(content,LinearLayout.LayoutParams(-1,0,1f))
-        close.text="Закрыть плеер"
+        close.text=ui(R.string.p_close_player)
         close.textSize=13f
         close.setTypeface(Typeface.DEFAULT,Typeface.BOLD)
         close.gravity=Gravity.CENTER
@@ -1630,10 +1630,10 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
             colors.addView(row,-1,-2)
             for (i in start..minOf(start+count-1,last)) {
                 val choice=all.optJSONObject(if (i<builtins) i else own+i-builtins)
-                val title=choice?.getString("name") ?: "своя"
-                val selected=name==title
+                val title=choice?.getString("name") ?: ui(R.string.p_custom)
+                val selected=choice!=null && name==title
                 val button=TextView(context,null,0).apply {
-                    text=title
+                    text=if (i<builtins) paletteLabel(title) else title
                     gravity=Gravity.CENTER_HORIZONTAL
                     textSize=12f
                     isFocusable=true
@@ -1667,7 +1667,7 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
             R.drawable.panel_flower,R.drawable.panel_smile,R.drawable.panel_egg,R.drawable.panel_terminal,
             R.drawable.panel_moon,R.drawable.panel_tie)
         seasons.addView(TextView(context).apply {
-            text="Собрано тем: $count из "+dates.length()+"\nОткрой плеер в указанные дни. Обе даты включены, время местное. Тема останется навсегда."
+            text=ui(R.string.p_themes_collected_of, count, dates.length())+ui(R.string.p_season_dates_hint)
             textSize=13f
             compoundDrawablePadding=12.dp
             setCompoundDrawables(icon(R.drawable.panel_sparkles,look.accent),null,null,null)
@@ -1687,7 +1687,7 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
                 val season=dates.getJSONObject(i)
                 if (season.getBoolean("available")!=owned) continue
                 if (first && !owned) seasons.addView(TextView(context).apply {
-                    text="ПРЕДСТОЯЩИЕ ТЕМЫ"
+                    text=ui(R.string.p_upcoming_themes)
                     textSize=12f
                     alpha=.6f
                     setPadding(0,18.dp,0,6.dp)
@@ -1695,7 +1695,7 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
                 first=false
                 val name=season.getString("name")
                 val active=name==look.active.getString("name")
-                val value=if (!owned) "Откроется " else if (active) "Активна · " else "Сезон "
+                val value=if (!owned) ui(R.string.p_unlocks) else if (active) ui(R.string.p_active) else ui(R.string.p_season)
                 val row=LinearLayout(context).apply {
                     gravity=Gravity.CENTER_VERTICAL
                     minimumHeight=64.dp
@@ -1710,15 +1710,16 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
                 row.addView(preview,LinearLayout.LayoutParams(28.dp,28.dp).apply { marginEnd=12.dp })
                 row.addView(TextView(context).apply {
                     textSize=14f
-                    text=android.text.SpannableStringBuilder(name).apply {
+                    val label=paletteLabel(name)
+                    text=android.text.SpannableStringBuilder(label).apply {
                         append("\n"+value+season.getString("dates"))
-                        setSpan(android.text.style.RelativeSizeSpan(.84f),name.length,length,0)
-                        setSpan(android.text.style.ForegroundColorSpan(look.secondary),name.length,length,0)
+                        setSpan(android.text.style.RelativeSizeSpan(.84f),label.length,length,0)
+                        setSpan(android.text.style.ForegroundColorSpan(look.secondary),label.length,length,0)
                     }
                     alpha=if (owned) 1f else .68f
                 },LinearLayout.LayoutParams(0,-2,1f))
                 if (owned && !active) row.addView(TextView(context).apply {
-                    text="Применить"
+                    text=ui(R.string.p_apply)
                     textSize=12f
                     gravity=Gravity.CENTER
                     setTypeface(Typeface.DEFAULT,Typeface.BOLD)
@@ -1764,30 +1765,31 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
             label.text=key
             values.getValue(label).text=value
         }
-        setting(shade,"Тема",shadeName)
+        setting(shade,ui(R.string.p_theme),shadeName)
         palette.setCompoundDrawables(icon(R.drawable.panel_palette,look.text),null,null,null)
         palette.compoundDrawablePadding=12.dp
         palette.minHeight=48.dp
         swatches(look.active.getString("name"))
         val name = look.active.getString("name")
-        setting(palette,"Цвет",name)
         val custom = (data.getInt("own") until choices.length()).any {
             choices.getJSONObject(it).getString("name") == name
         }
+        val paletteName=if (custom) name else paletteLabel(name)
+        setting(palette,ui(R.string.p_color),paletteName)
         if (custom && actions.childCount==0) addRemoveButton()
         actions.visibility=if (custom) View.VISIBLE else View.GONE
-        setting(tint,"Цвет темы на фоне",tintNames[data.getInt("tint")])
+        setting(tint,ui(R.string.p_background_tint),tintNames[data.getInt("tint")])
         runs.isChecked = data.getBoolean("runs")
         samples.visibility = if (runs.isChecked) View.VISIBLE else View.GONE
         samples.setCompoundDrawables(samples.compoundDrawables[0],null,directionPreview(look.slope).raster(context,52.dp,28.dp),null)
-        samples.text="Направление градиента"
-        samples.contentDescription="Направление градиента. "+labels[look.slope]
+        samples.text=ui(R.string.p_gradient_direction)
+        samples.contentDescription=ui(R.string.p_gradient_direction_value, labels[look.slope])
         blur.isChecked = data.getBoolean("blur")
         amount.visibility = if (blur.isChecked) View.VISIBLE else View.GONE
         veil.visibility = amount.visibility
         if (!veil.isPressed) {
             veil.progress = Math.round(data.getDouble("veil")*100).toInt()-85
-            amount.text = "Непрозрачность стекла · ${85+veil.progress} %"
+            amount.text = ui(R.string.p_glass_opacity_value, 85+veil.progress)
         }
         motion.isChecked = data.getBoolean("motion")
         tips.isChecked = data.getBoolean("tips")
@@ -1801,7 +1803,7 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
             val row=colors.getChildAt(r) as LinearLayout
             for (i in 0 until row.childCount) {
                 val swatch=row.getChildAt(i) as TextView
-                if (swatch.text!=name) swatch.setTextColor(look.secondary)
+                if (swatch.text!=paletteName) swatch.setTextColor(look.secondary)
             }
         }
         val rim=cardRim()
@@ -1830,7 +1832,7 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
         val fill=rounded(color,8)
         preview.background=fill
         box.addView(preview,-1,48.dp)
-        listOf("Тон","Насыщенность","Яркость").forEachIndexed { index, label ->
+        listOf(ui(R.string.p_hue),ui(R.string.p_saturation),ui(R.string.p_brightness)).forEachIndexed { index, label ->
             box.addView(TextView(context).apply { text=label; textSize=14f; setPadding(0,12.dp,0,0) })
             box.addView(SettingSlider(context,withIcon=false).apply {
                 contentDescription = label
@@ -1847,16 +1849,16 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
                 })
             },-1,48.dp)
         }
-        panelDialog(owner,look).setTitle("Цвет темы").setView(ScrollView(context).apply { addView(box) })
-            .setPositiveButton("Готово") { _,_ -> field.setText("#%06X".format(Color.HSVToColor(hsv) and 0xffffff)) }
-            .setNegativeButton("Отменить",null).show()
+        panelDialog(owner,look).setTitle(ui(R.string.p_theme_color)).setView(ScrollView(context).apply { addView(box) })
+            .setPositiveButton(ui(R.string.p_done)) { _,_ -> field.setText("#%06X".format(Color.HSVToColor(hsv) and 0xffffff)) }
+            .setNegativeButton(ui(R.string.p_cancel_label),null).show()
     }
 
     private fun edit() {
         val box = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(16.dp,0,16.dp,0) }
         val name = EditText(context).apply {
             look.inputField(this)
-            hint = "Название темы"
+            hint = ui(R.string.p_theme_name)
             if (actions.visibility==View.VISIBLE) setText(look.active.getString("name"))
             box.addView(this,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=8.dp })
         }
@@ -1868,7 +1870,7 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
             }
             val field = EditText(context).apply {
                 look.inputField(this)
-                hint = if (i==0) "Основной · #RRGGBB" else "Цвет ${i+1} · #RRGGBB"
+                hint = if (i==0) ui(R.string.p_primary_rrggbb) else ui(R.string.p_color_rrggbb, i+1)
                 isSingleLine = true
                 row.addView(this,LinearLayout.LayoutParams(0,-2,1f))
             }
@@ -1876,7 +1878,7 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
                 gravity=Gravity.CENTER
                 textSize=18f
                 isFocusable=true
-                contentDescription = "Выбрать цвет ${i+1}"
+                contentDescription = ui(R.string.p_choose_color, i+1)
                 setOnClickListener { pick(field) }
                 row.addView(this,48.dp,48.dp)
             }
@@ -1894,9 +1896,9 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
             field.setText(if (i<line.length()) "#%06X".format(line.getLong(i) and 0xffffff) else "")
             field
         }
-        val dialog = panelDialog(owner,look).setTitle("Своя тема").setView(ScrollView(context).apply { addView(box) })
-            .setPositiveButton("Применить",null).setNegativeButton("Отмена",null)
-            .setNeutralButton("Сохранить тему",null).show()
+        val dialog = panelDialog(owner,look).setTitle(ui(R.string.p_custom_theme)).setView(ScrollView(context).apply { addView(box) })
+            .setPositiveButton(ui(R.string.p_apply),null).setNegativeButton(ui(R.string.p_cancel),null)
+            .setNeutralButton(ui(R.string.p_save_theme),null).show()
         val save=dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
         save.isEnabled=name.text.isNotBlank()
         name.addTextChangedListener(object:android.text.TextWatcher {
@@ -1910,7 +1912,7 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
                 val hex = field.text.toString().trim().removePrefix("#")
                 if (hex.isEmpty() && field!==fields.first()) continue
                 if (!hex.matches(Regex("[0-9a-fA-F]{6}"))) {
-                    field.error = "Введи шесть цифр от 0 до F"
+                    field.error = ui(R.string.p_invalid_hex_color)
                     return@OnClickListener
                 }
                 colors.put(Color.parseColor("#$hex").toLong() and 0xffffffffL)

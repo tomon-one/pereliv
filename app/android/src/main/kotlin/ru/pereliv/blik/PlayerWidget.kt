@@ -132,7 +132,7 @@ internal class WidgetPanel(private val context: Context, ids: IntArray? = null) 
     }
 
     private fun RemoteViews.button(layout: Int, playing: Boolean) {
-        setContentDescription(R.id.play, if (playing) "Пауза" else "Играть")
+        setContentDescription(R.id.play, if (playing) ui(R.string.p_pause) else ui(R.string.p_play))
         if (layout == R.layout.widget_cover) {
             setImageViewResource(R.id.play, if (playing) R.drawable.widget_pause else R.drawable.widget_play)
         } else {
@@ -147,20 +147,20 @@ internal class WidgetPanel(private val context: Context, ids: IntArray? = null) 
         val (w, h) = size
         val current = list.optJSONArray(0)
         val title = current?.optString(2).orEmpty()
-        setTextViewText(R.id.title, title.ifEmpty { context.getString(R.string.widget_nothing) })
+        setTextViewText(R.id.title, title.ifEmpty { ui(R.string.widget_nothing) })
         setInt(R.id.title, "setGravity", if (title.isEmpty()) Gravity.CENTER else Gravity.START)
         setTextViewText(R.id.artist, current?.optString(3))
         setViewVisibility(R.id.artist, if (title.isEmpty() || h < 60 && size.layout == R.layout.widget_bar) View.GONE else View.VISIBLE)
         setOnClickPendingIntent(R.id.cover, PendingIntent.getActivity(context, 0,
             context.playerIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE))
-        setContentDescription(R.id.cover, "Открыть плеер")
+        setContentDescription(R.id.cover, ui(R.string.p_open_player))
         setOnClickPendingIntent(R.id.play, control("TOGGLE"))
         if (size.layout != R.layout.widget_cover) {
             setOnClickPendingIntent(R.id.prev, control(Action.PREVIOUS.name))
             setOnClickPendingIntent(R.id.next, control(Action.NEXT.name))
-            setContentDescription(R.id.prev, "Предыдущий")
-            setContentDescription(R.id.next, "Следующий")
+            setContentDescription(R.id.prev, ui(R.string.p_previous))
+            setContentDescription(R.id.next, ui(R.string.p_widget_next))
         }
 
         fun art(view: Int, row: JSONArray?, width: Int, height: Int, radius: Int, corners: Int = 15) {

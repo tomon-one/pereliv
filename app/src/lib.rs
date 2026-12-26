@@ -15,6 +15,7 @@ mod drop;
 
 const NOTICES: &str = include_str!("../notices.txt");
 
+mod i18n;
 mod catalog;
 mod covers;
 pub use covers::Cover;
@@ -237,13 +238,13 @@ impl Session {
         // В приложении можно открыть файл до появления папки Music. Не помечать кэш
         // пропавшим из-за недоступного диска.
         let watch = (startup == Startup::Desktop).then(library::watch).transpose();
-        let problem = watch.as_ref().err().map(|e| format!("Автообновление недоступно. {e}"));
+        let problem = watch.as_ref().err().map(crate::i18n::watch);
         let watch = watch.unwrap_or(None);
         let (mut scan, readable) = match library::rescan(folder, &[], &[], &recovery, watch.as_ref()) {
             Ok(scan) => (scan, true),
             Err(error) if startup != Startup::Library => {
                 let mut scan = library::Scan::default();
-                scan.issues.push(format!("Не удалось прочитать папку музыки\n{error}"));
+                scan.issues.push(crate::i18n::music_folder(&error));
                 (scan, false)
             }
             Err(error) => return Err(error),
@@ -279,10 +280,10 @@ impl Session {
         }
         scan.issues.sort_unstable();
         if let Some(data) = &profile {
-            data.note(&format!("Запуск · треков {available} · ошибок {}", scan.issues.len()), false, None);
+            data.note(&crate::i18n::startup(available, scan.issues.len()), false, None);
         }
         if tracks.is_empty() && startup == Startup::Library {
-            let mut message = String::from("Нет доступных треков");
+            let mut message = String::from(crate::i18n::tr("Нет доступных треков"));
             for issue in scan.issues {
                 message.push('\n');
                 message.push_str(&issue);
@@ -329,7 +330,7 @@ impl Session {
 
     fn set_erase_now(&mut self, on: bool) -> Result<()> {
         if self.erase_now() == on { return Ok(()); }
-        self.profile.as_mut().ok_or_else(|| Error::other("Профиль не открыт"))?
+        self.profile.as_mut().ok_or_else(|| Error::other(crate::i18n::tr("Профиль не открыт")))?
             .preferences([("eraseNow", on.into())])
     }
 
@@ -377,7 +378,7 @@ impl Session {
             };
             scan.issues.sort_unstable();
             if let Some(data) = &self.profile && (reuse.is_some() || scan.issues != self.issues) {
-                data.note(&format!("Обновление · треков {} · ошибок {}", self.available, scan.issues.len()), false, None);
+                data.note(&crate::i18n::refresh(self.available, scan.issues.len()), false, None);
             }
             self.issues = scan.issues;
             self.failed = scan.failed;
@@ -550,7 +551,7 @@ impl Session {
 
     fn list(&self, index: usize) -> Result<&[usize]> {
         self.playlists().get(index).map(Playlist::tracks)
-            .ok_or_else(|| Error::other("Нет такого списка"))
+            .ok_or_else(|| Error::other(crate::i18n::tr("Нет такого списка")))
     }
 
     fn count_played(&mut self) {
@@ -589,7 +590,7 @@ impl Session {
 
     /// Применить новый порядок активного источника, не переоткрывая текущий поток.
     pub fn continue_from(&mut self, tracks: Vec<usize>) -> Result<State> {
-        if self.tracks.is_empty() { return Err(Error::other("Нет доступных треков")); }
+        if self.tracks.is_empty() { return Err(Error::other(crate::i18n::tr("Нет доступных треков"))); }
         self.skipped = None;
         self.poll()?;
         self.queue.continue_from(tracks, self.available)?;
@@ -603,11 +604,11 @@ impl Session {
         let old = self.sound;
         if sound == old { return Ok(self.state()); }
         if sound.blend_ms > 12000 || sound.back_ms > 10000 {
-            return Err(Error::other("Перелив до 12 секунд, возврат к началу до 10 секунд"));
+            return Err(Error::other(crate::i18n::tr("Перелив до 12 секунд, возврат к началу до 10 секунд")));
         }
         #[cfg(target_os = "linux")]
         if sound.write_gain && self.profile.is_none() {
-            return Err(Error::other("Для записи тегов нужен профиль"));
+            return Err(Error::other(crate::i18n::tr("Для записи тегов нужен профиль")));
         }
         // Сначала одна атомарная запись. При сбое не меняем звук и не запускаем запись тегов.
         if let Some(data) = &mut self.profile {
@@ -637,7 +638,7 @@ impl Session {
     }
 
     fn reset_settings(&mut self) -> Result<()> {
-        let data = self.profile.as_mut().ok_or_else(|| Error::other("Профиль не открыт"))?;
+        let data = self.profile.as_mut().ok_or_else(|| Error::other(crate::i18n::tr("Профиль не открыт")))?;
         data.reset_settings()?;
         self.apply_sound(Sound::read(self.profile.as_ref()));
         Ok(())
@@ -705,7 +706,7 @@ impl Session {
     }
 
     fn open_track(&mut self, index: usize, position_ms: i64, new_play: bool) -> Result<()> {
-        let track = self.tracks.get(index).ok_or_else(|| Error::other("Нет такого трека"))?;
+        let track = self.tracks.get(index).ok_or_else(|| Error::other(crate::i18n::tr("Нет такого трека")))?;
         let position_ms = track.clamp(position_ms);
         let gain = self.gain(index);
         let opened = if position_ms == 0 {
@@ -828,7 +829,7 @@ impl Session {
                 }
                 Ok(None) => break,
                 Err(error) => {
-                    eprintln!("Не открылся трек {}: {error}", track.title);
+                    eprintln!("{}", crate::i18n::track_failed(&error, &track.title));
                     self.skipped = Some(index);
                     skipped += 1;
                 }
@@ -845,12 +846,12 @@ impl Session {
         let result = self.run(command, results);
         if let Some(data) = &self.profile {
             if let Err(e) = &result {
-                data.note(&format!("Ошибка · {command:?} · {}", e.kind()), false, None);
+                data.note(&crate::i18n::failed_action(format_args!("{command:?}"), e.kind()), false, None);
             } else if before.2 != self.output_lost {
-                data.note(if self.output_lost { "Выход звука недоступен" } else { "Выход звука восстановлен" }, false, None);
+                data.note(if self.output_lost { crate::i18n::tr("Выход звука недоступен") } else { crate::i18n::tr("Выход звука восстановлен") }, false, None);
             } else if before.0 != self.id || before.1 != self.playing {
                 let name = self.tracks.get(self.queue.current()).and_then(|t| t.path.file_name()?.to_str());
-                data.note(if self.playing { "Воспроизведение" } else { "Пауза" }, true, name);
+                data.note(if self.playing { crate::i18n::tr("Воспроизведение") } else { crate::i18n::tr("Пауза") }, true, name);
             }
         }
         result
@@ -858,7 +859,7 @@ impl Session {
 
     fn run(&mut self, command: Command, results: &[i32]) -> Result<State> {
         if self.tracks.is_empty() {
-            if !matches!(command, Command::Poll | Command::Pause) { return Err(Error::other("Нет доступных треков")); }
+            if !matches!(command, Command::Poll | Command::Pause) { return Err(Error::other(crate::i18n::tr("Нет доступных треков"))); }
             if self.pending_save { self.save()?; }
             return Ok(self.state());
         }
@@ -871,7 +872,7 @@ impl Session {
         if revision != self.queue.revision && matches!(command,
             Command::PlayQueued(_) | Command::Move { .. } | Command::Remove(_)) {
             self.pending_save = true;
-            return Err(Error::other("Порядок треков изменился"));
+            return Err(Error::other(crate::i18n::tr("Порядок треков изменился")));
         }
         // Пока команда ждала, мог начаться следующий трек. Не перематывать его.
         let command = match command {
@@ -899,7 +900,7 @@ impl Session {
                 self.source = Source::List(list);
             }
             Command::PlayList { list, at } => {
-                let index = *self.list(list)?.get(at).ok_or_else(|| Error::other("Нет трека в списке"))?;
+                let index = *self.list(list)?.get(at).ok_or_else(|| Error::other(crate::i18n::tr("Нет трека в списке")))?;
                 self.open_track(index, 0, true)?;
                 if self.source == Source::List(list) && self.queue.follows_source() {
                     self.queue.select_in_source(at);
@@ -910,7 +911,7 @@ impl Session {
                 self.set_playing(true);
             }
             Command::MoveInList { list, from, to } => {
-                let data = self.profile.as_mut().ok_or_else(|| Error::other("Профиль не открыт"))?;
+                let data = self.profile.as_mut().ok_or_else(|| Error::other(crate::i18n::tr("Профиль не открыт")))?;
                 let sorted = data.move_track(list, from, to, &self.tracks)?;
                 if sorted {
                     self.sync_lists()?;
@@ -922,11 +923,11 @@ impl Session {
             }
             Command::Select(index) => {
                 if index >= self.available {
-                    return Err(Error::other("Нет такого трека"));
+                    return Err(Error::other(crate::i18n::tr("Нет такого трека")));
                 }
                 if !results.is_empty() && (results[0] < 0 || results[results.len()-1] as usize >= self.available
                     || results.windows(2).any(|p| p[0] >= p[1]) || results.binary_search(&(index as i32)).is_err()) {
-                    return Err(Error::other("Результаты поиска изменились"));
+                    return Err(Error::other(crate::i18n::tr("Результаты поиска изменились")));
                 }
                 self.open_track(index, 0, true)?;
                 if !results.is_empty() {
@@ -941,13 +942,13 @@ impl Session {
                 self.set_playing(true);
             }
             Command::PlayQueued(at) => {
-                let index = *self.queue().get(at).ok_or_else(|| Error::other("Нет трека в очереди"))?;
+                let index = *self.queue().get(at).ok_or_else(|| Error::other(crate::i18n::tr("Нет трека в очереди")))?;
                 self.play_queued(index, true)?;
             }
             #[cfg(any(target_os = "android", test))]
             Command::PlayWidget { at, key } => {
                 let index = self.queue().get(at).filter(|&&id| self.tracks[id].widget_key() == key)
-                    .ok_or_else(|| Error::other("Очередь уже изменилась"))?;
+                    .ok_or_else(|| Error::other(crate::i18n::tr("Очередь уже изменилась")))?;
                 self.play_queued(*index, true)?;
             }
             Command::Next => self.advance(true)?,
@@ -986,7 +987,7 @@ impl Session {
             Command::Remove(index) => self.queue.remove(index),
             Command::PlayNext(index) | Command::AddToEnd(index) => {
                 if index >= self.available {
-                    return Err(Error::other("Нет такого трека"));
+                    return Err(Error::other(crate::i18n::tr("Нет такого трека")));
                 }
                 self.queue.put(index, matches!(command, Command::PlayNext(_)));
             }
@@ -1109,7 +1110,7 @@ impl Session {
                 if path.symlink_metadata().is_ok_and(|s| s.is_file()) {
                     ids.push(id);
                 } else {
-                    failures.push(format!("{} — файл недоступен", path.display()));
+                    failures.push(crate::i18n::unavailable(path.display()));
                 }
             } else {
                 match library::outside(path) {
@@ -1139,6 +1140,6 @@ impl Session {
             self.save()?;
         }
         if failures.is_empty() { Ok(()) }
-        else { Err(Error::other(format!("Не открылись файлы ({})\n{}", failures.len(), failures.join("\n")))) }
+        else { Err(Error::other(crate::i18n::failed_files(failures.len(), failures.join("\n")))) }
     }
 }

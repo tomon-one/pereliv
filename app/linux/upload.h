@@ -1,4 +1,5 @@
 #pragma once
+#include "language.h"
 #include "catalog.h"
 #include "mpris.h"
 #include <QFutureWatcher>
@@ -101,7 +102,7 @@ public:
     void begin(QThreadPool *pool, const BlikTrack &track, const QByteArray &cache,
                std::function<void(const CoverHost *, QString)> callback) {
         done = std::move(callback);
-        if (choices.isEmpty()) return done(nullptr, "Укажи Client ID Imgur");
+        if (choices.isEmpty()) return done(nullptr, uiText("Укажи Client ID Imgur"));
         const auto path = QByteArray(track.cover_path.data, track.cover_path.len);
         using Result = std::pair<QByteArray, QString>;
         auto *job = new QFutureWatcher<Result>(this);
@@ -118,7 +119,7 @@ public:
             if (!bytes) return {{}, QString::fromUtf8(pereliv_error())};
             auto jpeg=coverJpeg(bytes,len,512);
             pereliv_free_bytes(bytes, len);
-            if (jpeg.isEmpty()) return {{}, "Не удалось подготовить обложку в JPEG"};
+            if (jpeg.isEmpty()) return {{}, uiText("Не удалось подготовить обложку в JPEG")};
             return {std::move(jpeg), {}};
         }));
     }

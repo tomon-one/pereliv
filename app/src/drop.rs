@@ -44,13 +44,13 @@ impl Import {
             }
         }
         let mut input = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(from)?;
-        if Stamp::from_metadata(&input.metadata()?)? != stamp { return Err(Error::other("Файл изменился")); }
+        if Stamp::from_metadata(&input.metadata()?)? != stamp { return Err(Error::other(crate::i18n::tr("Файл изменился"))); }
         let draft = music.join(format!(".pereliv-tmp-{:x}", fastrand::u64(..)));
         let mut output = OpenOptions::new().create_new(true).write(true).mode(0o600).open(&draft)?;
         let mut copy = || -> Result<_> {
             let bytes = io::copy(&mut input, &mut output)?;
             if bytes != input.metadata()?.len() || !stamp.matches(from) {
-                return Err(Error::other("Файл изменился при копировании"));
+                return Err(Error::other(crate::i18n::tr("Файл изменился при копировании")));
             }
             output.sync_all()?;
             publish(&draft, music, name)
@@ -61,13 +61,13 @@ impl Import {
             let remove = || -> Result<()> {
                 File::open(music)?.sync_all()?;
                 if !stamp.matches(from) || !Stamp::from_metadata(&output.metadata()?)?.matches(&to) {
-                    return Err(Error::other("Файл изменился"));
+                    return Err(Error::other(crate::i18n::tr("Файл изменился")));
                 }
                 fs::remove_file(from)
             };
             match remove() {
                 Ok(()) => { self.changes.moved.insert(from.to_owned(), to); }
-                Err(e) => self.changes.errors.push(format!("Копия создана, исходник сохранён — {}: {e}", from.display())),
+                Err(e) => self.changes.errors.push(crate::i18n::copied(&e, from.display())),
             }
         }
         Ok(())

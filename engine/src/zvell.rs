@@ -1,4 +1,5 @@
 //! Потоковый декодер ZVLG v6 через C API ZVELL.
+use crate::i18n::tr;
 use std::fs::File;
 use std::io;
 use std::os::fd::IntoRawFd;
@@ -72,11 +73,11 @@ impl Decoder {
             else { zvell_decoder_audio(file.as_ptr(), &mut info) }
         };
         let Some(stream) = NonNull::new(stream) else {
-            return Err(ReadError::Broken("не читается заголовок ZVLG v6".into()));
+            return Err(ReadError::Broken(tr("не читается заголовок ZVLG v6").into()));
         };
         decoder.stream = Some(stream);
         if info.channels != 2 || !matches!(info.bits, 16 | 24) || !(MIN_RATE..=MAX_RATE).contains(&info.rate) {
-            return Err(ReadError::Unsupported("параметры ZVLG".into()));
+            return Err(ReadError::Unsupported(tr("параметры ZVLG").into()));
         }
         decoder.scale = 1.0 / (1u32 << (info.bits - 1)) as f32;
         let metadata = if info.metadata_size == 0 { None } else {
@@ -92,7 +93,7 @@ impl Decoder {
         self.pcm.resize(BLOCK * 2, 0);
         let count = unsafe { zvell_read(self.stream.unwrap().as_ptr(), self.pcm.as_mut_ptr(), BLOCK as u32) };
         if !(0..=BLOCK as i32).contains(&count) {
-            return Err(ReadError::Broken("не читается блок ZVLG".into()));
+            return Err(ReadError::Broken(tr("не читается блок ZVLG").into()));
         }
         out.extend(self.pcm[..count as usize * 2].iter().map(|&sample| sample as f32 * self.scale));
         Ok(count != 0)
@@ -100,12 +101,12 @@ impl Decoder {
 
     pub fn seek(&mut self, frame: u64) -> Result<(), ReadError> {
         if unsafe { zvell_seek(self.stream.unwrap().as_ptr(), frame) } == 1 { Ok(()) }
-        else { Err(ReadError::Broken("не удалось перемотать ZVLG".into())) }
+        else { Err(ReadError::Broken(tr("не удалось перемотать ZVLG").into())) }
     }
 }
 
 fn read_metadata(mut bytes: &[u8]) -> Result<MetadataRevision, ReadError> {
-    let bad = || ReadError::Broken("неверный блок метаданных ZVLG".into());
+    let bad = || ReadError::Broken(tr("неверный блок метаданных ZVLG").into());
     let mut metadata = MetadataBuilder::new(FLAC_METADATA_INFO);
     while !bytes.is_empty() {
         let header: [u8; 4] = bytes.get(..4).ok_or_else(bad)?.try_into().unwrap();

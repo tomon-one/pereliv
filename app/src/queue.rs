@@ -223,7 +223,7 @@ impl Queue {
     pub fn continue_from(&mut self, tracks: Vec<usize>, count: usize) -> Result<()> {
         let mut seen = HashSet::with_capacity(tracks.len());
         if tracks.iter().any(|&id| id >= count || !seen.insert(id)) {
-            return Err(Error::other("В списке есть неизвестный или повторный трек"));
+            return Err(Error::other(crate::i18n::tr("В списке есть неизвестный или повторный трек")));
         }
         self.start_list(tracks, self.current());
         Ok(())
@@ -275,7 +275,7 @@ impl Queue {
 
     pub fn move_track(&mut self, from: usize, to: usize) -> Result<()> {
         if from >= self.order.len() || to >= self.order.len() {
-            return Err(Error::other("Нет такой позиции в очереди"));
+            return Err(Error::other(crate::i18n::tr("Нет такой позиции в очереди")));
         }
         if from == to {
             return Ok(());

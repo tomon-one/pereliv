@@ -2,6 +2,7 @@
 //! Методы зовутся из потока окна и не ждут карту: выход открывает и держит свой поток (`Keeper`).
 //! Поток звука не ждёт и не выделяет память.
 
+use crate::i18n::{self, tr};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc;
@@ -76,8 +77,8 @@ pub enum PlayerError {
 impl std::fmt::Display for PlayerError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            PlayerError::NoDevice => write!(f, "нет устройства вывода звука"),
-            PlayerError::Device(e) => write!(f, "устройство звука: {e}"),
+            PlayerError::NoDevice => f.write_str(tr("нет устройства вывода звука")),
+            PlayerError::Device(e) => write!(f, "{}: {e}", tr("устройство звука")),
             PlayerError::Read(e) => write!(f, "{e}"),
         }
     }
@@ -194,7 +195,7 @@ impl Player {
             Ok(Err(e)) => return Err(e),
             Ok(Ok(())) => {}
             Err(_) => {
-                eprintln!("звук: выход не открылся за {} с, окно — без него", START_WAIT.as_secs());
+                eprintln!("{}", i18n::device_timeout(START_WAIT.as_secs()));
                 player.out.say_silent();
             }
         }
@@ -336,7 +337,7 @@ impl Player {
     fn free_retired(&mut self) {
         while let Ok(deck) = self.retired.pop() {
             if let Some(trouble) = deck.source.trouble() {
-                eprintln!("звук: трек {}: {trouble}", deck.id);
+                eprintln!("{} {}: {trouble}", tr("звук: трек"), deck.id);
             }
         }
     }
@@ -389,7 +390,7 @@ impl Keeper {
     fn keep(&mut self, paused: bool, idle: Duration, woken: bool, retry_now: bool) {
         if self.audio.is_poisoned() {
             // Паника в потоке звука: микшер новый, играющий окно начнёт заново
-            eprintln!("звук: сбой в потоке звука, треки начаты заново");
+            eprintln!("{}", tr("звук: сбой в потоке звука, треки начаты заново"));
             self.renew_mixer(self.out.rate.load(Ordering::SeqCst));
             self.audio.clear_poison();
         }
@@ -422,7 +423,7 @@ impl Keeper {
         *lock(&self.out.opening) = None;
         if let Err(e) = &result {
             if !matches!(e, PlayerError::NoDevice) {
-                eprintln!("звук: {e}");
+                eprintln!("{}: {e}", tr("звук"));
             }
             self.out.say_silent();
         }
@@ -464,7 +465,7 @@ impl Keeper {
             self.out.tell(Event::OutputBack);
         }
         if was_silent || self.first.is_none() {
-            eprintln!("звук: выход открыт заново, {new_rate} Гц");
+            eprintln!("{}", i18n::device_reopened(new_rate));
         }
         Ok(())
     }
@@ -559,7 +560,7 @@ fn open_stream(
     let on_error = move |e: cpal::Error| {
         // Перенаправление на новое устройство, задержка, пропуск — звук идёт дальше
         if !matches!(e.kind(), cpal::ErrorKind::DeviceChanged | cpal::ErrorKind::RealtimeDenied | cpal::ErrorKind::Xrun) {
-            eprintln!("звук: {e}");
+            eprintln!("{}: {e}", tr("звук"));
             broken.broken.store(true, Ordering::Relaxed);
         }
     };
@@ -584,7 +585,7 @@ fn open_stream(
         SampleFormat::I32 => {
             device.build_output_stream::<i32, _, _>(config, play(audio, now, channels, to_i32), on_error, None)
         }
-        other => return Err(PlayerError::Device(format!("формат {other} не поддерживается"))),
+        other => return Err(PlayerError::Device(i18n::device_format(other))),
     }
     .map_err(|e| PlayerError::Device(e.to_string()))?;
     stream.play().map_err(|e| PlayerError::Device(e.to_string()))?;

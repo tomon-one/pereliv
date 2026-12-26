@@ -16,7 +16,7 @@ impl super::Session {
     pub(super) fn catalog_requests(&self, artist: &str, title: &str, shop: bool) -> Result<[Option<Request>; 2]> {
         let requests = self.network()?.search(artist, title, shop)?;
         if let Some(data) = &self.profile {
-            for request in requests.iter().flatten() { data.note("Поиск по каталогу", true, Some(&request.url)); }
+            for request in requests.iter().flatten() { data.note(crate::i18n::tr("Поиск по каталогу"), true, Some(&request.url)); }
         }
         Ok(requests)
     }
@@ -31,8 +31,8 @@ impl Network<'_> {
         self.check_access(shop)?;
         let words = format!("{} {}", artist.trim(), title.trim());
         let words = words.trim();
-        if words.is_empty() { return Err(Error::other("Укажи название или исполнителя")); }
-        if words.len() > 2048 { return Err(Error::other("Слишком длинный запрос")); }
+        if words.is_empty() { return Err(Error::other(crate::i18n::tr("Укажи название или исполнителя"))); }
+        if words.len() > 2048 { return Err(Error::other(crate::i18n::tr("Слишком длинный запрос"))); }
         let mut query = String::with_capacity(words.len());
         for b in words.bytes() {
             match b {
@@ -47,19 +47,19 @@ impl Network<'_> {
     }
 
     fn check_access(&self, shop: bool) -> Result<()> {
-        if !self.online { return Err(Error::other("Интернет отключён в настройках")); }
-        if shop && !self.shops() { return Err(Error::other("Ссылки на покупку отключены")); }
+        if !self.online { return Err(Error::other(crate::i18n::tr("Интернет отключён в настройках"))); }
+        if shop && !self.shops() { return Err(Error::other(crate::i18n::tr("Ссылки на покупку отключены"))); }
         Ok(())
     }
 
     pub(super) fn album(&self, id: u64) -> Result<Request> {
-        if id == 0 { return Err(Error::other("Нет номера альбома")); }
+        if id == 0 { return Err(Error::other(crate::i18n::tr("Нет номера альбома"))); }
         self.request("api.deezer.com", &format!("/album/{id}"))
     }
 
     pub(super) fn image(&self, url: &str) -> Result<Request> {
         let (host, path) = https(url).filter(|(h, _)| image_host(h, false) || self.apple() && image_host(h, true))
-            .ok_or_else(|| Error::other("Адрес обложки недоступен"))?;
+            .ok_or_else(|| Error::other(crate::i18n::tr("Адрес обложки недоступен")))?;
         self.request(host, path)
     }
 
@@ -69,7 +69,7 @@ impl Network<'_> {
         let apple = self.apple().then(|| parse(a, "results")).flatten();
         let deezer = parse(d, "data");
         if apple.is_none() && deezer.is_none() {
-            return Err(Error::other("Каталоги не ответили. Проверь подключение и прокси"));
+            return Err(Error::other(crate::i18n::tr("Каталоги не ответили. Проверь подключение и прокси")));
         }
         let mut a = apple.iter().flatten().filter_map(|row| hit(row, true, self.shops(), shop));
         let mut d = deezer.iter().flatten().filter_map(|row| hit(row, false, self.shops(), shop));
@@ -96,7 +96,7 @@ impl Network<'_> {
                 return None;
             }
             Some(page.to_owned())
-        }).ok_or_else(|| Error::other("В каталогах трек не нашёлся"))
+        }).ok_or_else(|| Error::other(crate::i18n::tr("В каталогах трек не нашёлся")))
     }
 }
 
@@ -120,13 +120,13 @@ impl Network<'_> {
         // У карточки нет обязательного для обложек iTunes значка магазина.
         let net = Network { apple: false, ..*self };
         let [_, deezer] = net.search(&first_artist(artist), bare(title), false)?;
-        deezer.ok_or_else(|| Error::other("Deezer недоступен"))
+        deezer.ok_or_else(|| Error::other(crate::i18n::tr("Deezer недоступен")))
     }
 }
 
 #[cfg(target_os = "linux")]
 pub(super) fn discord_cover(artist: &str, title: &str, album: &str, data: &[u8]) -> Result<String> {
-    let rows = parse(data, "data").ok_or_else(|| Error::other("Некорректный ответ Deezer"))?;
+    let rows = parse(data, "data").ok_or_else(|| Error::other(crate::i18n::tr("Некорректный ответ Deezer")))?;
     let plain = |s: &str| bare(s).to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
     let artist = plain(&first_artist(artist));
     let title = plain(title);

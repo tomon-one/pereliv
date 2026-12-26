@@ -1,5 +1,6 @@
 //! Декодер Opus на libopus (`vendor/opus`): symphonia Opus не умеет, сюда приходят только пакеты звука.
 
+use crate::i18n::{self, tr};
 use std::ffi::{c_int, c_void};
 
 unsafe extern "C" {
@@ -29,19 +30,19 @@ impl Opus {
     /// `head` — OpusHead (extra_data дорожки); больше двух каналов — `Err`.
     pub fn new(head: &[u8]) -> Result<Opus, String> {
         if head.len() < 19 || &head[..8] != b"OpusHead" {
-            return Err("нет заголовка Opus".into());
+            return Err(tr("нет заголовка Opus").into());
         }
         let channels = head[9] as usize;
         let pre_skip = u16::from_le_bytes([head[10], head[11]]) as u64;
         let gain_db = i16::from_le_bytes([head[16], head[17]]) as f32 / 256.0;
         if head[18] != 0 || !(1..=2).contains(&channels) {
-            return Err(format!("Opus на {channels} каналов не поддерживается"));
+            return Err(i18n::opus_channels(channels));
         }
         let mut error: c_int = 0;
         // SAFETY: создание декодера; ошибка — в `error`, указатель живёт на время вызова
         let handle = unsafe { opus_decoder_create(48_000, channels as c_int, &mut error) };
         if handle.is_null() || error != 0 {
-            return Err(format!("libopus не открылся ({error})"));
+            return Err(format!("{} ({error})", tr("libopus не открылся")));
         }
         let gain = 10f32.powf(gain_db / 20.0);
         Ok(Opus { handle, channels, pre_skip, gain, pcm: vec![0.0; MAX_FRAMES * channels] })

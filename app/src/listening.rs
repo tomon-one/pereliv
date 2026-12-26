@@ -137,7 +137,7 @@ impl Listening {
         let mut failure = None;
         for (&date, day) in &mut self.days {
             if day.dirty && let Err(error) = day.save(&dir, date) {
-                failure = Some(Error::other(format!("Статистика за {date}: {error}")));
+                failure = Some(Error::other(crate::i18n::stats(date, &error)));
             }
         }
         self.days.retain(|&date, day| date == self.latest || day.dirty);

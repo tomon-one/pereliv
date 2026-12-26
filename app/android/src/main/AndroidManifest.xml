@@ -9,7 +9,7 @@
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
-    <application android:label="${playerLabel}" android:icon="@mipmap/ic_launcher" android:allowBackup="true"
+    <application android:name="ru.pereliv.blik.PerelivApp" android:label="${playerLabel}" android:icon="@mipmap/ic_launcher" android:allowBackup="true"
         android:requestLegacyExternalStorage="@bool/legacy_storage"
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"

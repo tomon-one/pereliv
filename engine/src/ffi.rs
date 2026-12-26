@@ -3,6 +3,7 @@
 //! Ошибка — отрицательное число или пустой указатель, текст — `pereliv_error()`.
 //! Выделенное движком окно возвращает через `pereliv_free_*`.
 
+use crate::i18n::tr;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ffi::{CStr, CString, c_char};
@@ -33,7 +34,7 @@ fn guarded<T>(f: impl FnOnce() -> T) -> Option<T> {
                 .map(|s| s.to_string())
                 .or_else(|| payload.downcast_ref::<String>().cloned())
                 .unwrap_or_default();
-            set_error(format!("сбой в движке: {what}"));
+            set_error(format!("{}: {what}", tr("сбой в движке")));
             None
         }
     }

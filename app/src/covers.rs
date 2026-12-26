@@ -116,7 +116,7 @@ impl Track {
     }
 
     pub fn cover(&self) -> Result<Vec<u8>> {
-        self.artwork().ok_or_else(|| Error::other(format!("Нет обложки у {}", self.title)))?.read()
+        self.artwork().ok_or_else(|| Error::other(crate::i18n::no_art(&self.title)))?.read()
     }
 }
 
@@ -142,7 +142,7 @@ impl<'a> Cover<'a> {
         let stat = fs::symlink_metadata(path)?;
         let source = Self { path, embedded, stamp: Stamp::from_metadata(&stat)? };
         if !stat.is_file() || source.key() != key {
-            return Err(Error::other("Источник обложки изменился"));
+            return Err(Error::other(crate::i18n::tr("Источник обложки изменился")));
         }
         Ok(source)
     }
@@ -150,24 +150,24 @@ impl<'a> Cover<'a> {
     fn read(&self) -> Result<Vec<u8>> {
         if self.embedded {
             return info::read_cover(self.path).map_err(|e| Error::other(e.to_string()))?
-                .map(|(bytes, _)| bytes).ok_or_else(|| Error::other("Встроенная обложка пропала"));
+                .map(|(bytes, _)| bytes).ok_or_else(|| Error::other(crate::i18n::tr("Встроенная обложка пропала")));
         }
         let file = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(self.path)?;
         let stat = file.metadata()?;
         if !stat.is_file() || Stamp::from_metadata(&stat)? != self.stamp || stat.len() > cover::MAX_BYTES as u64 {
-            return Err(Error::other("Обложка изменилась или превышает 32 МиБ"));
+            return Err(Error::other(crate::i18n::tr("Обложка изменилась или превышает 32 МиБ")));
         }
         let mut bytes = Vec::with_capacity(stat.len() as usize);
         file.take(cover::MAX_BYTES as u64 + 1).read_to_end(&mut bytes)?;
         if bytes.len() as u64 != stat.len() {
-            return Err(Error::other("Обложка изменилась во время чтения"));
+            return Err(Error::other(crate::i18n::tr("Обложка изменилась во время чтения")));
         }
         Ok(bytes)
     }
 
     pub fn thumbnail(&self, cache: &Path, side: u32) -> Result<Vec<u8>> {
         if !(1..=600).contains(&side) {
-            return Err(Error::other("Недопустимый размер миниатюры"));
+            return Err(Error::other(crate::i18n::tr("Недопустимый размер миниатюры")));
         }
         // По одному файлу на источник и размер. Замена картинки перезаписывает
         // прежнюю миниатюру, даже если у альбома сотни треков.
@@ -191,7 +191,7 @@ impl<'a> Cover<'a> {
         }
         let small = cover::shrink(&bytes, side).map_err(Error::other)?;
         if !self.stamp.matches(self.path) {
-            return Err(Error::other("Обложка изменилась во время чтения"));
+            return Err(Error::other(crate::i18n::tr("Обложка изменилась во время чтения")));
         }
         let save = || -> Result<()> {
             fs::create_dir_all(cache)?;
