@@ -1066,7 +1066,8 @@ internal class ProgressLine(context:Context,private val track:Boolean):View(cont
     }
 }
 
-internal class Appearance(private val owner:Activity,private val screen:ThemeLayout,private val send:(JSONObject)->Unit) {
+internal class Appearance(private val owner:Activity,private val screen:ThemeLayout,
+    private val buildOptions:(Appearance, Playback, Int)->Unit, private val send:(JSONObject)->Unit) {
     private val context get()=owner
     var onDismiss:()->Unit={}
     private var closing=false
@@ -1283,11 +1284,29 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
     private val rail=HorizontalScrollView(context)
     private var search:EditText?=null
     private val prepare=mutableMapOf<View,()->Unit>()
-    fun options(build:(Int)->Unit) {
+    private var boundPlayer: Playback? = null
+    private var boundReady = false
+
+    fun options(player:Playback) {
+        val ready = player.state != null
+        if (boundPlayer === player && boundReady == ready) return
+        // На паузе Android может пересоздать службу за время перехода в браузер.
+        // Оставляем текущую вкладку и поиск, заменяем строки с прежними обработчиками.
+        val replacing = boundPlayer != null
+        if (replacing) {
+            syncSleep = null
+            syncOutput = null
+            prepare.keys.retainAll(setOf(seasons))
+            for (i in 1 until cards.size) cards[i].removeAllViews()
+            cards[1].addView(seasons)
+        }
+        boundPlayer = player
+        boundReady = ready
         for (i in 1 until cards.size) whenShown(cards[i]) {
-            build(i)
+            buildOptions(this, player, i)
             look.apply(cards[i])
         }
+        if (replacing) showPage()
     }
     fun whenShown(group:View,build:()->Unit) { prepare[group]=build }
     private val content=ScrollView(context)

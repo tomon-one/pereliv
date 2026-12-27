@@ -2526,7 +2526,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
     }
 
     private var prepared:Appearance?=null
-    private fun appearance()=Appearance(this,screen) { patch -> service?.changeLook(patch) }.also { dialog ->
+    private fun appearance()=Appearance(this,screen,::modeOptions) { patch -> service?.changeLook(patch) }.also { dialog ->
         dialog.controls(listOf(shuffle,previous,play,next,repeat)) {
             service?.stopPlayer()
             finishAndRemoveTask()
@@ -2612,7 +2612,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
                 if (resumed && !isDestroyed) refresh()
             }
         }
-        dialog.options { tab -> modeOptions(dialog,player,tab) }
+        dialog.options(player)
         dialog.playback(items.getOrNull(selected),small.drawable,state)
         dialog.show()
     }
@@ -3476,6 +3476,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             errors.text = ui(R.string.p_read_errors_count, player.readErrors.size)
         }
         player.error?.let {
+            design?.options(player)
             seek.suspendFrames()
             if (player.tracks.isEmpty() && items.isNotEmpty()) {
                 items = emptyList()
@@ -3517,6 +3518,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             if (rows != listening) setView(rows, false)
             else if (rows || layoutOptions?.columns != oldColumns) arrange()
         }
+        design?.options(player)
         val playlistToRestore = if (!sourceLoaded && saved == null) sourcePrefs.getString("browsePlaylist", null) else null
         sourceLoaded = true
         if (saved != null) {
