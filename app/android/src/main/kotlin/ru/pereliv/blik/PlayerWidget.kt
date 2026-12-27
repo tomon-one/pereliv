@@ -148,9 +148,12 @@ internal class WidgetPanel(private val context: Context, ids: IntArray? = null) 
         val current = list.optJSONArray(0)
         val title = current?.optString(2).orEmpty()
         setTextViewText(R.id.title, title.ifEmpty { ui(R.string.widget_nothing) })
-        setInt(R.id.title, "setGravity", if (title.isEmpty()) Gravity.CENTER else Gravity.START)
+        // На Android 10 RemoteViews отклоняет весь виджет при вызове TextView.setGravity.
+        if (Build.VERSION.SDK_INT >= 31) {
+            setInt(R.id.title, "setGravity", if (title.isEmpty()) Gravity.CENTER else Gravity.START)
+        }
         setTextViewText(R.id.artist, current?.optString(3))
-        setViewVisibility(R.id.artist, if (title.isEmpty() || h < 60 && size.layout == R.layout.widget_bar) View.GONE else View.VISIBLE)
+        setViewVisibility(R.id.artist, if (title.isEmpty() || h < 60) View.GONE else View.VISIBLE)
         setOnClickPendingIntent(R.id.cover, PendingIntent.getActivity(context, 0,
             context.playerIntent().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE))
@@ -182,16 +185,23 @@ internal class WidgetPanel(private val context: Context, ids: IntArray? = null) 
                 setTextViewTextSize(R.id.title, TypedValue.COMPLEX_UNIT_SP, if (small) 13f else 14f)
                 setTextViewTextSize(R.id.artist, TypedValue.COMPLEX_UNIT_SP, if (small) 11f else 12f)
                 val edge = ((if (small) 8 else 12) * density).toInt()
+                // Низкая обложка делит строку с кнопкой в правом верхнем углу.
+                val end = if (h < 88) (42 * density).toInt() else edge
                 setViewPadding(R.id.texts, edge, (density * if (small) 18 else 22).toInt(),
-                    edge, (density * if (small) 6 else 8).toInt())
+                    end, (density * if (small) 6 else 8).toInt())
             }
             R.layout.widget_bar -> {
-                art(R.id.cover, current, h - 12, h - 12, 16)
+                // В узкой полосе оставляем место для кнопок и названия.
+                val side = minOf(h - 12, w - 136)
+                val inset = ((h - 12 - side) * density / 2).toInt()
+                setViewPadding(R.id.cover, 0, inset, 0, inset)
+                art(R.id.cover, current, side, side, 16)
                 setViewVisibility(R.id.prev, if (w >= 250) View.VISIBLE else View.GONE)
             }
             R.layout.widget_tall -> art(R.id.cover, current, w, maxOf(40, h - 104), 22, 3)
             else -> {
-                val side = if (Build.VERSION.SDK_INT >= 31) minOf(h, w / 2) else 140
+                // До Android 12 ширина задана в widget_big.xml.
+                val side = if (Build.VERSION.SDK_INT >= 31) minOf(h, w / 2, w - 136) else 110
                 if (Build.VERSION.SDK_INT >= 31) setViewLayoutWidth(R.id.cover, side.toFloat(), TypedValue.COMPLEX_UNIT_DIP)
                 art(R.id.cover, current, side, h, 22, 9)
                 for (i in rowIds.indices) {
