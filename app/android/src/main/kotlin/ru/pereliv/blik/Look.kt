@@ -1104,7 +1104,11 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
         popup=look.menu(anchor,values,selected,end=true) { if (it!=selected) done(it) }
     }
 
-    fun choice(tab:Int,title:String,words:String,options:List<String>,initial:Int,apply:(Int)->Unit) {
+    var syncSleep: (() -> Unit)? = null
+
+    fun choice(tab:Int,title:String,words:String,options:List<String>,initial:Int,
+               symbol:Int=if (options.size>2) R.drawable.panel_grid else R.drawable.panel_trash,
+               apply:(Int)->Unit): (Int) -> Unit {
         var index=initial
         val row=TextView(context).apply {
             minHeight=48.dp
@@ -1114,7 +1118,7 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
             isFocusable=true
         }
         row.setPadding(0,8.dp,0,8.dp)
-        row.settingIcon(if (options.size>2) R.drawable.panel_grid else R.drawable.panel_trash)
+        row.settingIcon(symbol)
         whenShown(row) { row.setCompoundDrawables(row.compoundDrawables[0],null,expandIcon(),null) }
         fun display() { row.text=title+"  ·  "+options[index] }
         display()
@@ -1126,6 +1130,7 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
             }
         }
         cards[tab].addView(row)
+        return { next -> if (index != next) { index=next; display() } }
     }
 
     private val labels = listOf(ui(R.string.p_bottom_to_top),ui(R.string.p_top_to_bottom),ui(R.string.p_left_to_right),ui(R.string.p_right_to_left),
@@ -1373,6 +1378,7 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
     }
 
     fun playback(item:Track?,image:Drawable?,state:State?) {
+        syncSleep?.invoke()
         if (cover.tag!==item || (cover.drawable is NoCover && image is BitmapDrawable)) {
             cover.tag=item
             title.text=item?.title

@@ -262,6 +262,7 @@
     <string name="p_up_to_date">"Up to date"</string>
     <string name="p_last_checked">"Last checked %1$s"</string>
     <string name="p_updates">"Updates"</string>
+    <string name="sleep_timer">"Sleep timer"</string>
     <string name="p_off">"off"</string>
     <string name="p_time_s">"%1$s s"</string>
     <string name="p_crossfade">"Crossfade"</string>

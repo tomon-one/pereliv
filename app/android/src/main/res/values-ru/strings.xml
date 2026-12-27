@@ -262,6 +262,7 @@
     <string name="p_up_to_date">"Обновлений нет"</string>
     <string name="p_last_checked">"Проверено %1$s"</string>
     <string name="p_updates">"Обновления"</string>
+    <string name="sleep_timer">"Таймер сна"</string>
     <string name="p_off">"выкл."</string>
     <string name="p_time_s">"%1$s с"</string>
     <string name="p_crossfade">"Перелив"</string>

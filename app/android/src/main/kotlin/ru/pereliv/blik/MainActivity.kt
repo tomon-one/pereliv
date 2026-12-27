@@ -2607,6 +2607,13 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
                 dialog.whenShown(sound) {
                     player.soundSettings { if (design===dialog) soundControls(player,it,sound) }
                 }
+                val minutes = listOf(0, 1, 5, 15, 30, 45, 60, 90, 120)
+                val labels = minutes.map { if (it == 0) ui(R.string.p_off) else ui(R.string.p_time_min, it) }
+                fun active() = minutes.indexOf(player.sleepMinutes).coerceAtLeast(0)
+                val update = dialog.choice(tab, ui(R.string.sleep_timer), "", labels, active(), R.drawable.panel_moon) {
+                    if (service === player) player.scheduleSleep(minutes[it])
+                }
+                dialog.syncSleep = { update(active()) }
                 fun item(caption: String, action: Action, checked: Boolean? = null) {
                     val symbol=when(action) {
                         Action.SHUFFLE, Action.SHUFFLE_UPCOMING -> R.drawable.panel_shuffle

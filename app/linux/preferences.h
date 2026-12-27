@@ -412,7 +412,7 @@ class Preferences final : public QWidget {
     }
     // Высота пунктов и место для галочки одинаковы при любом системном стиле.
     template<class Change>
-    QWidget *select(QStringList options,int active,Change change,QJsonArray colors={}) {
+    QToolButton *select(QStringList options,int active,Change change,QJsonArray colors={}) {
         auto *b=button(options.value(active),"option");
         auto *menu=new Choices(b,w,!colors.isEmpty());
         b->setMenu(menu);
@@ -633,6 +633,19 @@ class Preferences final : public QWidget {
             scale(0,12,qRound(audio.blendMs/1000.),uiText(" с"),[this](int n){ audio.blendMs=n*1000; w.saveSound(audio); }));
         row("levels",uiText("Нормализация громкости"),uiText("Тихие и громкие треки звучат примерно на одном уровне"),
             toggle(audio.leveling,[this](bool on){ audio.leveling=on; w.saveSound(audio); }));
+        const QList<int> minutes{0,1,5,15,30,45,60,90,120};
+        QStringList labels;
+        for (int n:minutes) labels << (n ? QString(uiText("%1 мин")).arg(n) : uiText("выкл."));
+        const int active=w.sleepTimer.isActive() ? minutes.indexOf(w.sleepTimer.interval()/60000) : 0;
+        auto *sleep=select(labels,active,[this,minutes](int index){
+            if (index) w.sleepTimer.start(minutes[index]*60000);
+            else w.sleepTimer.stop();
+        });
+        connect(&w.sleepTimer,&QTimer::timeout,sleep,[sleep]{
+            sleep->menu()->actions().first()->setChecked(true);
+            sleep->setText(uiText("выкл."));
+        });
+        row("moon",uiText("Таймер сна"),{},sleep);
         row("levels",uiText("Сохранять ReplayGain в файлах"),uiText("Другие плееры смогут использовать теги ReplayGain"),
             toggle(audio.writeGain,[this](bool on){ audio.writeGain=on; w.saveSound(audio); }));
         row("fast-forward",uiText("Шаг перемотки"),uiText("Для клавиш ← и →"),

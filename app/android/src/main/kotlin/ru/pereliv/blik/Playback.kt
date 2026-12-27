@@ -729,6 +729,26 @@ class Playback : Service() {
 
     private val poll = Runnable { execute(Action.POLL, 0) }
 
+    // Таймер принадлежит сеансу. Пересоздание окна или смена трека его не сбрасывает.
+    var sleepMinutes = 0
+        private set
+    private var sleepAt = 0L
+    private val pauseForSleep = Runnable {
+        if (!closed && sleepAt != 0L) {
+            scheduleSleep(0)
+            send(Action.PAUSE)
+            changed()
+        }
+    }
+
+    fun scheduleSleep(minutes: Int) {
+        main.removeCallbacks(pauseForSleep)
+        sleepMinutes = minutes
+        val delay = minutes * 60_000L
+        sleepAt = if (minutes > 0) SystemClock.elapsedRealtime() + delay else 0L
+        if (minutes > 0) main.postDelayed(pauseForSleep, delay)
+    }
+
     private val androidCopy by lazy { File(filesDir, "backup/$collectionName") }
     @Suppress("DEPRECATION")
     private val documentsDir by lazy {
@@ -1192,6 +1212,7 @@ class Playback : Service() {
     }
 
     fun stopPlayer() {
+        scheduleSleep(0)
         send(Action.PAUSE)
         media.isActive=false
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -1286,6 +1307,8 @@ class Playback : Service() {
             publishLibrary = false
             main.post {
                 if (!closed) {
+                    // Отложенный вызов Handler не считает глубокий сон устройства.
+                    if (sleepAt != 0L && SystemClock.elapsedRealtime() >= sleepAt) pauseForSleep.run()
                     val previous = state?.let { tracks[it.index] }
                     if (items != null) tracks = items
                     if (lists != null) {
@@ -1488,6 +1511,7 @@ class Playback : Service() {
 
     override fun onDestroy() {
         closed = true
+        scheduleSleep(0)
         PlayerWidget.live = null
         unregisterReceiver(noisy)
         worker.removeCallbacks(poll)

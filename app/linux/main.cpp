@@ -369,7 +369,7 @@ class Window : public QWidget {
     look::Surface surface;
     QVariantAnimation fill;
     QDate checkedDay;
-    QTimer midnight;
+    QTimer midnight, sleepTimer;
     void checkDate() {
         const auto now = QDateTime::currentDateTime();
         const auto tomorrow = now.date().addDays(1).startOfDay();
@@ -3451,6 +3451,9 @@ public:
             malloc_trim(0);
 #endif
         });
+        sleepTimer.setSingleShot(true);
+        sleepTimer.setTimerType(Qt::PreciseTimer);
+        connect(&sleepTimer,&QTimer::timeout,this,[this]{ send(BLIK_PAUSE); });
         midnight.setSingleShot(true);
         midnight.setTimerType(Qt::PreciseTimer);
         connect(&midnight,&QTimer::timeout,this,&Window::checkDate);
