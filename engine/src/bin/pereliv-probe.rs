@@ -243,7 +243,7 @@ fn mix(o: &Options) {
     let limit = o.seconds.map(|s| (s * o.rate as f64) as usize);
     let mut joins = Vec::new();
     loop {
-        mixer.render(&mut block);
+        mixer.render_output(&mut block);
         let at = out.len() / 2;
         out.extend_from_slice(&block);
         let mut drained = false;

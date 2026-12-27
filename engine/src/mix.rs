@@ -71,6 +71,7 @@ pub struct Mixer {
     volume_step: f32,
     /// Шаг поправки трека за кадр: заметно, но не рывком — ~1 с на 6 дБ.
     gain_step: f32,
+    output_gain: f32,
     /// Вход с тишины: 60 мс — холодная смена частоты даёт переходный процесс,
     /// 10 мс его только приглушали.
     enter: u64,
@@ -94,6 +95,7 @@ impl Mixer {
             volume_target: 1.0,
             volume_step: 1.0 / (rate as f32 * 0.02),
             gain_step: 1.0 / rate as f32,
+            output_gain: 1.0,
             enter: (rate as f64 * 0.060).round() as u64,
             direct: false,
             paused: false,
@@ -138,6 +140,7 @@ impl Mixer {
             self.retired.push(deck);
         }
         self.fade = None;
+        self.output_gain = 1.0;
     }
 
     pub fn set_blend(&mut self, frames: u64) {
@@ -146,6 +149,7 @@ impl Mixer {
 
     pub fn set_direct(&mut self, direct: bool) {
         self.direct = direct;
+        self.output_gain = 1.0;
         if direct {
             self.set_paused(self.paused);
             self.fade = None;
@@ -191,7 +195,16 @@ impl Mixer {
         self.paused && self.volume == 0.0
     }
 
+    /// Исходная равномощная смесь для замеров, до обработки на выходе.
     pub fn render(&mut self, out: &mut [f32]) {
+        self.mix(out, false);
+    }
+
+    pub fn render_output(&mut self, out: &mut [f32]) {
+        self.mix(out, true);
+    }
+
+    fn mix(&mut self, out: &mut [f32], for_output: bool) {
         let frames = out.len() / 2;
         let mut done = 0;
         while done < frames {
@@ -277,6 +290,9 @@ impl Mixer {
                     fade_done = fade.pos >= fade.len;
                 }
             }
+            if for_output && (self.leaving.is_some() || self.output_gain < 1.0) {
+                self.protect_mix(block);
+            }
             if let Some(natural) = drop_leaving {
                 let leaving = self.leaving.take().expect("уходящий есть: проверено выше");
                 if natural {
@@ -314,6 +330,39 @@ impl Mixer {
                 continue;
             }
             done += n;
+        }
+    }
+
+    // Оба канала ослабляем одинаково. Для плавного входа смотрим вперёд
+    // только в уже готовом блоке, не задерживая звук и не читая следующий.
+    fn protect_mix(&mut self, block: &mut [f32]) {
+        // Запас 2 дБ на пики между отсчётами. После стыка только отпускаем
+        // ослабление, иначе громкий следующий трек может удерживать его до конца.
+        const CEILING: f32 = 0.7943282;
+        let ceiling = if self.leaving.is_some() { CEILING } else { f32::INFINITY };
+        if self.output_gain == 1.0 && !block.iter().any(|v| v.abs() > ceiling) {
+            return;
+        }
+        let frames = block.as_chunks_mut::<2>().0;
+        let envelope = &mut self.scratch_leaving[..frames.len()];
+        // Вход за 2 мс. На короткой перемотке отпускаем быстрее, чтобы
+        // ослабление не тянулось за стыком. Полный ход занимает 20–80 мс.
+        let attack = self.gain_step / 0.002;
+        let release = self.fade.as_ref().map_or(0.0, |f| 1.0 / f.len as f32)
+            .clamp(self.gain_step / 0.080, self.gain_step / 0.020);
+        let mut gain = 1.0_f32;
+        for ([l, r], limit) in frames.iter().zip(envelope.iter_mut()).rev() {
+            gain = (gain + attack).min(1.0);
+            let peak = l.abs().max(r.abs());
+            if peak > ceiling {
+                gain = gain.min(ceiling / peak);
+            }
+            *limit = gain;
+        }
+        for ([l, r], limit) in frames.iter_mut().zip(envelope) {
+            self.output_gain = (self.output_gain + release).min(*limit);
+            *l *= self.output_gain;
+            *r *= self.output_gain;
         }
     }
 
@@ -550,6 +599,53 @@ mod tests {
         assert!((out[800] - std::f32::consts::SQRT_2).abs() < 1e-3);
         assert!(out[1000..2400].iter().all(|&v| v == 1.0));
         assert_eq!(mixer.events[..3], [Event::Started(1), Event::Started(2), Event::Ended(1)]);
+    }
+
+    #[test]
+    fn output_protects_manual_and_automatic_joins_then_releases() {
+        for automatic in [false, true] {
+            for chunk in [1, 127, 1024, 4096] {
+                let mut m = Mixer::new(48_000);
+                m.switch(deck(1, -1.0, 4800, true), 0);
+                m.render_output(&mut [0.; 3600 * 2]);
+                let next = deck(2, -1.0, 10_000, true);
+                if automatic {
+                    m.set_blend(1200);
+                    m.set_next(Some(next));
+                } else {
+                    m.switch(next, 1200);
+                }
+                let mut out = vec![0.; 6000 * 2];
+                for block in out.chunks_mut(chunk * 2) {
+                    m.render_output(block);
+                }
+                assert!(out[..2400].iter().all(|&v| (-0.795..-0.7).contains(&v)));
+                assert!(out[2400..].windows(2).all(|p| p[0] >= p[1]));
+                assert_eq!(out.last(), Some(&-1.0));
+                assert_eq!(m.now(), Some((2, 6000)));
+            }
+        }
+    }
+
+    #[test]
+    fn output_links_stereo_and_leaves_quiet_mixes_and_direct_playback_alone() {
+        let mut m = Mixer::new(48_000);
+        m.switch(deck(1, 0.25, 8000, true), 0);
+        m.switch(deck(2, 0.125, 8000, true), 400);
+        let mut out = [0.; 800];
+        m.render_output(&mut out);
+        for (i, pair) in out.chunks_exact(2).enumerate() {
+            let t = i as f32 / 400.0;
+            assert_eq!(pair, [0.25 * fade_out(t) + 0.125 * fade_in(t); 2]);
+        }
+        m.switch(deck(3, 1.0, 8000, true), 400);
+        let mut stereo = [0.25, -1.4, 0.125, -0.5];
+        m.protect_mix(&mut stereo);
+        assert!(stereo[1].abs() < 0.795);
+        assert!((stereo[0] * 1.4 + stereo[1] * 0.25).abs() < 1e-6);
+        m.set_direct(true);
+        m.render_output(&mut out);
+        assert_eq!(out, [1.; 800]);
     }
 
     #[test]

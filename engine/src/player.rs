@@ -582,7 +582,7 @@ impl Audio {
     fn step(&mut self, frames: usize) -> &[f32] {
         self.apply_commands();
         let silent = self.mixer.is_silent();
-        self.mixer.render(&mut self.mixed[..frames * 2]);
+        self.mixer.render_output(&mut self.mixed[..frames * 2]);
         if !silent || self.low != 0.0 {
             let mut top = 0.0f32;
             for [left, right] in self.mixed[..frames * 2].as_chunks::<2>().0 {
