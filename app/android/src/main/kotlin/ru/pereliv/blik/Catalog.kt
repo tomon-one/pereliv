@@ -66,10 +66,16 @@ internal class Catalog(private val host: Activity, private val player: Playback,
         ForkJoinPool.commonPool().execute {
             if (canceled) return@execute
             val data = try {
-                if (image) Native.catalogCover(http.read(request, 32 shl 20)) else http.read(request, 512 shl 10)
+                if (image) {
+                    val bytes = http.read(request, 32 shl 20)
+                    if (bytes.isEmpty()) throw java.io.EOFException()
+                    Native.catalogCover(bytes)
+                } else http.read(request, 512 shl 10)
             } catch (e: Exception) {
-                if (image && e is RuntimeException) {
-                    host.runOnUiThread { if (!canceled) fail(e.reason()) }
+                if (image) {
+                    host.runOnUiThread {
+                        if (!canceled) fail(ui(R.string.p_couldnt_download_the_cover, coverFailure(e)))
+                    }
                     return@execute
                 }
                 ByteArray(0)
@@ -234,8 +240,8 @@ internal class Catalog(private val host: Activity, private val player: Playback,
                     progress(ui(R.string.p_loading_cover))
                     session({ Native.catalogDetail(0, row.getString("cover")) }) { request ->
                         fetch(JSONObject(request), image = true) { jpeg ->
-                            if (jpeg.isEmpty()) fail(ui(R.string.p_couldnt_download_the_cover))
-                            else { picture(jpeg); applyTags() }
+                            picture(jpeg)
+                            applyTags()
                         }
                     }
                 } else applyTags()
@@ -243,6 +249,19 @@ internal class Catalog(private val host: Activity, private val player: Playback,
         if (!row.isNull("page") && player.showShops) options.setNeutralButton(ui(R.string.p_where_to_buy)) { _, _ -> open(row.getString("page")) }
         show(options)
     }
+}
+
+// Тексты сетевых исключений могут включать адреса и параметры запроса.
+private class ResponseFailure(val reason: String) : IOException(reason)
+
+private fun coverFailure(error: Exception): String = when (error) {
+    is ResponseFailure -> error.reason
+    is java.net.SocketTimeoutException -> ui(R.string.cover_timeout)
+    is java.net.UnknownHostException -> ui(R.string.cover_dns)
+    is javax.net.ssl.SSLException -> ui(R.string.cover_tls)
+    is java.io.EOFException, is java.net.ProtocolException -> ui(R.string.cover_incomplete)
+    is RuntimeException -> error.reason()
+    else -> ui(R.string.cover_connection)
 }
 
 internal class MissingRelease : IOException()
@@ -278,15 +297,17 @@ internal class HttpsRequests {
                 return read(request.put("url", url), limit, hops - 1, stale)
             }
             if (status == 404 && hops >= 0) throw MissingRelease()
-            if (status != 200) throw IOException(ui(R.string.p_http_error, status))
+            if (status < 0) throw java.net.ProtocolException()
+            if (status != 200) throw ResponseFailure(ui(R.string.p_http_error, status))
+            fun tooLarge(): Nothing = throw ResponseFailure(ui(R.string.cover_limit))
             val length = client.contentLengthLong
-            if (length > limit) throw IOException()
+            if (length > limit) tooLarge()
             client.inputStream.use { input ->
                 // При известном размере не накапливать вторую копию картинки.
                 if (length >= 0) {
                     val bytes = ByteArray(length.toInt())
                     java.io.DataInputStream(input).readFully(bytes)
-                    if (input.read() != -1) throw IOException()
+                    if (input.read() != -1) throw java.net.ProtocolException()
                     return bytes
                 }
                 val out = ByteArrayOutputStream()
@@ -294,7 +315,7 @@ internal class HttpsRequests {
                 while (!canceled) {
                     val size = input.read(buffer)
                     if (size < 0) return out.toByteArray()
-                    if (size > limit - out.size()) throw IOException()
+                    if (size > limit - out.size()) tooLarge()
                     out.write(buffer, 0, size)
                 }
                 throw IOException()

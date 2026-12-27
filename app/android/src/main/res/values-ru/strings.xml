@@ -42,7 +42,13 @@
     <string name="p_tags_already_match">"Теги совпадают"</string>
     <string name="p_apply">"Применить"</string>
     <string name="p_loading_cover">"Загрузка обложки…"</string>
-    <string name="p_couldnt_download_the_cover">"Не удалось загрузить обложку"</string>
+    <string name="p_couldnt_download_the_cover">"Не удалось загрузить обложку. %1$s"</string>
+    <string name="cover_timeout">"Время ожидания истекло"</string>
+    <string name="cover_dns">"Не удалось найти сервер"</string>
+    <string name="cover_tls">"Не удалось установить защищённое соединение"</string>
+    <string name="cover_incomplete">"Сервер передал неполный или некорректный ответ"</string>
+    <string name="cover_connection">"Не удалось получить данные с сервера"</string>
+    <string name="cover_limit">"Файл слишком большой"</string>
     <string name="p_where_to_buy">"Где купить"</string>
     <string name="p_invalid_update_url">"Недопустимый адрес обновления"</string>
     <string name="p_http_error">"Ошибка HTTP %1$s"</string>

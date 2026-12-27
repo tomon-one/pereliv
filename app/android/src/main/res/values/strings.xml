@@ -42,7 +42,13 @@
     <string name="p_tags_already_match">"Tags already match"</string>
     <string name="p_apply">"Apply"</string>
     <string name="p_loading_cover">"Loading cover…"</string>
-    <string name="p_couldnt_download_the_cover">"Couldn’t download the cover"</string>
+    <string name="p_couldnt_download_the_cover">"Couldn’t download the cover. %1$s"</string>
+    <string name="cover_timeout">"The request timed out"</string>
+    <string name="cover_dns">"Server not found"</string>
+    <string name="cover_tls">"Couldn’t establish a secure connection"</string>
+    <string name="cover_incomplete">"The server response was incomplete or invalid"</string>
+    <string name="cover_connection">"Couldn’t retrieve data from the server"</string>
+    <string name="cover_limit">"The file is too large"</string>
     <string name="p_where_to_buy">"Where to buy"</string>
     <string name="p_invalid_update_url">"Invalid update URL"</string>
     <string name="p_http_error">"HTTP error %1$s"</string>
