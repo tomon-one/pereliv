@@ -138,6 +138,36 @@ fn widget_follows_queue_and_rejects_stale_taps() -> Result<()> {
 }
 
 #[test]
+#[ignore = "Нужны PERELIV_TEST_TRACKS и тестовая ALSA"]
+fn rapid_controls_during_blend_keep_position_and_queue() -> Result<()> {
+    use Command::*;
+    let _device = fake_device()?;
+    let path = std::env::var_os("PERELIV_TEST_TRACKS").expect("папка стенда");
+    let mut session = Session::open(Path::new(&path))?;
+    session.apply(Blend(2_000))?;
+    session.apply(BackAfter(0))?;
+    let track = session.apply(Select(0))?;
+    session.apply(Seek(track.duration_ms - 1_000))?;
+    wait_until(&mut session, |s| s.state().index == 1);
+    for _ in 0..4 {
+        assert_eq!(session.apply(Next)?.index, 2);
+        assert_eq!(session.apply(Previous)?.index, 1);
+        session.apply(Pause)?;
+        session.apply(Seek(3_000))?;
+        session.apply(Seek(5_000))?;
+        std::thread::sleep(Duration::from_millis(60));
+        let held = session.apply(Poll)?;
+        assert!(!held.playing);
+        assert_eq!((held.index, held.position_ms), (1, 5_000));
+        assert_eq!(session.next.map(|(_, i)| i), Some(2));
+        session.apply(Play)?;
+        wait_until(&mut session, |s| s.position_ms > 5_000);
+        assert_eq!(session.state().index, 1);
+    }
+    Ok(())
+}
+
+#[test]
 #[ignore = "Нужны PERELIV_TEST_TRACKS и тестовая ALSA с отдельным FAKE_DEV во временной папке"]
 fn playback_with_test_tracks() -> Result<()> {
     use Command::*;

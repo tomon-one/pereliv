@@ -105,6 +105,21 @@ impl Mixer {
         }
     }
 
+    /// Из нескольких команд до запроса карты должна прозвучать только последняя.
+    pub(crate) fn switch_queued(&mut self, deck: Deck, fade: u64) {
+        if !self.direct && fade > 0 && !self.is_silent()
+            && let Some(pending) = self.current.as_mut().filter(|d| d.played == 0)
+        {
+            self.events.push(Event::Started(deck.id));
+            self.retired.push(std::mem::replace(pending, deck));
+            if self.leaving.is_some() {
+                self.fade = Some(Fade { pos: 0, len: fade });
+            }
+        } else {
+            self.switch(deck, fade);
+        }
+    }
+
     /// Трек «следующим» не трогается.
     pub fn switch(&mut self, deck: Deck, fade: u64) {
         if let Some(old) = self.leaving.take() {
@@ -223,6 +238,10 @@ impl Mixer {
             }
 
             let mut n = (frames - done).min(BLOCK);
+            if self.paused {
+                // После затухания не расходуем трек до конца блока звуковой карты.
+                n = n.min(((self.volume / self.volume_step).ceil() as usize).max(1));
+            }
             if let Some(until) = until_blend {
                 n = n.min(until.max(1) as usize);
             }
@@ -732,6 +751,48 @@ mod tests {
         mixer.set_paused(false);
         let out = left(&render(&mut mixer, 40, 40));
         assert!(out[0] < 0.1 && out[30] == 0.5, "с паузы — тоже плавно");
+    }
+
+    #[test]
+    fn rapid_switches_never_play_a_skipped_track() {
+        let mut start = Mixer::new(1_000);
+        start.switch_queued(deck(1, -0.5, 2_000, true), 200);
+        start.switch_queued(deck(2, 0.2, 2_000, true), 200);
+        let out = render(&mut start, 70, 32);
+        assert_eq!(out[0], 0.0);
+        assert!(out.iter().all(|&v| v >= 0.0));
+        assert_eq!(out[120], 0.2);
+        for paused in [false, true] {
+            let mut mixer = Mixer::new(1_000);
+            mixer.switch(deck(1, 0.4, 2_000, true), 0);
+            render(&mut mixer, 100, 25);
+            mixer.set_paused(paused);
+            // Обе команды пришли до следующего запроса данных звуковой картой.
+            mixer.switch_queued(deck(2, -0.5, 2_000, true), 200);
+            mixer.switch_queued(deck(3, 0.2, 2_000, true), 15);
+            let out = render(&mut mixer, 60, 30);
+            assert!(out[0] > 0.35 && out.iter().all(|&v| v >= 0.0));
+            assert_eq!(mixer.now(), Some((3, if paused { 0 } else { 60 })));
+            assert!(mixer.retired.iter().any(|d| d.id == 2 && d.played == 0));
+        }
+    }
+
+    #[test]
+    fn pause_stops_at_silence_even_in_a_large_block() {
+        for chunk in [1, 128, 1024] {
+            let mut mixer = Mixer::new(1_000);
+            mixer.switch(deck(1, 0.4, 500, true), 0);
+            mixer.set_next(Some(deck(2, 0.2, 2_000, true)));
+            render(&mut mixer, 100, chunk);
+            mixer.set_paused(true);
+            let out = render(&mut mixer, 1024, chunk);
+            assert!(out[40..].iter().all(|&v| v == 0.0));
+            assert_eq!(mixer.now(), Some((1, 120)));
+            assert_eq!(mixer.next_id(), Some(2));
+            mixer.set_paused(false);
+            render(&mut mixer, 50, chunk);
+            assert_eq!(mixer.now(), Some((1, 170)));
+        }
     }
 
     #[test]

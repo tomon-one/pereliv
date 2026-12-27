@@ -562,7 +562,7 @@ struct Audio {
 impl Audio {
     fn apply(&mut self, command: Command) {
         match command {
-            Command::Switch(deck, fade) => self.mixer.switch(deck, fade),
+            Command::Switch(deck, fade) => self.mixer.switch_queued(deck, fade),
             Command::Next(deck) => self.mixer.set_next(deck),
             Command::Direct(direct) => self.mixer.set_direct(direct),
             Command::Blend(frames) => self.mixer.set_blend(frames),
