@@ -47,6 +47,7 @@ pub fn tr(source: &'static str) -> &'static str {
         "смена частоты" => "resampling",
         "не читается заголовок ZVLG v6" => "could not read the ZVLG v6 header",
         "параметры ZVLG" => "ZVLG stream parameters",
+        "вариант кодека не поддерживается" => "unsupported codec variant",
         "ошибка чтения APE или WMA" => "APE or WMA decoding error",
         "не удалось открыть поток APE или WMA" => "could not open APE or WMA stream",
         "повреждён поток WavPack" => "invalid WavPack stream",

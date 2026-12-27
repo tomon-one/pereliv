@@ -38,7 +38,7 @@ impl Stamp {
     }
 
     pub fn matches(self, path: &Path) -> bool {
-        fs::symlink_metadata(path).and_then(|stat| Self::from_metadata(&stat)).is_ok_and(|stamp| stamp == self)
+        pereliv_engine::media_metadata(path).and_then(|stat| Self::from_metadata(&stat)).is_ok_and(|stamp| stamp == self)
     }
 
     // В формате 0.1.1 уже есть размер и время до миллисекунд.
@@ -376,6 +376,18 @@ pub(super) fn rescan(folder: &Path, previous: &[Track], retry: &[PathBuf], chang
             }
         }
     }
+    #[cfg(target_os = "android")]
+    super::android::DOCUMENTS.with_borrow(|paths| {
+        for path in paths {
+            if !path.starts_with(folder) || files.contains_key(path) { continue; }
+            let ext = path.extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+            if !supported(&ext) { continue; }
+            match pereliv_engine::media_metadata(path).and_then(|stat| Stamp::from_metadata(&stat)) {
+                Ok(stamp) => { files.insert(path.clone(), stamp); }
+                Err(e) => issues.push(format!("{}: {e}", path.display())),
+            }
+        }
+    });
     // Повторная ошибка одного файла не должна останавливать LUFS и сортировать всю библиотеку.
     let mut failed = Vec::new();
     for path in retry {
@@ -461,7 +473,7 @@ pub(super) fn supported(ext: &str) -> bool {
 }
 
 pub(super) fn outside(path: &Path) -> Result<Track> {
-    let stat = fs::symlink_metadata(path)?;
+    let stat = pereliv_engine::media_metadata(path)?;
     let ext = path.extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
     if !stat.is_file() || !supported(&ext) {
         return Err(Error::other(crate::i18n::tr("Нужен обычный аудиофайл")));

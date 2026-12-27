@@ -139,7 +139,7 @@ impl<'a> Cover<'a> {
 
     // Задание от окна может прийти уже после замены файла.
     pub fn reopen(path: &'a Path, embedded: bool, key: u64) -> Result<Self> {
-        let stat = fs::symlink_metadata(path)?;
+        let stat = pereliv_engine::media_metadata(path)?;
         let source = Self { path, embedded, stamp: Stamp::from_metadata(&stat)? };
         if !stat.is_file() || source.key() != key {
             return Err(Error::other(crate::i18n::tr("Источник обложки изменился")));

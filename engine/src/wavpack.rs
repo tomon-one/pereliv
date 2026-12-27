@@ -44,8 +44,15 @@ fn broken() -> ReadError { ReadError::Broken(tr("повреждён поток W
 fn correction(path: &Path) -> io::Result<Option<File>> {
     if !path.extension().is_some_and(|s| s.eq_ignore_ascii_case("wv")) { return Ok(None); }
     for extension in ["wvc", "WVC"] {
-        match File::options().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(path.with_extension(extension)) {
+        let sibling = path.with_extension(extension);
+        let file = File::options().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&sibling);
+        #[cfg(target_os = "android")]
+        let file = match file {
+            Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied)
+                && let Some(open) = crate::DOCUMENT_READER.get() => open(&sibling),
+            result => result,
+        };
+        match file {
             Ok(f) if f.metadata()?.is_file() => return Ok(Some(f)),
             Ok(_) => continue,
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,

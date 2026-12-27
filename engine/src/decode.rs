@@ -124,7 +124,7 @@ impl Reader {
 
     fn open_from(path: &Path, original: &Path, start: u64, with_metadata: bool) -> Result<Reader, ReadError> {
         use std::io::{Read, Seek};
-        let mut file = File::open(path).map_err(ReadError::Open)?;
+        let mut file = crate::media_file(path).map_err(ReadError::Open)?;
         if start == 0 {
             let mut head = [0u8; 10];
             let read = file.read(&mut head).map_err(ReadError::Open)?;
@@ -137,7 +137,7 @@ impl Reader {
                 return Ok(Self::block(decoder.rate, decoder.channels(), decoder.frames, revision, Codec::Legacy(decoder)));
             }
             if &head[..4] == b"wvpk" {
-                let revision = if with_metadata { crate::wavpack::metadata(File::open(path).map_err(ReadError::Open)?) } else { None };
+                let revision = if with_metadata { crate::wavpack::metadata(crate::media_file(path).map_err(ReadError::Open)?) } else { None };
                 let decoder = crate::wavpack::Decoder::open(file, original)?;
                 return Ok(Self::block(decoder.rate, decoder.channels, decoder.frames, revision, Codec::WavPack(decoder)));
             }

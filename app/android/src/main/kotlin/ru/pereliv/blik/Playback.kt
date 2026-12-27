@@ -57,7 +57,8 @@ internal object Native {
     external fun open(folder: String, dir: String, recovered: String?, backup: String?, docs: String?, audible: Boolean): Int
     external fun supportsAudio(extension: String): Boolean
     external fun usesFile(path: String): Boolean
-    external fun openFile(path: String): Int
+    external fun openFile(path: String, displayName: String?): Int
+    external fun musicDocuments(tree: MusicTree, paths: String)
     external fun backups(flags: Int = -1): Int
     external fun reminders(setting: Int): Int
     external fun updates(action: String, data: ByteArray = byteArrayOf()): String
@@ -287,6 +288,7 @@ class Playback : Service() {
                         check(temp.renameTo(file)) { ui(R.string.p_couldnt_save, name) }
                     }
                 }
+                if (usesMediaStore && files.pending) scanDocuments()
                 if (shared && files.pending) {
                     val plan = try { files.recovery() } catch (e: Exception) {
                         report(ui(R.string.p_save_interrupted_reason, e.reason()))
@@ -309,7 +311,7 @@ class Playback : Service() {
         if (!shared) return report(ui(R.string.p_open_music_to_play_tracks))
         images.post {
             try {
-                val file = audioFile(uri)
+                val (file, displayName) = audioFile(uri)
                 val temporary = file.parentFile == cacheDir
                 fun discardCopy() {
                     if (temporary && !file.delete()) Log.w("Блик", "Не удалось удалить временный трек")
@@ -322,7 +324,7 @@ class Playback : Service() {
                             report(ui(R.string.p_audio_in_use))
                             return@play
                         }
-                        val count = Native.openFile(file.path)
+                        val count = Native.openFile(file.path, displayName)
                         if (count != workerTracks.size) {
                             workerTracks = List(count) { workerTracks.getOrNull(it) ?: Native.track(it) }
                             publishLibrary = true
@@ -341,7 +343,8 @@ class Playback : Service() {
     }
 
     @Suppress("DEPRECATION")
-    private fun audioFile(uri: android.net.Uri): File {
+    private fun audioFile(uri: android.net.Uri): Pair<File, String?> {
+        if (usesMediaStore) MusicTree.original(uri)?.let { return it to null }
         val direct = when (uri.scheme) {
             "file" -> uri.path
             "content" -> if (uri.authority == MediaStore.AUTHORITY) {
@@ -355,7 +358,7 @@ class Playback : Service() {
             val file = File(direct).canonicalFile
             if (file.toPath().startsWith(Environment.getExternalStorageDirectory().canonicalFile.toPath())
                 && file.isFile && file.canRead()
-                && (uri.scheme == "file" || Native.supportsAudio(file.extension))) return file
+                && (uri.scheme == "file" || Native.supportsAudio(file.extension))) return file to null
         }
         check(uri.scheme == "content") { ui(R.string.p_file_unavailable) }
         // У стороннего поставщика нет общего пути. Сохраняем отдельную копию для очереди.
@@ -386,7 +389,7 @@ class Playback : Service() {
             val copy = File.createTempFile("opened-", ".$suffix", cacheDir)
             try {
                 copy.outputStream().use { stream.copyTo(it) }
-                copy
+                copy to name?.let { File(it).nameWithoutExtension }
             } catch (e: Exception) {
                 copy.delete()
                 throw e
@@ -558,6 +561,11 @@ class Playback : Service() {
         }
     }
 
+    private fun scanDocuments() {
+        try { MusicTree.scan(applicationContext.contentResolver) }
+        catch (e: Exception) { report(ui(R.string.p_music_error, e.reason())) }
+    }
+
     private fun reload(change: String?, reread: Boolean = false, manual: Boolean = false) {
         try {
             // При ограниченном доступе файл виден только после индексации, уже после CLOSE_WRITE.
@@ -568,6 +576,7 @@ class Playback : Service() {
                 contentResolver.registerContentObserver(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, observer)
                 audioChanges = observer
             } catch (e: SecurityException) { report(ui(R.string.p_cant_access_media_library_changes, e.reason())) }
+            if (usesMediaStore) scanDocuments()
             if (foldersChanged || watchers.isEmpty()) watchFolders()
             val items = if (!opened) {
                 if (shared) photos = photoAccess()

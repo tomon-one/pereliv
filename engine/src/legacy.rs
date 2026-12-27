@@ -60,6 +60,7 @@ impl Decoder {
         out.reserve(2048 * 2);
         let n = unsafe { legacy_read(self.ptr.as_ptr(), self.rate, self.mix.len() as i32,
             out.spare_capacity_mut().as_mut_ptr().cast(), self.mix.as_ptr()) };
+        if n == -2 { return Err(ReadError::Unsupported(tr("вариант кодека не поддерживается").into())); }
         if !(0..=2048).contains(&n) { return Err(broken()); }
         unsafe { out.set_len(out.len() + 2 * n as usize) };
         Ok(n > 0)

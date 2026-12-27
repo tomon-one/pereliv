@@ -1120,7 +1120,7 @@ impl Session {
         for &path in paths {
             let Some(found) = wanted.remove(path.as_os_str()) else { continue };
             if let Some(id) = found {
-                if path.symlink_metadata().is_ok_and(|s| s.is_file()) {
+                if pereliv_engine::media_metadata(path).is_ok_and(|s| s.is_file()) {
                     ids.push(id);
                 } else {
                     failures.push(crate::i18n::unavailable(path.display()));

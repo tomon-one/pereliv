@@ -26,8 +26,19 @@ internal class MediaFiles(private val resolver: ContentResolver, private val dir
     private val copy get() = File(dir, if (legacy) "replacing.audio" else "replacement.audio")
     val pending get() = mark.baseFile.exists() || legacyMark.isFile
 
-    fun request(rows: List<JSONObject>, operation: MediaAction): PendingIntent {
+    fun request(rows: List<JSONObject>, operation: MediaAction): PendingIntent? {
         require(rows.size in 1..2000) { ui(R.string.p_select_1_to_2_000_files) }
+        rows.singleOrNull()?.let { row ->
+            val path = row.getString("path")
+            MusicTree.uri(path)?.let { uri ->
+                check(operation == MediaAction.WRITE && row.optString("stem", File(path).nameWithoutExtension) == File(path).nameWithoutExtension) {
+                    ui(R.string.p_music_tags)
+                }
+                check(!pending || row.optString("uri") == uri.toString()) { ui(R.string.p_finish_the_interrupted_save_first) }
+                row.put("uri", uri.toString())
+                return null
+            }
+        }
         if (pending) {
             check(operation == MediaAction.WRITE && rows.size == 1 && rows.first().has("uri")) { ui(R.string.p_finish_the_interrupted_save_first) }
             return MediaStore.createWriteRequest(resolver, listOf(Uri.parse(rows.first().getString("uri"))))
@@ -131,12 +142,16 @@ internal class MediaFiles(private val resolver: ContentResolver, private val dir
         check(unchanged || recovering && now.getLong("inode") == before.getLong("inode") &&
             now.getLong("device") == before.getLong("device")) { ui(R.string.p_the_file_has_changed) }
         val direct = Build.VERSION.SDK_INT < 30 && legacy
-        if (!direct) check(path(uri) == file) { ui(R.string.p_media_path_changed) }
+        val document = Build.VERSION.SDK_INT >= 30 && MusicTree.uri(file) == uri
+        if (!direct && !document) check(path(uri) == file) { ui(R.string.p_media_path_changed) }
         val descriptor = if (direct) ParcelFileDescriptor.open(File(file), ParcelFileDescriptor.MODE_READ_WRITE)
             else resolver.openFileDescriptor(uri, "rw")
         val writtenFile = descriptor?.use { handle ->
             val fd = handle.fileDescriptor
             val stat = Os.fstat(fd)
+            if (document) check(stat.st_dev == now.getLong("device") && stat.st_ino == now.getLong("inode")) {
+                ui(R.string.p_the_file_has_changed)
+            }
             check(stat.st_size == now.getLong("size") && Native.stamp(file) == now.toString()) { ui(R.string.p_the_file_has_changed) }
             copy.inputStream().buffered().use { input ->
                 val buffer = ByteArray(64 * 1024)
@@ -172,7 +187,8 @@ internal class MediaFiles(private val resolver: ContentResolver, private val dir
         // В обычном случае хватает одного stat. Не публикуем старую версию в библиотеке.
         var wait = 10L
         while (true) {
-            val visible = Os.stat(file)
+            val visible = if (document) resolver.openFileDescriptor(uri, "r")?.use { Os.fstat(it.fileDescriptor) }
+                ?: error(ui(R.string.p_cant_access_the_file)) else Os.stat(file)
             if (visible.st_size == writtenFile.st_size && visible.st_mtim == writtenFile.st_mtim) break
             check(wait <= 1280) { ui(R.string.p_media_update_pending) }
             Thread.sleep(wait)

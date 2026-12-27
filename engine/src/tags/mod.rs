@@ -214,7 +214,7 @@ fn write(
     // обычный файл, который проверил редактор, без повторного обхода пути.
     let real = if copy.is_none() { Some(fs::canonicalize(path).map_err(failed)?) } else { None };
     let path = real.as_deref().unwrap_or(path);
-    let meta = fs::symlink_metadata(path).map_err(failed)?;
+    let meta = crate::media_metadata(path).map_err(failed)?;
     if !meta.is_file() || !active() || !expected(&meta) {
         return Err(TagError::Busy);
     }
@@ -436,18 +436,45 @@ fn write_legacy(path: &Path, temp: &Path, edit: &Edit) -> Result<(), TagError> {
         Some(Some(data)) => { picture_size(data)?; (data.as_ptr(), data.len().try_into().map_err(failed)?) }
     };
     let ape = path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("ape"));
-    let mut src = File::open(path).map_err(failed)?;
+    let mut src = crate::media_file(path).map_err(failed)?;
     let mut dest = File::create(temp).map_err(failed)?;
     std::io::copy(&mut src, &mut dest).map_err(failed)?;
     drop(dest);
     if unsafe { pereliv_taglib_write(name.as_ptr(), ape.into(), pointers.as_ptr(), jpeg, size) } == 0 {
         return Err(failed(tr("теги не записались (файл не тронут)")));
     }
+    if !ape { update_asf_size(temp).map_err(failed)?; }
     Ok(())
 }
 
+// TagLib меняет размер заголовка ASF, оставляя прежний размер файла.
+// При расхождении от 5% FFmpeg перестаёт доверять длительности.
+fn update_asf_size(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::FileExt;
+    const PROPERTIES: [u8; 16] = [0xa1,0xdc,0xab,0x8c,0x47,0xa9,0xcf,0x11,0x8e,0xe4,0,0xc0,0x0c,0x20,0x53,0x65];
+    let file = File::options().read(true).write(true).open(path)?;
+    let len = file.metadata()?.len();
+    let mut header = [0; 12];
+    file.read_exact_at(&mut header, 16)?;
+    let end = u64::from_le_bytes(header[..8].try_into().unwrap()).min(len);
+    let count = u32::from_le_bytes(header[8..].try_into().unwrap());
+    let mut offset = 30;
+    for _ in 0..count.min(50_000) {
+        let mut object = [0; 24];
+        if end.saturating_sub(offset) < 24 { break; }
+        file.read_exact_at(&mut object, offset)?;
+        let size = u64::from_le_bytes(object[16..].try_into().unwrap());
+        if size < 24 || size > end - offset { break; }
+        if object[..16] == PROPERTIES && size >= 104 {
+            return file.write_all_at(&len.to_le_bytes(), offset + 40);
+        }
+        offset += size;
+    }
+    Err(std::io::ErrorKind::InvalidData.into())
+}
+
 fn write_wavpack(path: &Path, temp: &Path, edit: &Edit) -> Result<(), TagError> {
-    let mut src = File::open(path).map_err(failed)?;
+    let mut src = crate::media_file(path).map_err(failed)?;
     let mut dest = File::options().read(true).write(true).create(true).truncate(true).open(temp).map_err(failed)?;
     std::io::copy(&mut src, &mut dest).map_err(failed)?;
     let mut tag = crate::wavpack::Context::edit(dest).map_err(failed)?;
@@ -474,7 +501,7 @@ fn write_wavpack(path: &Path, temp: &Path, edit: &Edit) -> Result<(), TagError> 
 /// FLAC: копия с правленым блоком комментариев (тронутые поля под любым регистром убраны, новые в конце) и, если трогали обложку, с новым PICTURE.
 fn write_flac(path: &Path, temp: &Path, edit: &Edit) -> Result<(), TagError> {
     use std::io::{Read, Write};
-    let mut src = File::open(path).map_err(failed)?;
+    let mut src = crate::media_file(path).map_err(failed)?;
     let mut magic = [0u8; 4];
     src.read_exact(&mut magic).map_err(failed)?;
     if &magic != b"fLaC" {
@@ -557,7 +584,7 @@ fn write_zvell(path: &Path, temp: &Path, edit: &Edit) -> Result<(), TagError> {
     use std::io::{Read, Write};
     const MAX_METADATA: usize = 64 << 20;
     let bad = || failed(tr("повреждены метаданные ZVLG v6"));
-    let mut src = File::open(path).map_err(failed)?;
+    let mut src = crate::media_file(path).map_err(failed)?;
     let mut header = [0; 28];
     src.read_exact(&mut header).map_err(failed)?;
     let mut left = u32::from_le_bytes(header[20..24].try_into().unwrap()) as usize;
@@ -1133,12 +1160,14 @@ mod tests {
                 output.stdout
             };
             let original = decode();
+            let duration = read_info(&path).unwrap().seconds.unwrap();
             assert_eq!(read_info(&path).unwrap().album_artist.as_deref(), Some(marker));
             for art in [Some(cover.clone()), Some(jpeg(32)), None] {
                 let edit = Edit { genre: Some("Рок".into()), cover: Some(art.clone()), ..Edit::default() };
                 edit_tags(&path, &edit).unwrap_or_else(|e| panic!("{path:?}: {e}"));
                 assert_eq!(read_info(&path).unwrap().album_artist.as_deref(), Some(marker));
                 assert!(crate::info::read_cover(&path).unwrap().map(|pair| pair.0) == art);
+                assert_eq!(read_info(&path).unwrap().seconds, Some(duration));
                 assert!(decode() == original);
             }
         }

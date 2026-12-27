@@ -299,6 +299,10 @@
     <string name="p_library_keywords">"в библиотеке треки обновить"</string>
     <string name="p_in_library">"В библиотеке"</string>
     <string name="p_refresh_library">"Обновить библиотеку"</string>
+    <string name="p_music_tree">"Доступ к Music для APE, WavPack и ZVELL…"</string>
+    <string name="p_music_only">"Выбери папку Music во внутреннем хранилище"</string>
+    <string name="p_music_error">"Нет доступа к Music. %1$s"</string>
+    <string name="p_music_tags">"Для этого файла доступна только правка тегов и обложки"</string>
     <string name="p_open_file">"Открыть файл…"</string>
     <string name="p_reread_tags_for_all_files">"Перечитать теги всех файлов"</string>
     <string name="p_file_deletion">"Удаление файлов"</string>

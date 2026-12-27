@@ -1759,6 +1759,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
     private var playlistFile: String? = null
     private var journalUri: android.net.Uri? = null
     private var openAudio: android.net.Uri? = null
+    private var refreshMusic = false
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -1806,6 +1807,10 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
     private fun transferIfReady() {
         val player = service ?: return
         if (player.state == null && player.error == null) return
+        if (refreshMusic) {
+            refreshMusic = false
+            player.refreshLibrary(false)
+        }
         openAudio?.let { uri ->
             openAudio = null
             player.openAudio(uri)
@@ -1849,6 +1854,15 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
                 collection = uri to (requestCode == 4 || requestCode == 8)
             }
             transferIfReady()
+        }
+        if (requestCode == 10 && resultCode == RESULT_OK) data?.data?.let {
+            try {
+                MusicTree.grant(contentResolver, it)
+                refreshMusic = true
+                transferIfReady()
+            } catch (e: Exception) {
+                Toast.makeText(this, ui(R.string.p_music_error, e.reason()), Toast.LENGTH_LONG).show()
+            }
         }
         if (requestCode == 2) {
             val callback = answer
@@ -2666,6 +2680,12 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
                     option(ui(R.string.p_refresh_library), symbol=R.drawable.panel_refresh) { player.refreshLibrary(false) }
                     if (player.shared) {
                         option(ui(R.string.p_open_file), symbol=R.drawable.panel_folder, action=::selectAudio)
+                        if (player.usesMediaStore) option(ui(R.string.p_music_tree), "APE WavPack ZVELL", symbol=R.drawable.panel_folder) {
+                            try { startActivityForResult(MusicTree.picker(), 10) }
+                            catch (_: ActivityNotFoundException) {
+                                Toast.makeText(this, ui(R.string.p_no_file_picker_installed), Toast.LENGTH_LONG).show()
+                            }
+                        }
                     }
                     option(ui(R.string.p_reread_tags_for_all_files), symbol=R.drawable.panel_library) { player.refreshLibrary(true) }
                     if (player.readErrors.isNotEmpty())

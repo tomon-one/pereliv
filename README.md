@@ -69,6 +69,7 @@
 - **[Форматы](docs/formats.md):** ZVELL (ZVLG v6, стерео 16 и 24 бит), FLAC (и FLAC в Ogg), MP3 (MPEG Layer III), M4A/M4B/MP4
   (AAC-LC, HE-AAC, ALAC), Ogg Vorbis, Opus, WAV (PCM и ADPCM), AIFF/AIFC, CAF.
   В текущих исходниках также доступны APE, WMA, WavPack, AAC в ADTS, MP1 и MP2. Декодеры входят в сборку.
+  Если Android не видит APE, WavPack или ZVELL, [разреши доступ к Music](docs/formats.md#поддерживаемые-аудиоформаты) в настройках библиотеки.
 
 ### Библиотека
 

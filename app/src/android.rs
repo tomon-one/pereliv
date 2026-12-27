@@ -20,7 +20,34 @@ pub extern "system" fn Java_ru_pereliv_blik_Native_setLanguage<'a>(
 }
 
 thread_local! {
+    pub(super) static DOCUMENTS: RefCell<Vec<std::path::PathBuf>> = const { RefCell::new(Vec::new()) };
     static SESSION: RefCell<Option<Session>> = const { RefCell::new(None) };
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ru_pereliv_blik_Native_musicDocuments<'a>(
+    mut env: EnvUnowned<'a>, _: JObject<'a>, tree: JObject<'a>, paths: JString<'a>,
+) {
+    use std::os::fd::FromRawFd;
+    env.with_env(|env| -> Result<_, Failure> {
+        let paths: Vec<std::path::PathBuf> = serde_json::from_str(&paths.try_to_string(env)?)?;
+        if !paths.is_empty() && pereliv_engine::DOCUMENT_READER.get().is_none() {
+            let vm = env.get_java_vm()?;
+            let tree = env.new_global_ref(&tree)?;
+            pereliv_engine::DOCUMENT_READER.get_or_init(|| Box::new(move |path| {
+                let fd = vm.attach_current_thread(|env| -> jni::errors::Result<i32> {
+                    let name = env.new_string(path.to_string_lossy())?;
+                    env.call_method(&*tree, jni_str!("open"), jni_sig!("(Ljava/lang/String;)I"),
+                        &[JValue::Object(&name)])?.i()
+                }).map_err(io::Error::other)?;
+                if fd < 0 { return Err(io::ErrorKind::NotFound.into()); }
+                // MusicTree.open передаёт владение через detachFd.
+                Ok(unsafe { std::fs::File::from_raw_fd(fd) })
+            }));
+        }
+        DOCUMENTS.set(paths);
+        Ok(())
+    }).resolve::<ThrowRuntimeExAndDefault>()
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -93,12 +120,19 @@ pub extern "system" fn Java_ru_pereliv_blik_Native_usesFile<'a>(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ru_pereliv_blik_Native_openFile<'a>(
-    mut env: EnvUnowned<'a>, _: JObject<'a>, path: JString<'a>,
+    mut env: EnvUnowned<'a>, _: JObject<'a>, path: JString<'a>, name: JString<'a>,
 ) -> i32 {
     env.with_env(|env| -> Result<_, Failure> {
         let path = path.try_to_string(env)?;
+        let name = (!name.is_null()).then(|| name.try_to_string(env)).transpose()?;
         Ok(session(|player| {
+            let before = player.tracks.len();
             player.open_files(&[Path::new(&path)])?;
+            if let Some(track) = player.tracks.get_mut(before) && !track.tagged
+                && let Some(name) = name.filter(|s| !s.trim().is_empty()) {
+                track.key.replace_range(..track.title.len(), &name);
+                track.title = name.into();
+            }
             Ok(player.tracks().len() as i32)
         })?)
     }).resolve::<ThrowRuntimeExAndDefault>()
@@ -275,7 +309,7 @@ pub extern "system" fn Java_ru_pereliv_blik_Native_stamp<'a>(
     mut env: EnvUnowned<'a>, _: JObject<'a>, path: JString<'a>,
 ) -> JString<'a> {
     env.with_env(|env| -> Result<_, Failure> {
-        let stat = std::fs::symlink_metadata(path.try_to_string(env)?)?;
+        let stat = pereliv_engine::media_metadata(Path::new(&path.try_to_string(env)?))?;
         if !stat.is_file() { return Err(io::Error::other(crate::i18n::tr("Нужен обычный файл")).into()); }
         Ok(env.new_string(serde_json::to_string(&super::library::Stamp::from_metadata(&stat)?)?)?)
     }).resolve::<ThrowRuntimeExAndDefault>()

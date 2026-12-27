@@ -42,6 +42,18 @@ void legacy_close(Source *s) {
     av_free(s);
 }
 
+static AVCodecContext *open_decoder(AVStream *stream, const AVCodec *decoder) {
+    AVCodecContext *codec = avcodec_alloc_context3(decoder);
+    if (!codec) return NULL;
+    if (avcodec_parameters_to_context(codec, stream->codecpar) >= 0) {
+        codec->thread_count = 1;
+        codec->err_recognition = AV_EF_CRCCHECK | AV_EF_EXPLODE;
+        if (avcodec_open2(codec, decoder, NULL) >= 0) return codec;
+    }
+    avcodec_free_context(&codec);
+    return NULL;
+}
+
 Source *legacy_open(int fd, int ape, int *rate, int *channels, int64_t *frames, uint64_t *mask) {
     Source *s = av_mallocz(sizeof(*s));
     if (!s) return NULL;
@@ -63,11 +75,8 @@ Source *legacy_open(int fd, int ape, int *rate, int *channels, int64_t *frames, 
     if (s->stream < 0 || !decoder) goto fail;
     AVStream *stream = s->fmt->streams[s->stream];
     if ((decoder->id == AV_CODEC_ID_APE) != ape) goto fail;
-    s->codec = avcodec_alloc_context3(decoder);
-    if (!s->codec || avcodec_parameters_to_context(s->codec, stream->codecpar) < 0) goto fail;
-    s->codec->thread_count = 1;
-    s->codec->err_recognition = AV_EF_CRCCHECK | AV_EF_EXPLODE;
-    if (avcodec_open2(s->codec, decoder, NULL) < 0) goto fail;
+    s->codec = open_decoder(stream, decoder);
+    if (!s->codec) goto fail;
     if (!(s->frame = av_frame_alloc()) || !(s->packet = av_packet_alloc())) goto fail;
     *rate = s->codec->sample_rate;
     *channels = s->codec->ch_layout.nb_channels;
@@ -111,7 +120,16 @@ int legacy_seek(Source *s, int64_t target) {
         pos = e->timestamp;
     }
     if (av_seek_frame(s->fmt, s->stream, pos, AVSEEK_FLAG_BACKWARD) < 0) return -1;
-    avcodec_flush_buffers(s->codec);
+    // В WMA Voice flush сохраняет часть истории синтеза. После возврата
+    // к началу только новый контекст даёт те же отсчёты, что первый проход.
+    if (s->codec->codec_id == AV_CODEC_ID_WMAVOICE) {
+        AVCodecContext *fresh = open_decoder(s->fmt->streams[s->stream], s->codec->codec);
+        if (!fresh) return -1;
+        avcodec_free_context(&s->codec);
+        s->codec = fresh;
+    } else {
+        avcodec_flush_buffers(s->codec);
+    }
     s->draining = s->buffered = 0;
     s->pos = pos;
     s->target = target;
@@ -130,9 +148,12 @@ int legacy_read(Source *s, int rate, int channels, float *out, const float *mix)
             } while (r >= 0 && s->packet->stream_index != s->stream);
             if (r == AVERROR_EOF && s->io->error >= 0) s->draining = 1;
             else if (r < 0 || (s->packet->flags & AV_PKT_FLAG_CORRUPT)) return -1;
-            if (avcodec_send_packet(s->codec, s->draining ? NULL : s->packet) < 0) return -1;
+            r = avcodec_send_packet(s->codec, s->draining ? NULL : s->packet);
+            if (r == AVERROR_PATCHWELCOME) return -2;
+            if (r < 0) return -1;
             continue;
         }
+        if (r == AVERROR_PATCHWELCOME) return -2;
         if (r < 0 || f->ch_layout.nb_channels != channels || f->sample_rate != rate ||
             f->nb_samples <= 0 || f->nb_samples > 65536 || (f->flags & AV_FRAME_FLAG_CORRUPT)) return -1;
         int skip = f->nb_samples - s->buffered;

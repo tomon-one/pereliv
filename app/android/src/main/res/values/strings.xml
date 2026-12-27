@@ -299,6 +299,10 @@
     <string name="p_library_keywords">"in library tracks refresh"</string>
     <string name="p_in_library">"In library"</string>
     <string name="p_refresh_library">"Refresh library"</string>
+    <string name="p_music_tree">"Music folder access for APE, WavPack and ZVELL…"</string>
+    <string name="p_music_only">"Select the Music folder in internal storage"</string>
+    <string name="p_music_error">"Cannot access Music. %1$s"</string>
+    <string name="p_music_tags">"Only tags and artwork can be edited for this file"</string>
     <string name="p_open_file">"Open file…"</string>
     <string name="p_reread_tags_for_all_files">"Reread tags for all files"</string>
     <string name="p_file_deletion">"File deletion"</string>
