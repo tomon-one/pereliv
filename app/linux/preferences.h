@@ -842,6 +842,7 @@ class Preferences final : public QWidget {
         row("open-full",uiText("Размер окна при запуске"),{},select({uiText("как при закрытии"),uiText("развёрнутое"),uiText("обычное")},
             actions.indexOf(w.opening.checkedAction()),[actions](int i){ actions[i]->trigger(); }));
         option("terminal",uiText("Автозапуск плеера"),w.autostart,w.autostart.toolTip());
+        option("minimize",w.closeToTray.text(),w.closeToTray,w.closeToTray.toolTip());
         action("keyboard",uiText("Горячие клавиши"),w.keys);
         option("bulb",uiText("Подсказки при наведении"),w.tips);
         row("animation",uiText("Анимации"),uiText("Переходы, эффекты кнопок и анимация полосы воспроизведения"),
@@ -1325,7 +1326,7 @@ public:
         quit.setParent(this);
         quit.setObjectName("exit");
         quit.setText(uiText("Закрыть плеер"));
-        connect(&quit,&QToolButton::clicked,&w,&QWidget::close);
+        connect(&quit,&QToolButton::clicked,&w,[]{ QCoreApplication::exit(0); });
         message.setParent(this);
         message.setTextFormat(Qt::PlainText);
         message.setObjectName("error");

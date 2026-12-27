@@ -14,6 +14,7 @@
 #include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QSocketNotifier>
+#include <QSystemTrayIcon>
 #include <QScopeGuard>
 #include <QShortcut>
 #include <QFileSystemWatcher>
@@ -357,6 +358,7 @@ class Window : public QWidget {
     bool online = false;
     QLineEdit *settingsQuery = nullptr;
     QAction appearance{uiText("Облик…")}, tips{uiText("Подсказки при наведении")}, wheel{uiText("Автопрокрутка колёсиком")};
+    QAction closeToTray{uiText("Сворачивать в трей при закрытии")};
     QAction journal{uiText("Журнал плеера…")}, clearData{uiText("Очистить данные…")}, reset{uiText("Сбросить все настройки…")};
     QAction sound{uiText("Звук…")}, library{uiText("Ошибки чтения")};
     QAction batch{uiText("Назвать файлы по тегам…")};
@@ -403,10 +405,12 @@ class Window : public QWidget {
         tips.setChecked(data["tips"].toBool(true));
         menu.setToolTipsVisible(tips.isChecked());
         wheel.setChecked(data["wheel"].toBool(true));
+        closeToTray.setChecked(data["closeToTray"].toBool());
         grid.wheel = rows.wheel = wheel.isChecked();
         if (!grid.wheel) { grid.stopScroll(); rows.stopScroll(); }
         tips.setEnabled(!data.isEmpty());
         wheel.setEnabled(!data.isEmpty());
+        closeToTray.setEnabled(!data.isEmpty());
     }
 
     bool liked(int row) const { return row >= 0 && row < favorites.size() && favorites.testBit(row); }
@@ -814,10 +818,11 @@ class Window : public QWidget {
                 }
                 const bool newDay = checkedDay!=day;
                 checkedDay = day;
-                // Смена подсказок и прокрутки не требует пересборки палитры.
+                // Настройки поведения не требуют пересборки палитры.
                 if (!theme.isEmpty()) {
                     theme["tips"] = data["tips"];
                     theme["wheel"] = data["wheel"];
+                    theme["closeToTray"] = data["closeToTray"];
                 }
                 if (theme!=data) displayLook(data);
                 if (newDay) checkDate();
@@ -1037,7 +1042,7 @@ class Window : public QWidget {
         updates->changed = [this](QJsonObject view) {
             QMetaObject::invokeMethod(this, [this, view] { displayUpdates(view); });
         };
-        updates->quit = [] { QMetaObject::invokeMethod(qApp, &QCoreApplication::quit); };
+        updates->quit = [] { QMetaObject::invokeMethod(qApp, []{ QCoreApplication::exit(0); }); };
         discord->network(net.online);
         QMetaObject::invokeMethod(this, [this, on = blik_move_dropped(session), shops, online = net.online,
                                          seconds = blik_seek_step(session), folder = blik_show_folder(session), permanent = blik_erase_now(session),
@@ -1356,11 +1361,42 @@ class Window : public QWidget {
         time.setVisible(!mini);
     }
 
+    QSystemTrayIcon *tray = nullptr;
+    QAction *trayPlay = nullptr;
+
+    void hideToTray() {
+        if (!tray) {
+            QIcon mark(QCoreApplication::applicationDirPath()+"/../../ru.pereliv.blik.png");
+            if (mark.isNull()) mark=QIcon::fromTheme(QGuiApplication::desktopFileName(),
+                QIcon(glyph("album",QColor("#8795ff"),32,1)));
+            tray=new QSystemTrayIcon(mark,this);
+            tray->setToolTip(uiText("Перелив"));
+            auto *commands=new Choices(this,*this);
+            commands->addAction(uiText("Открыть"),this,[this]{ activate({}); });
+            commands->addSeparator();
+            commands->addAction(uiText("Предыдущий трек"),this,[this]{ send(BLIK_PREVIOUS); });
+            trayPlay=commands->addAction(toggle.text(),this,[this]{ send(BLIK_TOGGLE); });
+            commands->addAction(uiText("Следующий трек"),this,[this]{ send(BLIK_NEXT); });
+            commands->addSeparator();
+            commands->addAction(uiText("Закрыть плеер"),this,[]{ QCoreApplication::exit(0); });
+            tray->setContextMenu(commands);
+            connect(tray,&QSystemTrayIcon::activated,this,[this](QSystemTrayIcon::ActivationReason reason) {
+                if (reason==QSystemTrayIcon::Trigger || reason==QSystemTrayIcon::DoubleClick) activate({});
+            });
+        }
+        tray->show();
+        hide();
+    }
+
     void closeEvent(QCloseEvent *event) override {
         if (activeDialog && activeDialog->isVisible()) {
             event->ignore();
             activeDialog->reject();
             return;
+        }
+        if (closeToTray.isChecked() && !qApp->isSavingSession() && QSystemTrayIcon::isSystemTrayAvailable()) {
+            event->ignore();
+            return hideToTray();
         }
         QWidget::closeEvent(event);
     }
@@ -3198,6 +3234,7 @@ class Window : public QWidget {
                 seek.setValue(0);
                 playing = false;
                 toggle.setText(uiText("Играть"));
+                if (trayPlay) trayPlay->setText(toggle.text());
                 transportIcons();
                 return;
             }
@@ -3244,6 +3281,7 @@ class Window : public QWidget {
             playing = state.playing;
             seek.play(playing && motion && !prefs,motion && !prefs);
             toggle.setText(playing ? uiText("Пауза") : uiText("Играть"));
+            if (trayPlay) trayPlay->setText(toggle.text());
             transportIcons();
         }
         if (repeat != state.repeat || loop.isChecked() != (state.repeat != 0)) {
@@ -3702,12 +3740,13 @@ public:
         menu.addAction(&step);
         connect(&step, &QAction::triggered, this, [this] { showPreferences(2); });
         wheel.setToolTip(uiText("Нажми среднюю кнопку мыши и сдвинь курсор вверх или вниз. Чем дальше, тем быстрее прокрутка"));
-        for (auto *option : {&tips,&wheel}) {
+        closeToTray.setToolTip(uiText("Если трей недоступен, плеер закроется"));
+        for (auto [option,key] : {std::pair{&tips,"tips"}, {&wheel,"wheel"}, {&closeToTray,"closeToTray"}}) {
             option->setCheckable(true);
             menu.addAction(option);
-            connect(option,&QAction::triggered,this,[this,option](bool on) {
+            connect(option,&QAction::triggered,this,[this,option,key](bool on) {
                 option->setEnabled(false);
-                requestLook({{option == &tips ? "tips" : "wheel",on}});
+                requestLook({{key,on}});
             });
         }
         showControls({});
@@ -3766,6 +3805,7 @@ public:
                 index(&sound, uiText("воспроизведение перелив переход между треками кнопка назад начало трека нормализация громкости сохранять ReplayGain в файлах теги"));
                 index(&step, uiText("секунды клавиши стрелки"));
                 index(&tips, uiText("всплывающие"));
+                index(&closeToTray, closeToTray.toolTip());
                 index(&wheel, uiText("средняя кнопка мыши скорость прокрутки"));
                 index(&network, uiText("доступ к интернету http прокси поиск в Apple Music купить трек"));
                 index(&presence, uiText("дискорд текущий трек карточка пауза значок избранное обложки хранилище Deezer Imgur Catbox Litterbox 0x0.st"));
@@ -4101,6 +4141,8 @@ public:
     }
 
     void activate(const QStringList &paths) {
+        if (isHidden()) show();
+        if (tray) tray->hide();
         if (isMinimized()) setWindowState(windowState() & ~Qt::WindowMinimized);
         raise();
         activateWindow();
@@ -4235,7 +4277,7 @@ static int runPlayer(int argc, char **argv) {
         auto *stop = new QSocketNotifier(fd, QSocketNotifier::Read, &app);
         QObject::connect(stop, &QSocketNotifier::activated, &app, [stop] {
             stop->setEnabled(false);
-            QCoreApplication::quit();
+            QCoreApplication::exit(0);
         });
         exitFd = fd;
         std::signal(SIGTERM, requestExit);

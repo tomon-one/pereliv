@@ -365,7 +365,7 @@ impl Profile {
         let mut updates = read(&self.dir, "update.json", json!({}))?;
         let fields = look.as_object_mut().unwrap();
         for key in ["palette","shade","tint","runs","slope","veil","blur","opening","renderer","motion",
-                    "tips","wheel","beforeSeason","remindSeasons","keepDocs","keepAndroid"] {
+                    "tips","wheel","closeToTray","beforeSeason","remindSeasons","keepDocs","keepAndroid"] {
             fields.remove(key);
         }
         // Не клонируем очередь, плейлисты и библиотеку при сбросе.

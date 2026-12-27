@@ -283,7 +283,7 @@ pub(crate) fn appearance(dir: &Path, patch: &Value, year: i32, day: i32) -> Resu
         let selected = choices.iter().find(|v| v["name"] == name).ok_or_else(|| Error::other(crate::i18n::tr("Тема недоступна")))?;
         if &data["palette"] != selected { data["palette"] = selected.clone(); dirty = true; }
     }
-    for key in ["shade","tint","runs","slope","veil","blur","motion","wheel","tips"] {
+    for key in ["shade","tint","runs","slope","veil","blur","motion","wheel","tips","closeToTray"] {
         let v = &patch[key];
         if v.is_null() || data[key] == *v { continue; }
         let valid = match key {
@@ -313,7 +313,8 @@ pub(crate) fn appearance(dir: &Path, patch: &Value, year: i32, day: i32) -> Resu
         "dark":scheme(&active,true,tint,runs,opacity),"light":scheme(&active,false,tint,runs,opacity),
         "onRun":on_run(active["colors"].as_array().unwrap()),
         "shade":shade,"slope":slope,"runs":runs,"tint":tint,"motion":data["motion"] != false,
-        "tips":data["tips"] != false,"wheel":data["wheel"] != false,"blur":blur,"veil":veil}))
+        "tips":data["tips"] != false,"wheel":data["wheel"] != false,"closeToTray":data["closeToTray"] == true,
+        "blur":blur,"veil":veil}))
 }
 
 impl Session {
@@ -362,6 +363,7 @@ fn settings_preserve_profile_and_skip_idle_writes() -> Result<()> {
     assert_eq!(view["slope"],6);
     assert_eq!(view["veil"],0.85);
     assert!(view["tips"] == true && view["wheel"] == true);
+    assert_eq!(view["closeToTray"], false);
     assert_eq!(view["light"]["back"].as_array().unwrap().len(),4);
     assert_eq!(inode(),original);
     let mut names = Vec::new();
@@ -383,11 +385,14 @@ fn settings_preserve_profile_and_skip_idle_writes() -> Result<()> {
     let own = appearance(dir,&change,2026,350)?;
     assert_eq!(own["active"]["colors"][0],0xff000001u32);
     assert_eq!(own["dark"]["back"].as_array().unwrap().len(),1);
+    appearance(dir,&json!({"closeToTray":true}),2026,350)?;
     let before = inode();
     assert!(appearance(dir,&json!({"custom":{"name":"vice","colors":[1]}}),2026,350).is_err());
     assert!(appearance(dir,&json!({"slope":"unknown"}),2026,350).is_err());
     assert!(appearance(dir,&json!({"tips":1}),2026,350).is_err());
+    assert!(appearance(dir,&json!({"closeToTray":1}),2026,350).is_err());
     let again = appearance(dir,&json!({"motion":false,"wheel":false}),2026,350)?;
+    assert_eq!(again["closeToTray"], true);
     assert!(again["tips"] == false && again["wheel"] == false);
     assert_eq!(inode(),before);
     assert_eq!(appearance(dir,&json!({"remove":"Тест"}),2026,350)?["active"]["name"],"Перелив");
