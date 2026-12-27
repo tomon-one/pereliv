@@ -2,10 +2,8 @@ package ru.pereliv.blik
 
 import android.app.*
 import android.content.BroadcastReceiver
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.AsyncTask
 import android.util.Log
 import java.time.LocalDate
@@ -40,16 +38,14 @@ class SeasonNote : BroadcastReceiver() {
         fun schedule(context: Context, missing: Int? = null) {
             val prefs = context.getSharedPreferences(CHANNEL, Context.MODE_PRIVATE)
             val previous = prefs.getInt("missing", 0)
+            // Переключение компонента через PackageManager сбрасывает виджеты на домашнем экране.
+            // Если напоминаний нет, на системные события реагировать не нужно.
+            if (missing == null && previous == 0) return
             val requested = missing ?: previous
             val mask = if (requested > 0 && allowed(context)) requested else 0
             // После остановки процесса будильник мог исчезнуть. В живом процессе
             // повторный вход в окно не меняет его, системные события пересчитывают всегда.
             if (missing != null && mask == scheduled && previous == mask) return
-            if ((previous == 0) != (mask == 0)) {
-                context.packageManager.setComponentEnabledSetting(ComponentName(context, SeasonNote::class.java),
-                    if (mask == 0) PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
-                    else PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
-            }
             val alarms = context.getSystemService(AlarmManager::class.java)
             val intent = Intent(context, SeasonNote::class.java)
             val fire = PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
