@@ -709,6 +709,11 @@ pub extern "system" fn Java_ru_pereliv_blik_Native_command<'a>(
             "MOVE" => Command::Move { from: value as usize, to: target as usize },
             "PLAY_WIDGET" => Command::PlayWidget { at: target as usize, key: value },
             "PLAY_QUEUED" => Command::PlayQueued(value as usize),
+            "OUTPUT" => {
+                let id = u32::try_from(value).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+                session(|s| { s.player.select_output(id); Ok(()) })?;
+                Command::Poll
+            }
             "POLL" => Command::Poll,
             _ => return Err(io::Error::other(crate::i18n::tr("Неизвестная команда")).into()),
         };
@@ -717,24 +722,24 @@ pub extern "system" fn Java_ru_pereliv_blik_Native_command<'a>(
             ids.resize(results.len(env)?, 0);
             results.get_region(env, 0, &mut ids)?;
         }
-        let (status, source, revision, available, level) = session(|player| {
+        let (status, source, revision, available, level, output) = session(|player| {
             let status = player.apply_with_results(command, &ids)?;
             let source = match player.source() {
                 Source::Library => -2, Source::Manual => -1, Source::List(id) => id as i32,
             };
             let level = if status.playing { player.player.level() } else { 0. };
-            Ok((status, source, player.queue.revision as i32, player.library().len() as i32, level))
+            Ok((status, source, player.queue.revision as i32, player.library().len() as i32, level, player.player.output()))
         })?;
         Ok(env.new_object(
             jni_str!("ru/pereliv/blik/State"),
-            jni_sig!("(IZZJJIZZIIIIF)V"),
+            jni_sig!("(IZZJJIZZIIIIFI)V"),
             &[JValue::Int(status.index as i32), JValue::Bool(status.playing),
               JValue::Bool(status.held),
               JValue::Long(status.position_ms), JValue::Long(status.duration_ms),
               JValue::Int(status.repeat as i32), JValue::Bool(status.shuffled),
               JValue::Bool(status.output_lost),
               JValue::Int(status.skipped.map_or(-1, |index| index as i32)), JValue::Int(source),
-              JValue::Int(revision), JValue::Int(available), JValue::Float(level)],
+              JValue::Int(revision), JValue::Int(available), JValue::Float(level), JValue::Int(output as i32)],
         )?)
     }).resolve::<ThrowRuntimeExAndDefault>()
 }

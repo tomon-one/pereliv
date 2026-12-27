@@ -262,6 +262,11 @@
     <string name="p_up_to_date">"Обновлений нет"</string>
     <string name="p_last_checked">"Проверено %1$s"</string>
     <string name="p_updates">"Обновления"</string>
+    <string name="audio_output">"Аудиовыход"</string>
+    <string name="output_system">"Системный"</string>
+    <string name="output_speaker">"Динамик телефона"</string>
+    <string name="output_wired">"Проводные наушники"</string>
+    <string name="output_unavailable">"Выход недоступен. Выбран системный."</string>
     <string name="sleep_timer">"Таймер сна"</string>
     <string name="p_off">"выкл."</string>
     <string name="p_time_s">"%1$s с"</string>

@@ -6,6 +6,8 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -1106,10 +1108,7 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
 
     var syncSleep: (() -> Unit)? = null
 
-    fun choice(tab:Int,title:String,words:String,options:List<String>,initial:Int,
-               symbol:Int=if (options.size>2) R.drawable.panel_grid else R.drawable.panel_trash,
-               apply:(Int)->Unit): (Int) -> Unit {
-        var index=initial
+    private fun choiceRow(tab:Int,title:String,words:String,symbol:Int):TextView {
         val row=TextView(context).apply {
             minHeight=48.dp
             textSize=14f
@@ -1120,6 +1119,60 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
         row.setPadding(0,8.dp,0,8.dp)
         row.settingIcon(symbol)
         whenShown(row) { row.setCompoundDrawables(row.compoundDrawables[0],null,expandIcon(),null) }
+        cards[tab].addView(row)
+        return row
+    }
+
+    private var syncOutput: ((Int)->Unit)? = null
+
+    fun audioOutput(tab:Int,player:Playback) {
+        val title=ui(R.string.audio_output)
+        val system=ui(R.string.output_system)
+        val row=choiceRow(tab,title,system,R.drawable.panel_volume)
+        fun devices() = context.getSystemService(AudioManager::class.java)
+            .getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter { device ->
+                when (device.type) {
+                    AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE,
+                    AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_USB_DEVICE,
+                    AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_ACCESSORY,
+                    AudioDeviceInfo.TYPE_HDMI, AudioDeviceInfo.TYPE_HDMI_ARC, AudioDeviceInfo.TYPE_HDMI_EARC,
+                    AudioDeviceInfo.TYPE_LINE_ANALOG, AudioDeviceInfo.TYPE_LINE_DIGITAL,
+                    AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER,
+                    AudioDeviceInfo.TYPE_HEARING_AID, AudioDeviceInfo.TYPE_DOCK -> true
+                    else -> false
+                }
+            }
+        fun label(device:AudioDeviceInfo) = when (device.type) {
+            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE -> ui(R.string.output_speaker)
+            AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> ui(R.string.output_wired)
+            else -> device.productName.toString().ifBlank { ui(R.string.audio_output)+" "+device.id }
+        }
+        var shown=-1
+        fun display(id:Int) {
+            if (shown==id) return
+            shown=id
+            val device=if (id==0) null else devices().find { it.id==id }
+            row.text=title+"  ·  "+(device?.let(::label) ?: system)
+        }
+        syncOutput=::display
+        display(player.state?.output ?: 0)
+        row.setOnClickListener {
+            val list=devices()
+            val names=list.map(::label)
+            val labels=names.mapIndexed { i,name -> if (names.count { it==name }>1) "$name · ${list[i].id}" else name }
+            val index=list.indexOfFirst { it.id==player.state?.output }+1
+            select(row,listOf(system)+labels,index) { choice ->
+                player.send(Action.OUTPUT,list.getOrNull(choice-1)?.id?.toLong() ?: 0L)
+            }
+        }
+    }
+
+    fun choice(tab:Int,title:String,words:String,options:List<String>,initial:Int,
+               symbol:Int=if (options.size>2) R.drawable.panel_grid else R.drawable.panel_trash,
+               apply:(Int)->Unit): (Int) -> Unit {
+        var index=initial
+        val row=choiceRow(tab,title,words,symbol)
         fun display() { row.text=title+"  ·  "+options[index] }
         display()
         row.setOnClickListener {
@@ -1129,7 +1182,6 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
                 apply(it)
             }
         }
-        cards[tab].addView(row)
         return { next -> if (index != next) { index=next; display() } }
     }
 
@@ -1379,6 +1431,7 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
 
     fun playback(item:Track?,image:Drawable?,state:State?) {
         syncSleep?.invoke()
+        syncOutput?.invoke(state?.output ?: 0)
         if (cover.tag!==item || (cover.drawable is NoCover && image is BitmapDrawable)) {
             cover.tag=item
             title.text=item?.title

@@ -103,6 +103,8 @@ struct Out {
     wish: Mutex<Wish>,
     nudge: Condvar,
     rate: AtomicU32,
+    #[cfg(target_os = "android")]
+    output: AtomicU32,
     /// Окно отдало микшеру трек: смена частоты его сбросит — нужен `Reset`.
     dealt: AtomicBool,
     /// Сказано ли уже «выхода нет»: событие — по смене, не раз в секунду.
@@ -169,6 +171,8 @@ impl Player {
             }),
             nudge: Condvar::new(),
             rate: AtomicU32::new(FIRST_RATE),
+            #[cfg(target_os = "android")]
+            output: AtomicU32::new(0),
             dealt: AtomicBool::new(false),
             silent: AtomicBool::new(false),
             opening: Mutex::new(None),
@@ -290,6 +294,19 @@ impl Player {
         f32::from_bits(self.now.level.swap(0, Ordering::Relaxed))
     }
 
+    // Android назначает ID на время подключения. Ноль оставляет маршрут системе.
+    #[cfg(target_os = "android")]
+    pub fn select_output(&mut self, id: u32) {
+        if self.out.output.swap(id, Ordering::SeqCst) != id {
+            self.break_output(false);
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn output(&self) -> u32 {
+        self.out.output.load(Ordering::SeqCst)
+    }
+
     pub fn break_output(&mut self, new_rate: bool) {
         self.now.broken.store(true, Ordering::Relaxed);
         let mut wish = lock(&self.out.wish);
@@ -394,6 +411,13 @@ impl Keeper {
             self.renew_mixer(self.out.rate.load(Ordering::SeqCst));
             self.audio.clear_poison();
         }
+        #[cfg(target_os = "android")]
+        let idle = if retry_now {
+            self.asleep = false;
+            Duration::ZERO
+        } else {
+            idle
+        };
         if woken && self.asleep {
             self.asleep = false;
             // Не считать сон зависанием карты
@@ -454,8 +478,33 @@ impl Keeper {
         if new_rate != rate {
             self.renew_mixer(new_rate);
         }
-        let stream = open_stream(&device, config, &self.audio, &self.now)?;
-        self.stream = Some(stream);
+        #[cfg(target_os = "android")]
+        let selected = {
+            let id = self.out.output.load(Ordering::SeqCst);
+            if id == 0 {
+                None
+            } else {
+                // Частоту микшера сохраняем. AAudio сам согласует её с новым выходом.
+                let key = cpal::DeviceId::new(cpal::HostId::AAudio, id.to_string());
+                let result = cpal::default_host().device_by_id(&key)
+                    .ok_or(PlayerError::NoDevice)
+                    .and_then(|d| open_stream(&d, config.clone(), &self.audio, &self.now));
+                match result {
+                    Ok(stream) => Some(stream),
+                    Err(error) => {
+                        eprintln!("{}: {error}", tr("звук"));
+                        let _ = self.out.output.compare_exchange(id, 0, Ordering::SeqCst, Ordering::SeqCst);
+                        None
+                    }
+                }
+            }
+        };
+        #[cfg(not(target_os = "android"))]
+        let selected = None;
+        self.stream = Some(match selected {
+            Some(stream) => stream,
+            None => open_stream(&device, config, &self.audio, &self.now)?,
+        });
         self.last_calls = (self.now.calls.load(Ordering::Relaxed), Instant::now());
         let mut opening = lock(&self.out.opening);
         *opening = None;

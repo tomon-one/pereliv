@@ -11,6 +11,8 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaMetadata
@@ -29,7 +31,7 @@ class Track(val title: String, val artist: String, val path: String?, val embedd
 
 class State(val index: Int, val playing: Boolean, val held: Boolean, val position: Long, val duration: Long,
     val repeat: Int, val shuffled: Boolean, val outputLost: Boolean, val skipped: Int,
-    val source: Int, val queueRevision: Int, val available: Int, val level:Float)
+    val source: Int, val queueRevision: Int, val available: Int, val level:Float, val output: Int)
 
 class ImportResult(val message: String, val order: IntArray)
 
@@ -38,7 +40,7 @@ class Playlist(val name: String, val tracks: IntArray, val cover: String?)
 enum class Action {
     PREVIOUS, NEXT, PLAY, PAUSE, SEEK, POLL, PLAY_QUEUED, PLAY_WIDGET, REPEAT_OFF, REPEAT_ALL, REPEAT_ONE,
     SELECT, SHUFFLE, SHUFFLE_UPCOMING, PLAY_NEXT, ADD_TO_END,
-    REMOVE, MOVE, PLAY_LIST, USE_LIST, MOVE_IN_LIST, GAIN, DUCK, HOLD
+    REMOVE, MOVE, PLAY_LIST, USE_LIST, MOVE_IN_LIST, GAIN, DUCK, HOLD, OUTPUT
 }
 
 internal fun Exception.reason() = message?.removePrefix("Rust error: ") ?: toString()
@@ -1237,6 +1239,16 @@ class Playback : Service() {
     // События фокуса и гарнитуры идут в ту же очередь, что и кнопки плеера.
     private val audio by lazy { getSystemService(AudioManager::class.java) }
     private var focus: AudioFocusRequest? = null
+    private val outputs = object : AudioDeviceCallback() {
+        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) {
+            val current = state ?: return
+            if (closed || current.output == 0 || removed.none { it.id == current.output }) return
+            if (current.playing) send(Action.PAUSE)
+            send(Action.OUTPUT, 0)
+            report(ui(R.string.output_unavailable))
+        }
+    }
+
     private val noisy = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (focus != null && !closed) execute(Action.PAUSE, 0)
@@ -1336,6 +1348,7 @@ class Playback : Service() {
                 }
             }
             if (result.playing && !result.held) worker.postDelayed(poll, 200)
+            else if (action == Action.OUTPUT) worker.postDelayed(poll, 500)
         } catch (e: Exception) {
             if (action == Action.PLAY_WIDGET) {
                 if (!widgetPlaying) releaseFocus()
@@ -1441,6 +1454,12 @@ class Playback : Service() {
         val restarted = next.position < (state?.position ?: 0L)
         val refresh = changed || next.playing != state?.playing
         val heldChanged = next.held != state?.held
+        val oldOutput = state?.output ?: 0
+        if (oldOutput == 0 && next.output != 0) audio.registerAudioDeviceCallback(outputs, main)
+        if (oldOutput != 0 && next.output == 0) {
+            audio.unregisterAudioDeviceCallback(outputs)
+            if (action != Action.OUTPUT) report(ui(R.string.output_unavailable))
+        }
         state = next
         error = if (next.outputLost) ui(R.string.p_no_audio_output) else null
         changed()
@@ -1514,6 +1533,7 @@ class Playback : Service() {
         scheduleSleep(0)
         PlayerWidget.live = null
         unregisterReceiver(noisy)
+        audio.unregisterAudioDeviceCallback(outputs)
         worker.removeCallbacks(poll)
         worker.removeCallbacks(rescan)
         worker.post {

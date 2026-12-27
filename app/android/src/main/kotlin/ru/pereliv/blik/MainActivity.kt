@@ -2607,6 +2607,8 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
                 dialog.whenShown(sound) {
                     player.soundSettings { if (design===dialog) soundControls(player,it,sound) }
                 }
+                // При перечислении устройств cpal вызывает AudioDeviceInfo.getAddress() с API 28.
+                if (android.os.Build.VERSION.SDK_INT >= 28) dialog.audioOutput(tab,player)
                 val minutes = listOf(0, 1, 5, 15, 30, 45, 60, 90, 120)
                 val labels = minutes.map { if (it == 0) ui(R.string.p_off) else ui(R.string.p_time_min, it) }
                 fun active() = minutes.indexOf(player.sleepMinutes).coerceAtLeast(0)
