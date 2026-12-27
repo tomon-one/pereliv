@@ -628,7 +628,96 @@ class Preferences final : public QWidget {
         editor->show();
         QTimer::singleShot(0,editor,[this]{ if (editor) scroll.ensureWidgetVisible(editor,8,8); });
     }
+    void audioCommand(QToolButton *button,QString program,QStringList args,std::function<void(QByteArray)> done) {
+        button->setEnabled(false);
+        auto *process=new QProcess(qApp);
+        auto env=QProcessEnvironment::systemEnvironment();
+        env.remove("LD_LIBRARY_PATH");
+        process->setProcessEnvironment(env);
+        process->setStandardErrorFile(QProcess::nullDevice());
+        connect(process,&QProcess::errorOccurred,process,[this,guard=QPointer<QToolButton>(button),process,program](QProcess::ProcessError error){
+            if (error!=QProcess::FailedToStart) return;
+            process->deleteLater();
+            if (!guard) return;
+            guard->setEnabled(true);
+            notify(QString(uiText("Не удалось запустить %1")).arg(program));
+        });
+        connect(process,&QProcess::finished,process,&QObject::deleteLater);
+        connect(process,&QProcess::finished,button,[this,button,process,done](int code,QProcess::ExitStatus status){
+            button->setEnabled(true);
+            if (code || status!=QProcess::NormalExit)
+                return notify(uiText("Не удалось получить или изменить аудиовыход. Проверьте звуковой сервер"));
+            done(process->readAllStandardOutput());
+        });
+        QTimer::singleShot(2500,process,&QProcess::kill);
+        process->start("/usr/bin/"+program,args);
+    }
+    void outputs(QToolButton *button,QString target={},bool verify=false) {
+        audioCommand(button,"pactl",{"-f","json","list"},[this,button,target,verify](QByteArray data){
+            if (!button->isVisible()) return;
+            auto graph=QJsonDocument::fromJson(data).object();
+            const auto sinks=graph["sinks"].toArray();
+            if (sinks.isEmpty()) return notify(uiText("Нет доступных аудиовыходов"));
+            // В PipeWire PID может быть только у клиента, а у потока — его индекс Pulse.
+            const auto pid=QString::number(QCoreApplication::applicationPid());
+            const auto owner=[](const QJsonValue &node){
+                auto props=node["properties"].toObject();
+                auto pid=props.value("pipewire.sec.pid").toVariant().toString();
+                return pid.isEmpty() ? props.value("application.process.id").toVariant().toString() : pid;
+            };
+            QHash<QString,QString> clients;
+            for (QJsonValue client:graph["clients"].toArray())
+                clients.insert(client["index"].toVariant().toString(),owner(client));
+            int stream=-1,current=-1,node=-1;
+            for (QJsonValue input:graph["sink_inputs"].toArray()) {
+                auto id=input["client"].toVariant().toString();
+                if (clients.value(id,owner(input))!=pid) continue;
+                if (stream>=0) return notify(uiText("У плеера несколько звуковых потоков"));
+                stream=input["index"].toInt(-1);
+                current=input["sink"].toInt(-1);
+                node=input["properties"]["object.id"].toVariant().toString().toInt();
+            }
+            if (stream<0) return notify(uiText("Поток плеера не найден. Запустите воспроизведение"));
+            if (!target.isEmpty()) {
+                // За время показа меню устройство или поток могли исчезнуть.
+                for (QJsonValue sink:sinks) if (sink["name"].toString()==target) {
+                    if (sink["index"].toInt(-1)==current) return;
+                    if (verify) return notify(uiText("Звуковой сервер не переключил выход"));
+                    auto check=[this,button,target](QByteArray){
+                        button->setEnabled(false);
+                        QTimer::singleShot(400,button,[this,button,target]{ outputs(button,target,true); });
+                    };
+                    // PipeWire может подтвердить move-sink-input, оставив прежний маршрут.
+                    auto serial=sink["properties"]["object.serial"].toVariant().toString();
+                    if (node>0 && serial.toULongLong() && QFileInfo("/usr/bin/pw-metadata").isExecutable())
+                        audioCommand(button,"pw-metadata",{"-n","default",QString::number(node),"target.object",serial,"Spa:Id"},check);
+                    else
+                        audioCommand(button,"pactl",{"move-sink-input",QString::number(stream),target},check);
+                    return;
+                }
+                return notify(uiText("Устройство отключено. Выберите другой выход"));
+            }
+            auto *menu=new Choices(button,w);
+            menu->setAttribute(Qt::WA_DeleteOnClose);
+            menu->setMaximumWidth(qMin(360,w.width()-16));
+            for (QJsonValue sink:sinks) {
+                auto name=sink["name"].toString();
+                if (name.isEmpty() || sink["index"].toInt(-1)<0) continue;
+                auto label=sink["properties"]["node.nick"].toString();
+                if (label.isEmpty()) label=sink["description"].toString();
+                if (label.isEmpty() || label.contains("(null)")) label=name;
+                auto *item=menu->addAction(label,button,[this,button,name]{ outputs(button,name); });
+                item->setCheckable(true);
+                item->setChecked(sink["index"].toInt()==current);
+            }
+            menu->below(button);
+        });
+    }
     void sound() {
+        auto *output=button(uiText("Выбрать…"),"option");
+        w.dropdown(*output);
+        connect(output,&QToolButton::clicked,output,[this,output]{ outputs(output); });
+        row("volume",uiText("Аудиовыход"),uiText("Только для текущего потока плеера"),output);
         row("animation",uiText("Перелив треков"),uiText("Конец трека звучит вместе с началом следующего"),
             scale(0,12,qRound(audio.blendMs/1000.),uiText(" с"),[this](int n){ audio.blendMs=n*1000; w.saveSound(audio); }));
         row("levels",uiText("Нормализация громкости"),uiText("Тихие и громкие треки звучат примерно на одном уровне"),
