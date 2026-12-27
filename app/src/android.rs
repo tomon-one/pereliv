@@ -285,14 +285,14 @@ pub extern "system" fn Java_ru_pereliv_blik_Native_stamp<'a>(
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ru_pereliv_blik_Native_saveTrack<'a>(
     mut env: EnvUnowned<'a>, _: JObject<'a>, snapshot: JString<'a>, title: JString<'a>,
-    artist: JString<'a>, album: JString<'a>, year: JString<'a>, stem: JString<'a>, jpeg: JByteArray<'a>, copy: JString<'a>,
+    artist: JString<'a>, album: JString<'a>, year: JString<'a>, genre: JString<'a>, stem: JString<'a>, jpeg: JByteArray<'a>, copy: JString<'a>,
 ) -> JString<'a> {
     env.with_env(|env| -> Result<_, Failure> {
         let editor: Editor = serde_json::from_str(&snapshot.try_to_string(env)?)?;
         let picture = (!jpeg.is_null()).then(|| env.convert_byte_array(&jpeg)).transpose()?;
         let fields = [
             title.try_to_string(env)?, artist.try_to_string(env)?,
-            album.try_to_string(env)?, year.try_to_string(env)?,
+            album.try_to_string(env)?, year.try_to_string(env)?, genre.try_to_string(env)?,
         ];
         let change = if copy.is_null() {
             editor.save(fields.each_ref().map(String::as_str), picture, &stem.try_to_string(env)?)?

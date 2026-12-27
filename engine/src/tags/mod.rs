@@ -33,7 +33,6 @@ pub struct Edit {
     pub artist: Option<String>,
     pub album: Option<String>,
     pub year: Option<String>,
-    /// Только перенос жанра из WAV INFO в новый ID3: правкой не задаётся.
     pub genre: Option<String>,
     pub gain: Option<String>,
     /// `Some(None)` — убрать обложку; `Some(Some(jpeg))` — поставить эту.
@@ -184,7 +183,9 @@ fn writer_for(path: &Path) -> Option<Writer> {
         "flac" => write_flac,
         #[cfg(feature = "zvell")]
         "zvell" => write_zvell,
-        "mp3" => id3::write,
+        "wv" => write_wavpack,
+        "ape" | "wma" => write_legacy,
+        "mp3" | "mp2" | "mp1" | "aac" | "adts" => id3::write,
         "m4a" | "mp4" | "m4b" => mp4::write,
         "ogg" | "oga" | "opus" => ogg::write,
         "wav" | "aif" | "aiff" | "aifc" => riff::write,
@@ -256,7 +257,7 @@ fn write(
     };
     let result = (|| {
         writer(path, &temp, edit)?;
-        check(&temp, edit, sound, active)?;
+        check(path, &temp, edit, sound, active)?;
         let copy = File::open(&temp).map_err(failed)?;
         if aside.is_some() {
             // Копию на место ставит Android, оригинал при этом обрезается: она должна быть на диске до «готово»
@@ -415,6 +416,59 @@ fn vorbis_key(field: Field) -> &'static str {
         Field::Genre => "GENRE",
         Field::Gain => KEY,
     }
+}
+
+fn write_legacy(path: &Path, temp: &Path, edit: &Edit) -> Result<(), TagError> {
+    use std::ffi::{CString, c_char};
+    use std::os::unix::ffi::OsStrExt;
+    unsafe extern "C" {
+        fn pereliv_taglib_write(path: *const c_char, ape: i32, values: *const *const c_char,
+                              jpeg: *const u8, size: u32) -> i32;
+    }
+    let name = CString::new(temp.as_os_str().as_bytes()).map_err(failed)?;
+    let fields = [&edit.title, &edit.artist, &edit.album, &edit.year, &edit.genre, &edit.gain];
+    let values = fields.iter().map(|field| field.as_ref().map(|v| CString::new(v.trim())).transpose())
+        .collect::<Result<Vec<_>, _>>().map_err(failed)?;
+    let pointers: Vec<_> = values.iter().map(|v| v.as_ref().map_or(std::ptr::null(), |s| s.as_ptr())).collect();
+    let (jpeg, size) = match &edit.cover {
+        None => (std::ptr::null(), 0),
+        Some(None) => (b"".as_ptr(), 0),
+        Some(Some(data)) => { picture_size(data)?; (data.as_ptr(), data.len().try_into().map_err(failed)?) }
+    };
+    let ape = path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("ape"));
+    let mut src = File::open(path).map_err(failed)?;
+    let mut dest = File::create(temp).map_err(failed)?;
+    std::io::copy(&mut src, &mut dest).map_err(failed)?;
+    drop(dest);
+    if unsafe { pereliv_taglib_write(name.as_ptr(), ape.into(), pointers.as_ptr(), jpeg, size) } == 0 {
+        return Err(failed(tr("теги не записались (файл не тронут)")));
+    }
+    Ok(())
+}
+
+fn write_wavpack(path: &Path, temp: &Path, edit: &Edit) -> Result<(), TagError> {
+    let mut src = File::open(path).map_err(failed)?;
+    let mut dest = File::options().read(true).write(true).create(true).truncate(true).open(temp).map_err(failed)?;
+    std::io::copy(&mut src, &mut dest).map_err(failed)?;
+    let mut tag = crate::wavpack::Context::edit(dest).map_err(failed)?;
+    let error = || failed(tr("теги не записались (файл не тронут)"));
+    for (field, value) in edit.fields() {
+        let key = match field {
+            Field::Title => c"Title", Field::Artist => c"Artist", Field::Album => c"Album",
+            Field::Year => c"Year", Field::Genre => c"Genre", Field::Gain => c"REPLAYGAIN_TRACK_GAIN",
+        };
+        if !tag.set(key, value.as_bytes(), false) { return Err(error()); }
+    }
+    if let Some(cover) = &edit.cover {
+        let mut data = Vec::new();
+        if let Some(jpeg) = cover {
+            picture_size(jpeg)?;
+            data.extend_from_slice(b"cover.jpg\0");
+            data.extend_from_slice(jpeg);
+        }
+        if !tag.set(c"Cover Art (Front)", &data, true) { return Err(error()); }
+    }
+    if tag.save() { Ok(()) } else { Err(error()) }
 }
 
 /// FLAC: копия с правленым блоком комментариев (тронутые поля под любым регистром убраны, новые в конце) и, если трогали обложку, с новым PICTURE.
@@ -667,7 +721,7 @@ fn sound_of(path: &Path, active: &dyn Fn() -> bool) -> Result<(u64, u64), TagErr
     fingerprint_while(path, active).map_err(failed)?.ok_or(TagError::Busy)
 }
 
-fn check(temp: &Path, edit: &Edit, sound: (u64, u64), active: &dyn Fn() -> bool) -> Result<(), TagError> {
+fn check(original: &Path, temp: &Path, edit: &Edit, sound: (u64, u64), active: &dyn Fn() -> bool) -> Result<(), TagError> {
     let info = read_info(temp).map_err(failed)?;
     for (field, wanted) in edit.fields() {
         let ok = match field {
@@ -691,7 +745,7 @@ fn check(temp: &Path, edit: &Edit, sound: (u64, u64), active: &dyn Fn() -> bool)
     {
         return Err(failed(tr("обложка не записалась")));
     }
-    if sound_of(temp, active)? != sound {
+    if crate::decode::fingerprint_copy(temp, original, active).map_err(failed)?.ok_or(TagError::Busy)? != sound {
         return Err(failed(tr("после записи звук не совпал с оригиналом")));
     }
     Ok(())
@@ -783,6 +837,7 @@ mod tests {
             .args(match ext {
                 "m4a" => vec!["-c:a", "aac"],
                 "mp4" => vec!["-c:a", "aac", "-movflags", "+faststart"],
+                "oga" => vec!["-c:a", "flac", "-f", "ogg"],
                 "ogg" => vec!["-c:a", "libvorbis"],
                 "opus" => vec!["-c:a", "libopus"],
                 _ => vec![],
@@ -976,6 +1031,168 @@ mod tests {
 
     fn settle(path: &Path) {
         File::options().write(true).open(path).unwrap().set_modified(SystemTime::now() - Duration::from_secs(3600)).unwrap();
+    }
+
+    #[test]
+    #[ignore = "PERELIV_WV_TEST — два синтетических стереофайла 44,1 кГц и пары .wv + .wvc"]
+    fn hybrid_wavpack_corrects_and_preserves_samples() {
+        let fixtures = PathBuf::from(std::env::var_os("PERELIV_WV_TEST").unwrap());
+        for bits in [16, 24] {
+            let dir = dir(&format!("hybrid-{bits}"));
+            let path = dir.join("Пара.wv");
+            let fix = path.with_extension("wvc");
+            let src = fixtures.join(format!("ramp{bits}.wav"));
+            let hash = crate::decode::fingerprint(&src).unwrap();
+            fs::copy(src.with_extension("wv"), &path).unwrap();
+            assert_ne!(crate::decode::fingerprint(&path).unwrap(), hash);
+            fs::copy(src.with_extension("wvc"), &fix).unwrap();
+            let original = fs::read(&fix).unwrap();
+            assert_eq!(crate::decode::fingerprint(&path).unwrap(), hash);
+            let edit = Edit { title: Some("Коррекция".into()), cover: Some(Some(jpeg(16))), ..Edit::default() };
+            edit_tags(&path, &edit).unwrap();
+            assert_eq!(crate::decode::fingerprint(&path).unwrap(), hash);
+            assert_eq!(fs::read(&fix).unwrap(), original);
+            let mut reader = Reader::open(&path).unwrap();
+            let mut reference = Reader::open(&src).unwrap();
+            let mut pcm = Vec::new();
+            while reference.read(&mut pcm).unwrap() {}
+            for offset in [44100, 13, 88200, 0] {
+                reader.seek(offset as f64 / 44100.).unwrap();
+                let mut out = Vec::new();
+                while reader.read(&mut out).unwrap() {}
+                assert_eq!(out.len(), pcm.len() - offset * 2);
+                assert!(out == pcm[offset * 2..]);
+            }
+            fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn legacy_seek_matches_sequential_pcm() {
+        let dir = dir("legacy-seek");
+        // Стерео, 8 кГц, 12000 кадров. Эталонные APE сжаты mac -c2000.
+        for bits in [16, 24] {
+            let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/data/short{bits}.ape"));
+            let expected: Vec<f32> = (0..24000i32).map(|i| ((i * 751) << (32 - bits)) as f32 / 2147483648.).collect();
+            check(&path, &expected, &[8000, 29, 0, 11997]);
+        }
+        for codec in ["wmav1", "wmav2"] {
+            let path = dir.join(format!("{codec}.wma"));
+            let ok = Command::new("ffmpeg").args(["-v", "error", "-f", "lavfi", "-i",
+                "anoisesrc=seed=42:duration=4", "-ac", "2", "-ar", "44100", "-c:a", codec])
+                .arg(&path).status().is_ok_and(|s| s.success());
+            if !ok { crate::no_ffmpeg(codec); continue; }
+            let mut reader = Reader::open(&path).unwrap();
+            let mut pcm = Vec::new();
+            while reader.read(&mut pcm).unwrap() {}
+            assert!(pcm.len() > 3 * 44100 * 2);
+            check(&path, &pcm, &[93741, 13, 0, 25000]);
+        }
+        fs::remove_dir_all(dir).unwrap();
+
+        fn check(path: &Path, expected: &[f32], offsets: &[usize]) {
+            let mut reader = Reader::open(path).unwrap();
+            for &offset in offsets {
+                reader.seek(offset as f64 / reader.rate as f64).unwrap();
+                let mut out = Vec::new();
+                while reader.read(&mut out).unwrap() {}
+                assert_eq!(out.len(), expected.len() - offset * 2, "{path:?} {offset}");
+                assert!(out == expected[offset * 2..], "{path:?} {offset}");
+            }
+        }
+    }
+
+    #[test]
+    fn large_cover_preserves_other_tags_and_external_decode() {
+        let dir = dir("legacy-art");
+        let cover = jpeg(768);
+        assert!(cover.len() > u16::MAX as usize);
+        let marker = "Album artist #17";
+        let Some(wma) = make(&dir, "wma") else { return };
+        let ape = dir.join("test.ape");
+        let mut bytes = include_bytes!("../../tests/data/short16.ape").to_vec();
+        // Посторонний текстовый элемент APEv2, только footer.
+        let mut item = (marker.len() as u32).to_le_bytes().to_vec();
+        item.extend_from_slice(b"\0\0\0\0Album Artist\0");
+        item.extend_from_slice(marker.as_bytes());
+        bytes.extend_from_slice(&item);
+        bytes.extend_from_slice(b"APETAGEX");
+        for n in [2000u32, 32 + item.len() as u32, 1, 0, 0, 0] {
+            bytes.extend_from_slice(&n.to_le_bytes());
+        }
+        fs::write(&ape, bytes).unwrap();
+        let other = dir.join("other.wma");
+        assert!(Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(wma)
+            .args(["-c", "copy", "-metadata", &format!("album_artist={marker}")])
+            .arg(&other).status().unwrap().success());
+        for path in [ape, other] {
+            let decode = || {
+                let output = Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(&path)
+                    .args(["-map", "0:a:0", "-f", "s32le", "-"]).output().unwrap();
+                assert!(output.status.success() && !output.stdout.is_empty());
+                output.stdout
+            };
+            let original = decode();
+            assert_eq!(read_info(&path).unwrap().album_artist.as_deref(), Some(marker));
+            for art in [Some(cover.clone()), Some(jpeg(32)), None] {
+                let edit = Edit { genre: Some("Рок".into()), cover: Some(art.clone()), ..Edit::default() };
+                edit_tags(&path, &edit).unwrap_or_else(|e| panic!("{path:?}: {e}"));
+                assert_eq!(read_info(&path).unwrap().album_artist.as_deref(), Some(marker));
+                assert!(crate::info::read_cover(&path).unwrap().map(|pair| pair.0) == art);
+                assert!(decode() == original);
+            }
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn new_formats_edit_and_seek() {
+        for ext in ["ape", "wma", "wv", "mp2", "aac", "mp1", "oga", "flac", "mp3", "m4a", "ogg", "opus", "wav", "aiff"] {
+            let dir = dir(&format!("tags-{ext}"));
+            let path = if ext == "ape" {
+                let path = dir.join("Копия.ape");
+                fs::write(&path, include_bytes!("../../tests/data/short24.ape")).unwrap();
+                path
+            } else if ext == "mp1" {
+                // MPEG-1 Layer I, 128 кбит/с, 44,1 кГц, пустое распределение битов.
+                let path = dir.join("silence.mp1");
+                let mut frame = [0u8; 136];
+                frame[..4].copy_from_slice(&[0xff, 0xff, 0x40, 0]);
+                fs::write(&path, frame.repeat(230)).unwrap();
+                path
+            } else {
+                let Some(path) = make(&dir, ext) else { continue };
+                path
+            };
+            let original = crate::decode::fingerprint(&path).unwrap();
+            let copy = dir.join("replacement.audio");
+            let cover = jpeg(16);
+            let edit = Edit {
+                title: Some("Свет".into()), artist: Some("Кто-то".into()), album: Some("Альбом".into()),
+                year: Some("2026".into()), genre: Some("Jazz".into()), gain: Some("-3.00 dB".into()),
+                cover: Some(Some(cover.clone())),
+            };
+            edit_copy_if(&path, &copy, &edit, |_| true).unwrap_or_else(|e| panic!("{ext}: {e}"));
+            assert_eq!(crate::info::read_cover(&copy).unwrap().unwrap().0, cover, "{ext}");
+            fs::rename(copy, &path).unwrap();
+            assert_eq!(crate::decode::fingerprint(&path).unwrap(), original);
+            let mut reader = Reader::open(&path).unwrap();
+            let mut out = Vec::new();
+            reader.seek(1.0).unwrap();
+            assert!(reader.read(&mut out).unwrap() && !out.is_empty());
+            reader.seek(0.0).unwrap();
+            assert!(reader.read(&mut out).unwrap());
+            edit_tags(&path, &Edit { title: Some("Новое".into()), ..Edit::default() }).unwrap();
+            assert_eq!(read_info(&path).unwrap().artist.as_deref(), Some("Кто-то"));
+            assert_eq!(crate::info::read_cover(&path).unwrap().unwrap().0, cover);
+            let clear = Edit {
+                title: Some(String::new()), artist: Some(String::new()), album: Some(String::new()),
+                year: Some(String::new()), genre: Some(String::new()), gain: Some(String::new()), cover: Some(None),
+            };
+            edit_tags(&path, &clear).unwrap_or_else(|e| panic!("{ext}: {e}"));
+            assert_eq!(crate::decode::fingerprint(&path).unwrap(), original);
+            fs::remove_dir_all(dir).unwrap();
+        }
     }
 
     #[test]
@@ -1252,7 +1469,8 @@ mod tests {
         perms.set_readonly(false);
         fs::set_permissions(&path, perms).unwrap();
         assert!(matches!(write_track_gain(Path::new("/нет/файла.caf"), 0.0), Err(TagError::Unsupported)));
-        assert!(matches!(write_track_gain(Path::new("/нет/файла.ape"), 0.0), Err(TagError::Unsupported)));
+        assert!(matches!(write_track_gain(Path::new("/нет/файла.mid"), 0.0), Err(TagError::Unsupported)));
+        for ext in ["ape", "wma"] { assert!(supports_write(&path.with_extension(ext))); }
         fs::remove_dir_all(&dir).unwrap();
     }
 

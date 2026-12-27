@@ -1,4 +1,4 @@
-//! mp3: теги ID3v2. Кадры переносятся байт в байт, убираются только кадры тронутых полей,
+//! MPEG Audio и ADTS: теги ID3v2. Кадры переносятся байт в байт, убираются только кадры тронутых полей,
 //! новые встают в конец. Есть место под тег (запас нулей) — звук не сдвигается.
 
 use crate::i18n::tr;
@@ -67,7 +67,12 @@ fn id3v1(file: &mut [u8], edit: &Edit) {
             Field::Artist => (33, 30),
             Field::Album => (63, 30),
             Field::Year => (93, 4),
-            Field::Genre | Field::Gain => continue,
+            Field::Genre => {
+                // Произвольный текст хранится в TCON. В ID3v1 не оставляем прежний номер.
+                file[at + 127] = 255;
+                continue;
+            }
+            Field::Gain => continue,
         };
         let slot = &mut file[at + start..at + start + len];
         slot.fill(0);

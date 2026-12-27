@@ -227,6 +227,7 @@
     <string name="p_close">"Закрыть"</string>
     <string name="p_tags">"Теги"</string>
     <string name="p_file">"Файл"</string>
+    <string name="p_genre">"Жанр"</string>
     <string name="p_year">"Год"</string>
     <string name="p_file_name">"Имя файла"</string>
     <string name="p_from_tags">"По тегам"</string>

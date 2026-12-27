@@ -227,6 +227,7 @@
     <string name="p_close">"Close"</string>
     <string name="p_tags">"Tags"</string>
     <string name="p_file">"File"</string>
+    <string name="p_genre">"Genre"</string>
     <string name="p_year">"Year"</string>
     <string name="p_file_name">"File name"</string>
     <string name="p_from_tags">"From tags"</string>

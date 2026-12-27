@@ -88,7 +88,7 @@ internal object Native {
     external fun renamePlan(): String
     external fun rename(snapshot: String, selected: ByteArray): String
     external fun saveTrack(snapshot: String, title: String, artist: String, album: String, year: String,
-        stem: String, jpeg: ByteArray?, copy: String?): String
+        genre: String, stem: String, jpeg: ByteArray?, copy: String?): String
     external fun readError(index: Int): String?
     external fun track(index: Int): Track
     // Вызов из JNI. На Android 8 и при отказе декодера остаётся путь через Rust.
@@ -368,13 +368,20 @@ class Playback : Service() {
         }
         val input = contentResolver.openInputStream(uri) ?: error(ui(R.string.p_file_unavailable))
         return input.buffered().use { stream ->
-            // Поставщик может отдать ZVELL без расширения и с типом application/octet-stream.
+            // Поставщик может отдать файл без расширения и с типом application/octet-stream.
             val suffix = if (Native.supportsAudio(extension)) extension else {
                 stream.mark(4)
-                val zvell = "ZVLG".all { stream.read() == it.code }
+                val header = CharArray(4) { stream.read().toChar() }.concatToString()
                 stream.reset()
-                check(zvell && Native.supportsAudio("zvell")) { ui(R.string.p_unknown_audio_format) }
-                "zvell"
+                val detected = when (header) {
+                    "ZVLG" -> "zvell"
+                    "wvpk" -> "wv"
+                    "MAC " -> "ape"
+                    "0&\u00b2u" -> "wma"
+                    else -> error(ui(R.string.p_unknown_audio_format))
+                }
+                check(Native.supportsAudio(detected)) { ui(R.string.p_unknown_audio_format) }
+                detected
             }
             val copy = File.createTempFile("opened-", ".$suffix", cacheDir)
             try {

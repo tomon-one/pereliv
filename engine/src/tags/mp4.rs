@@ -84,6 +84,7 @@ pub(super) fn write(path: &Path, temp: &Path, edit: &Edit) -> Result<(), TagErro
         }
         let touched = fields.iter().any(|(f, _)| match f {
             Field::Gain => &item.kind == b"----" && freeform_name(&b, item).is_ok_and(|n| n.eq_ignore_ascii_case(NAME)),
+            Field::Genre => &item.kind == b"gnre" || &item.kind == atom_of(*f),
             f => &item.kind == atom_of(*f),
         }) || (&item.kind == b"covr" && edit.cover.is_some());
         if !touched {

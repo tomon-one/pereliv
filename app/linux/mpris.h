@@ -110,7 +110,7 @@ class Mpris final : public QObject {
         {"SupportedMimeTypes", QStringList{"audio/flac", "audio/x-flac", "audio/mpeg", "audio/mp4",
             "audio/x-m4a", "audio/ogg", "audio/x-vorbis+ogg", "audio/wav", "audio/x-wav",
             "audio/opus", "audio/x-opus+ogg", "audio/aiff", "audio/x-aiff", "audio/x-caf",
-            "audio/zvell", "audio/x-zvell"}}
+            "audio/aac", "audio/x-aac", "audio/x-wavpack", "audio/x-ape", "audio/ape", "audio/x-ms-wma", "audio/zvell", "audio/x-zvell"}}
     };
     QVariantMap playback{
         {"Rate", 1.0}, {"MinimumRate", 1.0}, {"MaximumRate", 1.0},

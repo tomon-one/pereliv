@@ -1,5 +1,5 @@
 //! Собирает вместе с движком FAAD2 (vendor/faad2) — декодер HE-AAC — и
-//! libopus (vendor/opus) и ZVELL (vendor/zvell).
+//! libopus (vendor/opus), libwavpack (vendor/wavpack) и ZVELL (vendor/zvell).
 
 fn main() {
     let dir = std::path::Path::new("vendor/faad2/libfaad");
@@ -28,6 +28,23 @@ fn main() {
         .opt_level(2)
         .compile("faad");
     opus();
+    ffmpeg();
+    taglib();
+    // WavPack 5.9.0, только декодирование и теги. Без дополнительных потоков.
+    let wv = std::path::Path::new("vendor/wavpack");
+    println!("cargo:rerun-if-changed=vendor/wavpack");
+    println!("cargo:rerun-if-changed=src/wavpack.c");
+    cc::Build::new()
+        .include(wv.join("include"))
+        .files(["common_utils", "decorr_utils", "entropy_utils", "open_utils",
+                "read_words", "tag_utils", "tags", "unpack", "unpack_dsd", "unpack_floats",
+                "unpack_seek", "unpack_utils"].map(|name| wv.join(format!("src/{name}.c"))))
+        .file("src/wavpack.c")
+        .define("ENABLE_DSD", None)
+        .define("_FILE_OFFSET_BITS", "64")
+        .warnings(false)
+        .opt_level(2)
+        .compile("wavpack");
     if std::env::var_os("CARGO_FEATURE_ZVELL").is_some() { zvell(); }
     println!("cargo:rustc-link-lib=m");
 }
@@ -87,4 +104,62 @@ fn zvell() {
         .expect("проверочный файл ABI ZVELL");
     cc::Build::new().file(codec).file(check).include(source)
         .flag_if_supported("-std=c11").define("ZVELL_LAGS", "3").compile("zvell");
+}
+
+fn ffmpeg() {
+    use std::{env, path::PathBuf, process::Command};
+    println!("cargo:rerun-if-changed=vendor/ffmpeg");
+    println!("cargo:rerun-if-changed=src/legacy.c");
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("ffmpeg");
+    let cc = cc::Build::new().opt_level(2).debug(false).get_compiler();
+    assert!(Command::new("sh").arg("vendor/ffmpeg/build.sh")
+        .env("FF_CC", cc.path()).env("FF_FLAGS", cc.cflags_env()).status().unwrap().success(),
+        "Не удалось собрать FFmpeg");
+    cc::Build::new().include(&out).file("src/legacy.c").opt_level(2).compile("legacy");
+    for lib in ["avformat", "avcodec", "avutil"] {
+        println!("cargo:rustc-link-search=native={}", out.join(format!("lib{lib}")).display());
+        println!("cargo:rustc-link-lib=static={lib}");
+    }
+}
+
+fn taglib() {
+    use std::{env, fs, path::PathBuf, process::Command};
+    println!("cargo:rerun-if-changed=vendor/taglib");
+    println!("cargo:rerun-if-changed=src/taglib.cpp");
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("taglib");
+    fs::create_dir_all(&out).unwrap();
+    let archive = "vendor/taglib/taglib-2.3.2.tar.gz";
+    let digest = Command::new("sha256sum").arg(archive).output().unwrap();
+    assert!(digest.status.success() && digest.stdout.starts_with(b"3ca2d8afaa7f1cf7f6ed10e511ebc368bfacd6dcaa3dbfa690b89e502e8963dc "));
+    assert!(Command::new("tar").args(["-xf", archive, "--strip-components=1", "-C"])
+        .arg(&out).args(["taglib-2.3.2/taglib", "taglib-2.3.2/3rdparty/utfcpp/source"]).status().unwrap().success());
+    fs::write(out.join("config.h"), "#define HAVE_GCC_BYTESWAP 1\n#define HAVE_ISO_STRDUP 1\n").unwrap();
+    fs::write(out.join("taglib_config.h"), "#define TAGLIB_WITH_APE 1\n#define TAGLIB_WITH_ASF 1\n").unwrap();
+    let mut lib = cc::Build::new();
+    lib.cpp(true).std("c++17").include(&out).include(out.join("3rdparty/utfcpp/source"))
+        .define("TAGLIB_STATIC", None).define("NDEBUG", None).warnings(false).opt_level(2);
+    if env::var("CARGO_CFG_TARGET_OS").unwrap() == "android" {
+        lib.cpp_link_stdlib(None);
+    } else {
+        lib.cpp_link_stdlib("stdc++");
+    }
+    let base = out.join("taglib");
+    for dir in ["", "toolkit", "ape", "asf", "mpeg/id3v1", "mpeg/id3v2"] {
+        let path = base.join(dir);
+        lib.include(&path);
+        let mut files: Vec<_> = fs::read_dir(path).unwrap().map(|f| f.unwrap().path())
+            .filter(|f| f.extension().is_some_and(|x| x == "cpp"))
+            .filter(|f| match dir {
+                "" => f.file_name().unwrap() != "fileref.cpp",
+                "mpeg/id3v2" => matches!(f.file_stem().unwrap().to_str(), Some("id3v2header" | "id3v2synchdata" | "id3v2footer")),
+                _ => true,
+            }).collect();
+        files.sort();
+        lib.files(files);
+    }
+    lib.file("src/taglib.cpp").compile("track_tags");
+    if env::var("CARGO_CFG_TARGET_OS").unwrap() == "android" {
+        println!("cargo:rustc-link-lib=c++_static");
+        println!("cargo:rustc-link-lib=c++abi");
+    }
 }

@@ -18,6 +18,7 @@ fn publish(source: &Path, music: &Path, name: &Path) -> Result<PathBuf> {
     let mut dest = music.join(name);
     let mut n = 1;
     loop {
+        super::edit::check_wavpack_pair(&dest)?;
         match rename_no_replace(source, &dest) {
             Ok(()) => return Ok(dest),
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {
@@ -32,6 +33,7 @@ fn publish(source: &Path, music: &Path, name: &Path) -> Result<PathBuf> {
 
 impl Import {
     fn transfer(&mut self, from: &Path, music: &Path, moving: bool, stamp: Stamp) -> Result<()> {
+        super::edit::check_wavpack_pair(from)?;
         let name = Path::new(from.file_name().unwrap());
         if moving {
             match publish(from, music, name) {

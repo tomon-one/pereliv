@@ -12,7 +12,7 @@ use symphonia::core::audio::{Channels, Position};
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::well_known::FORMAT_ID_CAF;
+use symphonia::core::formats::well_known::{FORMAT_ID_CAF, FORMAT_ID_OGG};
 use symphonia::core::packet::Packet;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
@@ -45,6 +45,8 @@ impl std::fmt::Display for ReadError {
 pub const ZVELL_ENABLED: bool = cfg!(feature = "zvell");
 
 enum Codec {
+    Legacy(crate::legacy::Decoder),
+    WavPack(crate::wavpack::Decoder),
     #[cfg(feature = "zvell")]
     Zvell(crate::zvell::Decoder),
     Symphonia(Box<dyn AudioDecoder>),
@@ -112,15 +114,15 @@ fn caf_flac_info(rate: u32, channels: usize, bits: u32, frame: &[u8]) -> Result<
 
 impl Reader {
     pub fn open(path: &Path) -> Result<Reader, ReadError> {
-        Self::open_from(path, 0, false)
+        Self::open_from(path, path, 0, false)
     }
 
-    /// В отличие от обычного воспроизведения запрашивает и метаданные ZVELL.
+    /// При сканировании нужны также теги и обложки ZVELL и WavPack.
     pub fn open_metadata(path: &Path) -> Result<Reader, ReadError> {
-        Self::open_from(path, 0, true)
+        Self::open_from(path, path, 0, true)
     }
 
-    fn open_from(path: &Path, start: u64, _with_metadata: bool) -> Result<Reader, ReadError> {
+    fn open_from(path: &Path, original: &Path, start: u64, with_metadata: bool) -> Result<Reader, ReadError> {
         use std::io::{Read, Seek};
         let mut file = File::open(path).map_err(ReadError::Open)?;
         if start == 0 {
@@ -128,17 +130,21 @@ impl Reader {
             let read = file.read(&mut head).map_err(ReadError::Open)?;
             file.rewind().map_err(ReadError::Open)?;
             // Временная копия редактора и копия MediaStore не имеют расширения трека.
+            if &head[..4] == b"MAC " || head[..4] == [0x30, 0x26, 0xb2, 0x75] {
+                let ape = &head[..4] == b"MAC ";
+                let decoder = crate::legacy::Decoder::open(file, ape)?;
+                let revision = with_metadata.then(|| decoder.metadata(ape));
+                return Ok(Self::block(decoder.rate, decoder.channels(), decoder.frames, revision, Codec::Legacy(decoder)));
+            }
+            if &head[..4] == b"wvpk" {
+                let revision = if with_metadata { crate::wavpack::metadata(File::open(path).map_err(ReadError::Open)?) } else { None };
+                let decoder = crate::wavpack::Decoder::open(file, original)?;
+                return Ok(Self::block(decoder.rate, decoder.channels, decoder.frames, revision, Codec::WavPack(decoder)));
+            }
             #[cfg(feature = "zvell")]
             if &head[..4] == b"ZVLG" {
-                let (decoder, rate, frames, revision) = crate::zvell::Decoder::open(file, _with_metadata)?;
-                let tag_gain_db = revision.as_ref().and_then(track_gain);
-                return Ok(Self {
-                    format: None, first_packet: None, decoder: Codec::Zvell(decoder),
-                    track_id: 0, time_base: None, rate, channels: 2, frames: Some(frames),
-                    tag_gain_db, revision, skip: 0, aim: None, lead: 0, ogg: false, drop: 0,
-                    left: None, scratch: Vec::new(), ended: false, mp3: None, rest: None,
-                    cut: Arc::new(AtomicBool::new(false)),
-                });
+                let (decoder, rate, frames, revision) = crate::zvell::Decoder::open(file, with_metadata)?;
+                return Ok(Self::block(rate, 2, Some(frames), revision, Codec::Zvell(decoder)));
             }
             if read == head.len() && &head[..3] == b"ID3" {
                 refuse_deep_chapters(&mut file, &head)?;
@@ -245,7 +251,21 @@ impl Reader {
         }
 
         let left = if matches!(decoder, Codec::Opus(_)) || trimmed { frames } else { None };
-        let mut revision = format.metadata().skip_to_latest().cloned();
+        // Во FLAC внутри Ogg каждый блок (включая каждую картинку) приходит
+        // отдельной ревизией. Последняя картинка не должна вытеснять текст.
+        let ogg_flac = params.codec == CODEC_ID_FLAC && format.format_info().format == FORMAT_ID_OGG;
+        let mut metadata = format.metadata();
+        let mut revision = if ogg_flac && !metadata.is_latest() {
+            let mut merged = metadata.pop().unwrap();
+            while let Some(next) = metadata.current() {
+                merged.media.tags.extend_from_slice(&next.media.tags);
+                merged.media.visuals.extend_from_slice(&next.media.visuals);
+                if metadata.pop().is_none() { break; }
+            }
+            Some(merged)
+        } else {
+            metadata.skip_to_latest().cloned()
+        };
         // Теги WAV — в блоке ID3 (пишет и «Перелив»), symphonia его не читает.
         // Формат — по заголовку: проверка записи читает копию с другим расширением.
         if let Some(id3) = wav_id3(path) {
@@ -280,8 +300,19 @@ impl Reader {
         })
     }
 
+    fn block(rate: u32, channels: usize, frames: Option<u64>, revision: Option<MetadataRevision>, decoder: Codec) -> Self {
+        Self {
+            format: None, first_packet: None, decoder, track_id: 0, time_base: None, rate, channels, frames,
+            tag_gain_db: revision.as_ref().and_then(track_gain), revision, skip: 0, aim: None, lead: 0,
+            ogg: false, drop: 0, left: None, scratch: Vec::new(), ended: false, mp3: None, rest: None,
+            cut: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
     /// `false` — файл кончился.
     pub fn read(&mut self, out: &mut Vec<f32>) -> Result<bool, ReadError> {
+        if let Codec::Legacy(decoder) = &mut self.decoder { return decoder.read(out); }
+        if let Codec::WavPack(decoder) = &mut self.decoder { return decoder.read(out); }
         #[cfg(feature = "zvell")]
         if let Codec::Zvell(decoder) = &mut self.decoder {
             return decoder.read(out);
@@ -322,6 +353,7 @@ impl Reader {
             let channels = match &mut self.decoder {
                 #[cfg(feature = "zvell")]
                 Codec::Zvell(_) => unreachable!("ZVLG читается блоками"),
+                Codec::WavPack(_) | Codec::Legacy(_) => unreachable!("Аудиопоток читается блоками"),
                 Codec::Symphonia(decoder) => match decoder.decode(&packet) {
                     Ok(buffer) => {
                         buffer.copy_to_vec_interleaved(&mut self.scratch);
@@ -397,7 +429,7 @@ impl Reader {
         if let Some((path, start)) = self.mp3.take()
             && fs::metadata(&path).is_ok_and(|m| m.len() <= MP3_SEARCH_MAX)
             && let Some(at) = fs::read(&path).ok().and_then(|file| mp3_format_change(&file, start as usize))
-            && let Ok(stream) = Reader::open_from(&path, at as u64, false).and_then(|r| Stream::from_reader(r, self.rate))
+            && let Ok(stream) = Reader::open_from(&path, &path, at as u64, false).and_then(|r| Stream::from_reader(r, self.rate))
         {
             self.mp3 = Some((path, start));
             self.rest = Some(Box::new(stream));
@@ -435,7 +467,7 @@ impl Reader {
                 self.left = frames.map(|f| f.saturating_sub(opus.pre_skip));
                 self.decoder = Codec::Opus(opus);
             }
-            Codec::Faad(_) => return false,
+            Codec::Faad(_) | Codec::WavPack(_) | Codec::Legacy(_) => return false,
             #[cfg(feature = "zvell")]
             Codec::Zvell(_) => return false,
         }
@@ -454,6 +486,12 @@ impl Reader {
         if let Codec::Zvell(decoder) = &mut self.decoder {
             let frame = (seconds.max(0.0) * self.rate as f64).round() as u64;
             return decoder.seek(frame.min(self.frames.unwrap_or(0)));
+        }
+        if let Codec::Legacy(decoder) = &mut self.decoder {
+            return decoder.seek((seconds.max(0.0) * self.rate as f64).round() as u64);
+        }
+        if let Codec::WavPack(decoder) = &mut self.decoder {
+            return decoder.seek((seconds.max(0.0) * self.rate as f64).round() as u64);
         }
         let format = self.format.as_mut().expect("контейнер пакетного декодера");
         let target = if format.format_info().format == FORMAT_ID_CAF {
@@ -479,6 +517,7 @@ impl Reader {
         };
         match &mut self.decoder {
             Codec::Symphonia(decoder) => decoder.reset(),
+            Codec::WavPack(_) | Codec::Legacy(_) => unreachable!("Аудиопоток перематывается по кадрам"),
             Codec::Faad(faad) => faad.reset(),
             Codec::Opus(opus) => opus.reset(),
             #[cfg(feature = "zvell")]
@@ -521,7 +560,11 @@ pub fn fingerprint(path: &Path) -> Result<(u64, u64), ReadError> {
 }
 
 pub(crate) fn fingerprint_while(path: &Path, active: &dyn Fn() -> bool) -> Result<Option<(u64, u64)>, ReadError> {
-    let mut reader = Reader::open(path)?;
+    fingerprint_copy(path, path, active)
+}
+
+pub(crate) fn fingerprint_copy(path: &Path, original: &Path, active: &dyn Fn() -> bool) -> Result<Option<(u64, u64)>, ReadError> {
+    let mut reader = Reader::open_from(path, original, 0, false)?;
     let mut sound = Fingerprint::default();
     let mut chunk = Vec::new();
     while active() {
@@ -787,7 +830,7 @@ impl MediaSource for Padded {
 
 /// Вклад каждого канала в левый и правый (как ffmpeg -ac 2): центр и тыл — на −3 дБ, LFE не слышен.
 /// Без этого из 5.1 звучали только первые два канала, а запись с одним центром была тишиной.
-fn weights(layout: &Channels) -> Vec<(f32, f32)> {
+pub(crate) fn weights(layout: &Channels) -> Vec<(f32, f32)> {
     const HALF: f32 = std::f32::consts::FRAC_1_SQRT_2;
     let mut out: Vec<(f32, f32)> = match layout {
         Channels::Positioned(set) => set

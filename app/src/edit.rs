@@ -12,7 +12,7 @@ pub struct Editor {
     stamp: Stamp,
     #[serde(skip_deserializing)]
     size_label: String,
-    pub fields: [String; 4],
+    pub fields: [String; 5],
     pub embedded: bool,
 }
 
@@ -33,7 +33,7 @@ impl Track {
         Ok(Editor {
             path: self.path.clone(), stamp: self.stamp,
             size_label: self.stamp.size_label(),
-            fields: [info.title, info.artist, info.album, info.year].map(Option::unwrap_or_default),
+            fields: [info.title, info.artist, info.album, info.year, info.genre].map(Option::unwrap_or_default),
             embedded: matches!(self.artwork, Artwork::Embedded),
         })
     }
@@ -47,16 +47,16 @@ impl Editor {
     }
 
     /// Обложка — JPEG из prepare_cover, пустой вектор удаляет встроенную картинку.
-    pub fn write(&self, fields: [&str; 4], jpeg: Option<Vec<u8>>) -> Result<Option<TagChange>> {
+    pub fn write(&self, fields: [&str; 5], jpeg: Option<Vec<u8>>) -> Result<Option<TagChange>> {
         self.write_to(fields, jpeg, None)
     }
 
-    pub(super) fn write_to(&self, fields: [&str; 4], jpeg: Option<Vec<u8>>, copy: Option<&Path>) -> Result<Option<TagChange>> {
-        let [title, artist, album, year] = std::array::from_fn(|i| {
+    pub(super) fn write_to(&self, fields: [&str; 5], jpeg: Option<Vec<u8>>, copy: Option<&Path>) -> Result<Option<TagChange>> {
+        let [title, artist, album, year, genre] = std::array::from_fn(|i| {
             let text = fields[i].trim();
             (text != self.fields[i]).then(|| text.to_owned())
         });
-        let mut edit = tags::Edit { title, artist, album, year, ..Default::default() };
+        let mut edit = tags::Edit { title, artist, album, year, genre, ..Default::default() };
         if let Some(year) = &edit.year && !year.is_empty()
             && (year.len() != 4 || !year.bytes().all(|b| b.is_ascii_digit())) {
             return Err(Error::other(crate::i18n::tr("Год — четыре цифры")));
@@ -67,7 +67,7 @@ impl Editor {
             None => None,
         };
         if edit.title.is_none() && edit.artist.is_none() && edit.album.is_none()
-            && edit.year.is_none() && edit.cover.is_none() {
+            && edit.year.is_none() && edit.genre.is_none() && edit.cover.is_none() {
             return Ok(None);
         }
         let expected = |stat: &std::fs::Metadata| Stamp::from_metadata(stat).is_ok_and(|s| s == self.stamp);
@@ -149,7 +149,19 @@ pub(super) fn media_target(path: &Path, stamp: Stamp, stem: &str) -> Result<Path
     Ok(dest)
 }
 
+// Менять имя только у .wv нельзя: проиграется версия без коррекции.
+// И наоборот, у нового имени может уже лежать чужой .wvc.
+pub(super) fn check_wavpack_pair(path: &Path) -> Result<()> {
+    if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("wv"))
+        && (path.with_extension("wvc").try_exists()? || path.with_extension("WVC").try_exists()?) {
+        return Err(Error::other(crate::i18n::tr("Файлы .wv и .wvc нужно перемещать вместе")));
+    }
+    Ok(())
+}
+
 fn check_free(path: &Path, dest: &Path) -> Result<()> {
+    check_wavpack_pair(path)?;
+    check_wavpack_pair(dest)?;
     match std::fs::symlink_metadata(dest) {
         // На Android два написания одного имени могут указывать на один файл.
         Ok(stat) if cfg!(target_os = "android") && stat.is_file()
@@ -177,6 +189,8 @@ pub(super) fn rename_no_replace(from: &Path, dest: &Path) -> Result<()> {
 }
 
 fn move_file(from: &Path, dest: &Path, stamp: Stamp) -> Result<()> {
+    check_wavpack_pair(from)?;
+    check_wavpack_pair(dest)?;
     if !stamp.matches(from) { return Err(Error::other(crate::i18n::tr("Файл изменился или исчез"))); }
     rename_no_replace(from, dest).map_err(|e| match e.kind() {
         ErrorKind::AlreadyExists => Error::other(crate::i18n::tr("Такой файл уже есть")),
@@ -257,7 +271,7 @@ impl Changes {
 }
 
 impl Editor {
-    pub(super) fn save(&self, fields: [&str; 4], jpeg: Option<Vec<u8>>, stem: &str) -> Result<Changes> {
+    pub(super) fn save(&self, fields: [&str; 5], jpeg: Option<Vec<u8>>, stem: &str) -> Result<Changes> {
         let dest = if self.path.file_stem() == Some(stem.as_ref()) {
             None
         } else {
@@ -301,7 +315,7 @@ impl Session {
         self.edit_files(|| Ok(Rename::apply(rows)))
     }
 
-    pub fn save_track(&mut self, editor: &Editor, fields: [&str; 4], jpeg: Option<Vec<u8>>, stem: &str) -> Result<()> {
+    pub fn save_track(&mut self, editor: &Editor, fields: [&str; 5], jpeg: Option<Vec<u8>>, stem: &str) -> Result<()> {
         let errors = self.edit_files(|| editor.save(fields, jpeg, stem))?;
         match errors.into_iter().next() {
             Some(message) => Err(Error::other(message)),

@@ -21,6 +21,8 @@ pub mod tags;
 pub mod wav;
 #[cfg(feature = "zvell")]
 mod zvell;
+mod wavpack;
+mod legacy;
 
 /// Проверки записи тегов и кодеков делают файлы через ffmpeg. Без него — падение, а не тихий зелёный пропуск;
 /// пропустить нарочно — PERELIV_SKIP_FFMPEG=1.

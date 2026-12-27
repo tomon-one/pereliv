@@ -55,6 +55,7 @@ pub(crate) fn tr(source: &'static str) -> &'static str {
         "Имя длиннее 255 байт" => "Filename exceeds 255 bytes",
         "Путь длиннее 4095 байт" => "Path exceeds 4095 bytes",
         "Файл изменился или исчез" => "File has changed or is missing",
+        "Файлы .wv и .wvc нужно перемещать вместе" => "Move the .wv and .wvc files together",
         "Такой файл уже есть" => "File already exists",
         "Нет доступа к папке" => "Cannot access the folder",
         "Повреждена кодировка тегов" => "Invalid tag encoding",
@@ -231,9 +232,6 @@ phrase!(watch_failed(e, arg0),
 phrase!(encoding(arg0),
     "{arg0}: неверная кодировка пути",
     "{arg0}: invalid path encoding");
-phrase!(unsupported(arg0, arg1),
-    "{arg0}: формат {arg1} не поддерживается",
-    "{arg0}: unsupported format {arg1}");
 phrase!(stats(date, error),
     "Статистика за {date}: {error}",
     "Statistics for {date}: {error}");

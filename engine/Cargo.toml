@@ -24,7 +24,7 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg", "pn
 rtrb = "0.4.0"
 libc = "0.2"
 rubato = "5.0.1"
-symphonia = { version = "0.6.1", features = ["mp3", "aac", "alac", "isomp4", "aiff", "caf"] }
+symphonia = { version = "0.6.1", features = ["mpa", "aac", "alac", "isomp4", "aiff", "caf"] }
 
 # Android: контекст для выхода звука (src/android.rs) — те же версии, что у cpal
 [target.'cfg(target_os = "android")'.dependencies]

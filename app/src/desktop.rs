@@ -217,9 +217,9 @@ extern "C" fn blik_pause_sweep(session: &mut Session) -> bool {
 unsafe extern "C" fn blik_write_track(snapshot: Text, fields: Text, cover: Text) -> *mut Changes {
     attempt(|| {
         let editor: Editor = serde_json::from_slice(unsafe { snapshot.bytes()? })?;
-        let [title, artist, album, year, stem]: [String; 5] = serde_json::from_slice(unsafe { fields.bytes()? })?;
+        let [title, artist, album, year, genre, stem]: [String; 6] = serde_json::from_slice(unsafe { fields.bytes()? })?;
         let jpeg = if cover.data.is_null() { None } else { Some(unsafe { cover.bytes()? }.to_vec()) };
-        editor.save([&title, &artist, &album, &year], jpeg, &stem)
+        editor.save([&title, &artist, &album, &year, &genre], jpeg, &stem)
     }).map_or(null_mut(), |changes| Box::into_raw(Box::new(changes)))
 }
 
@@ -598,7 +598,7 @@ unsafe extern "C" fn blik_watched_file(name: *const c_char) -> bool {
     let Some(path) = (unsafe { path_from(name) }) else { return false };
     if path.as_os_str().as_encoded_bytes().starts_with(b".pereliv-tmp-") { return false; }
     let ext = path.extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
-    library::supported(&ext) || super::covers::Pictures::supported(&ext) || matches!(ext.as_str(), "ape"|"wv"|"wma")
+    library::supported(&ext) || super::covers::Pictures::supported(&ext) || ext == "wvc"
 }
 
 #[unsafe(no_mangle)]

@@ -1993,7 +1993,7 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             }
             return field
         }
-        val fields = listOf(ui(R.string.p_title), ui(R.string.p_artist_label), ui(R.string.p_album), ui(R.string.p_year)).mapIndexed { i, caption ->
+        val fields = listOf(ui(R.string.p_title), ui(R.string.p_artist_label), ui(R.string.p_album), ui(R.string.p_year), ui(R.string.p_genre)).mapIndexed { i, caption ->
             input(panel,caption,i==3).apply {
                 if (i==3) inputType=android.text.InputType.TYPE_CLASS_NUMBER
                 setText(original.getString(i))
@@ -2155,14 +2155,14 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             val player = service ?: return@setOnClickListener
             busy(true)
             problem.text = ui(R.string.p_saving)
-            val (title, artist, album, year) = fields.map { it.text.toString() }
+            val (title, artist, album, year, genre) = fields.map { it.text.toString() }
             val name = stem.text.toString()
             if (jpeg == null && name == file.nameWithoutExtension &&
                 fields.indices.all { fields[it].text.toString().trim() == original.getString(it) }) {
                 dialog.dismiss()
                 return@setOnClickListener
             }
-            val prepare = { copy: String? -> Native.saveTrack(snapshot, title, artist, album, year, name, jpeg, copy) }
+            val prepare = { copy: String? -> Native.saveTrack(snapshot, title, artist, album, year, genre, name, jpeg, copy) }
             fun save(write: () -> String) {
                 player.saveFiles(write) { _, error ->
                     if (!dialog.isShowing || isDestroyed) return@saveFiles

@@ -118,6 +118,7 @@
     {"Другие плееры смогут использовать эти теги", "Other players can use these tags"},
     {"Друзья увидят название трека и исполнителя. Это можно изменить в настройках Discord.", "Friends will see the title and artist. You can change this in Discord settings."},
     {"Если выключено, файлы копируются в папку музыки", "When off, files are copied to your music folder"},
+    {"Жанр", "Genre"},
     {"Журнал плеера", "Player log"},
     {"Журнал плеера…", "Player log…"},
     {"Загрузка · %1 %", "Downloading · %1%"},

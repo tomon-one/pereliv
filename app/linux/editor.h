@@ -266,7 +266,7 @@ class TrackEditor final : public PanelDialog {
             sync();
         }
     };
-    QLineEdit fields[5];
+    QLineEdit fields[6];
     QVariantAnimation searching, settleSearch;
     QPointF searchOffset;
     QPushButton search, apply{uiText("Применить")}, buy{uiText("Где купить")};
@@ -292,7 +292,7 @@ class TrackEditor final : public PanelDialog {
     QJsonArray rows;
     QJsonObject choice;
     const QStringList keys{"title", "artist", "album", "year"};
-    const QStringList names{uiText("Название"), uiText("Исполнитель"), uiText("Альбом"), uiText("Год"), uiText("Имя файла")};
+    const QStringList names{uiText("Название"), uiText("Исполнитель"), uiText("Альбом"), uiText("Год"), uiText("Жанр"), uiText("Имя файла")};
     int query = 0, selection = 0;
     bool saving = false;
     const bool animateSearch;
@@ -414,7 +414,7 @@ class TrackEditor final : public PanelDialog {
             }
         });
         auto artist = fields[1].text().trimmed().toUtf8(), title = fields[0].text().trimmed().toUtf8();
-        if (artist.isEmpty() && title.isEmpty()) title = fields[4].text().toUtf8();
+        if (artist.isEmpty() && title.isEmpty()) title = fields[5].text().toUtf8();
         QMetaObject::invokeMethod(catalog, [net = catalog, artist, title, done] {
             net->search(artist, title, false, done);
         });
@@ -575,16 +575,19 @@ public:
             fields[i].setAccessibleName(names[i]);
             fields[i].setMaxLength(qMax(32767,int(value.size())));
             fields[i].setText(value);
-            const auto suffix=i==4 && !path.suffix().isEmpty() ? "."+path.suffix() : QString{};
+            const auto suffix=i==5 && !path.suffix().isEmpty() ? "."+path.suffix() : QString{};
             auto *frame=new Field(fields[i],motion,suffix);
             frame->setPalette(pal);
             return frame;
         };
-        for (int i=0;i<4;++i) {
-            auto *f=field(i);
-            if (i==3) f->setFixedWidth(140);
-            left->addWidget(f);
-        }
+        for (int i=0;i<3;++i) left->addWidget(field(i));
+        auto *details=new QHBoxLayout;
+        details->setSpacing(8);
+        auto *year=field(3);
+        year->setFixedWidth(104);
+        details->addWidget(year);
+        details->addWidget(field(4),1);
+        left->addLayout(details);
         showPicture(icon.pixmap(picture.size()).toImage());
         if (picture.name.isEmpty()) picture.name=title;
         connect(&fields[0],&QLineEdit::textChanged,this,[this](QString text){ picture.name=text; picture.update(); });
@@ -592,7 +595,7 @@ public:
         auto *file=new QVBoxLayout(filePage);
         file->setContentsMargins(8,10,8,12);
         file->setSpacing(0);
-        file->addWidget(field(4));
+        file->addWidget(field(5));
         auto *suggest=new QPushButton(uiText("По тегам"));
         suggest->setFlat(true);
         suggest->setIcon(glyph("wand",pal.windowText().color(),18,devicePixelRatioF()));
@@ -623,7 +626,7 @@ public:
         if (seconds>0) fact(uiText("Длительность"),QString::asprintf("%d:%02d",seconds/60,seconds%60));
         file->addStretch();
         connect(suggest, &QPushButton::clicked, this, [this] {
-            fields[4].setText(QString::fromUtf8(takeString(blik_name_by_tags(
+            fields[5].setText(QString::fromUtf8(takeString(blik_name_by_tags(
                 viewOf(fields[1].text().toUtf8()), viewOf(fields[0].text().toUtf8())))));
         });
         auto *divider=new QWidget;

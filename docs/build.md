@@ -18,6 +18,40 @@ CXX=clang++ bash app/linux/build.sh
 Для сборки под другую версию библиотек скрипт принимает `QT_INCLUDE_DIR`
 и `QT_LIB_DIR`. Рецепт упаковки приведён в [разделе AppImage](#appimage).
 
+### Встроенные форматы в текущих исходниках
+
+Для движка после сборки 8 нужны также C++17, GNU Make, tar с xz и gzip,
+sha256sum и стандартные утилиты сборки Linux. На Android используются компиляторы NDK.
+Архивы исходников [FFmpeg 8.1.4](https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz)
+и [TagLib 2.3.2](https://taglib.org/releases/taglib-2.3.2.tar.gz) лежат в `engine/vendor/`.
+Сборка проверяет SHA-256 и распаковывает их в каталог Cargo. Из FFmpeg используются
+только демультиплексоры APE и ASF и декодеры APE и WMA. Сеть и внешние протоколы
+отключены. Из TagLib собирается код записи APEv2 и ASF с необходимыми зависимостями.
+Для работы плеера устанавливать FFmpeg и TagLib отдельно не требуется.
+
+Декодер и код работы с тегами [WavPack 5.9.0](https://github.com/dbry/WavPack/releases/tag/5.9.0)
+собираются в движке из `engine/vendor/wavpack` на Linux и Android. Системная
+libwavpack не требуется. Взяты файлы из `wavpack-5.9.0.tar.xz` с SHA-256
+`b5291bc4e6d69ebbd3da3800c5bf4a70f19bb92679b23e09b3b612c1e648d1ff`.
+[Условия распространения](../engine/vendor/wavpack/licenses/WavPack-BSD.txt)
+включаются в AppImage и APK.
+
+Для проверки гибридного WavPack нужны CLI `wavpack` и два синтетических файла
+по 88 200 стереокадров. Из корня репозитория в Bash можно выполнить
+
+```bash
+export PERELIV_WV_TEST="$(mktemp -d)"
+for bits in 16 24; do
+    base="$PERELIV_WV_TEST/ramp$bits"
+    ffmpeg -v error -f lavfi -i anoisesrc=r=44100:d=2:seed=42 -ac 2 -c:a "pcm_s${bits}le" "$base.wav"
+    wavpack -b3 -c "$base.wav" -o "$base.wv"
+done
+cargo test --manifest-path engine/Cargo.toml --locked --lib hybrid_wavpack -- --ignored
+```
+
+Тест сверяет исходные отсчёты с декодированием пары до и после записи тегов,
+проверяет перемотку и неизменность файла коррекции.
+
 ### Сборка с ZVELL
 
 Декодер ZVELL 0.1.0-beta.1 (ZVLG v6) входит в обычные сборки Linux и Android

@@ -56,7 +56,9 @@ pub fn read_info(path: &Path) -> Result<TrackInfo, ReadError> {
 /// без латиницы впритык — как cp1251. «Björk» и «Café» (буква внутри латинского слова) остаются Latin-1. KOI8-R не угадывается.
 fn id3v1_of(path: &Path) -> Option<[u8; 128]> {
     use std::io::{Read, Seek, SeekFrom};
-    if !path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("mp3")) {
+    if !path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        ["mp1", "mp2", "mp3", "aac", "adts"].iter().any(|ext| e.eq_ignore_ascii_case(ext))
+    }) {
         return None;
     }
     let mut file = std::fs::File::open(path).ok()?;

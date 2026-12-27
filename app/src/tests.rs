@@ -920,6 +920,46 @@ fn background_gain_survives_restart_and_file_replacement() -> Result<()> {
 }
 
 #[test]
+fn added_formats_enter_library_and_keep_tags() -> Result<()> {
+    use std::{fs, time::SystemTime};
+    let dir = std::env::temp_dir().join(format!("formats-{}", fastrand::u64(..)));
+    let music = dir.join("music");
+    fs::create_dir_all(&music)?;
+    fs::write(music.join("track.APE"), include_bytes!("../../engine/tests/data/short16.ape"))?;
+    for (ext, codec, mux) in [("WMA", "wmav2", "asf"), ("wv", "wavpack", "wv"),
+            ("aac", "aac", "adts"), ("adts", "aac", "adts"), ("mp2", "mp2", "mp2")] {
+        assert!(std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-nostdin", "-f", "lavfi", "-i", "sine=frequency=500:duration=1",
+                "-threads", "1", "-c:a", codec, "-f", mux])
+            // FFmpeg по умолчанию выдаёт 384 кбит/с даже для моно MP2 (недопустимо).
+            .args(if ext == "mp2" { &["-b:a", "160k"][..] } else { &[] })
+            .arg(music.join(format!("track.{ext}"))).status()?.success());
+    }
+    let invalid = dir.join("mono-384.mp2");
+    assert!(std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-nostdin", "-f", "lavfi", "-i", "sine=frequency=500:duration=1",
+            "-threads", "1", "-c:a", "mp2", "-b:a", "384k", "-f", "mp2"])
+        .arg(&invalid).status()?.success());
+    assert!(library::outside(&invalid).is_err());
+    let mut scan = library::initial(&music)?;
+    let tracks = Profile::open(&dir)?.load_tracks(&mut scan)?;
+    assert!(scan.issues.is_empty(), "{:?}", scan.issues);
+    assert_eq!(tracks.len(), 6);
+    for track in &tracks {
+        let path = &track.path;
+        let editor = track.editor()?;
+        editor.write(["Трек", "Группа", "Альбом", "2026", "Рок"], None)?;
+        fs::File::open(path)?.set_modified(SystemTime::now() - Duration::from_secs(60))?;
+        pereliv_engine::tags::write_track_gain(path, -4.25).map_err(|e| std::io::Error::other(e.to_string()))?;
+        let saved = library::outside(path)?;
+        assert_eq!(saved.editor()?.fields, ["Трек", "Группа", "Альбом", "2026", "Рок"]);
+        assert_eq!(saved.tag_gain_db, Some(-4.25));
+    }
+    fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[test]
 fn replay_gain_respects_format_support_and_write_setting() -> Result<()> {
     use std::{fs, time::SystemTime};
     let dir = std::env::temp_dir().join(format!("gain-{}", fastrand::u64(..)));
@@ -1216,10 +1256,10 @@ fn tag_edits_keep_audio_queue_and_gain() -> Result<()> {
     let editor = session.tracks[0].editor()?;
     let before = fs::metadata(&path)?.ino();
     assert!(editor.write(editor.fields.each_ref().map(String::as_str), None)?.is_none());
-    assert!(editor.write(["a", "", "", "202"], None).is_err());
+    assert!(editor.write(["a", "", "", "202", ""], None).is_err());
     assert!(Editor::prepare_cover(&b"bad image"[..]).is_err());
     fs::set_permissions(&path, fs::Permissions::from_mode(0o444))?;
-    let fields = [" Яяя ", "Группа", "Сборник", "2005"];
+    let fields = [" Яяя ", "Группа", "Сборник", "2005", "Инди-рок"];
     assert!(editor.write(fields, None).is_err());
     assert_eq!(before, fs::metadata(&path)?.ino());
     assert_eq!(fs::read(&path)?, fs::read(input.join(path.file_name().unwrap()))?);
@@ -1227,7 +1267,7 @@ fn tag_edits_keep_audio_queue_and_gain() -> Result<()> {
 
     let picture = Editor::prepare_cover(session.tracks[2].cover()?.as_slice())?;
     let change = editor.write(fields, Some(picture.clone()))?.unwrap();
-    assert!(editor.write(["Другое", "", "", ""], None).is_err());
+    assert!(editor.write(["Другое", "", "", "", ""], None).is_err());
     let reuse = session.refresh_after(Some(change))?.unwrap();
     let state = session.apply(Poll)?;
     assert!(!state.playing);
@@ -1243,6 +1283,7 @@ fn tag_edits_keep_audio_queue_and_gain() -> Result<()> {
     assert_eq!(edited.title.as_ref(), "Яяя");
     assert_eq!(edited.artist.as_ref(), "Группа");
     assert_eq!(edited.year, Some(2005));
+    assert_eq!(edited.editor()?.fields[4], "Инди-рок");
     assert_eq!(edited.cover()?, picture);
     assert!(edited.measured && session.sweep.is_none());
     assert_eq!(fingerprint(&path).unwrap(), sound);
@@ -1263,7 +1304,7 @@ fn tag_edits_keep_audio_queue_and_gain() -> Result<()> {
     let track = &session.tracks[session.state().index];
     assert_eq!(track.path, path);
     assert_eq!(track.cover()?, picture);
-    let change = track.editor()?.write(["", "", "", ""], Some(vec![]))?;
+    let change = track.editor()?.write(["", "", "", "", ""], Some(vec![]))?;
     session.refresh_after(change)?;
     assert!(session.tracks[session.state().index].tags().is_none());
     let info = info::read_info(&path).unwrap();
@@ -1350,7 +1391,7 @@ fn rename_keeps_links_and_rejects_stale_plans() -> Result<()> {
     assert_eq!(s.tracks[0].gain_db, -4.5);
     assert!(s.tracks[0].measured);
     let editor = s.tracks[0].editor()?;
-    let fields = ["Новое", "Café Müller", "", "2026"];
+    let fields = ["Новое", "Café Müller", "", "2026", ""];
     let taken = following.file_stem().unwrap().to_str().unwrap();
     for name in ["", "../escape", ".hidden", "a/b", taken, &"ю".repeat(126)] {
         assert!(s.save_track(&editor, fields, None, name).is_err());
@@ -1422,7 +1463,7 @@ fn staged_edit_relinks_after_process_death() -> Result<()> {
     let editor = s.tracks[id].editor()?;
     drop(s);
     let bytes = fs::read(&old)?;
-    let fields = ["Новое", "Тест", "", "2004"];
+    let fields = ["Новое", "Тест", "", "2004", "Джаз"];
     let mut edit = editor.write_to(fields, None, Some(&copy))?.unwrap();
     assert_eq!(bytes, fs::read(&old)?);
     assert!(editor.write_to(fields, None, Some(&copy)).is_err());

@@ -61,7 +61,7 @@ fn carried(bytes: &[u8], kind: Kind, chunks: &[([u8; 4], usize, usize)], edit: &
     out.artist = out.artist.or_else(|| pick(&[b"IART", b"AUTH"]));
     out.album = out.album.or_else(|| pick(&[b"IPRD"]));
     out.year = out.year.or_else(|| pick(&[b"ICRD"]));
-    out.genre = pick(&[b"IGNR"]);
+    out.genre = out.genre.or_else(|| pick(&[b"IGNR"]));
     out
 }
 

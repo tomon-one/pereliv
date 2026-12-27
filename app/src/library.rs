@@ -369,10 +369,6 @@ pub(super) fn rescan(folder: &Path, previous: &[Track], retry: &[PathBuf], chang
                 pictures.consider(&dir, path, &entry);
                 continue;
             }
-            if matches!(ext.as_str(), "ape" | "wv" | "wma") {
-                issues.push(crate::i18n::unsupported(path.display(), ext.to_uppercase()));
-                continue;
-            }
             if !supported(&ext) { continue; }
             match entry.metadata().and_then(|stat| Stamp::from_metadata(&stat)) {
                 Ok(stamp) => { files.insert(path, stamp); }
@@ -460,7 +456,7 @@ pub(super) fn rescan(folder: &Path, previous: &[Track], retry: &[PathBuf], chang
 }
 
 pub(super) fn supported(ext: &str) -> bool {
-    matches!(ext, "flac" | "mp3" | "m4a" | "m4b" | "mp4" | "ogg" | "oga" | "opus"
+    matches!(ext, "flac" | "wv" | "ape" | "wma" | "mp1" | "mp2" | "mp3" | "aac" | "adts" | "m4a" | "m4b" | "mp4" | "ogg" | "oga" | "opus"
         | "wav" | "aif" | "aiff" | "aifc" | "caf") || (pereliv_engine::decode::ZVELL_ENABLED && ext == "zvell")
 }
 

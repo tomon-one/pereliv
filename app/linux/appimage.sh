@@ -55,13 +55,17 @@ Categories=AudioVideo;Audio;Player;
 Exec=pereliv-blik %F
 Icon=ru.pereliv.blik
 Terminal=false
-MimeType=audio/flac;audio/mpeg;audio/ogg;audio/mp4;audio/x-wav;audio/x-aiff;audio/aiff;audio/zvell;audio/x-zvell;
+MimeType=audio/flac;audio/mpeg;audio/aac;audio/x-aac;audio/x-wavpack;audio/x-ape;audio/ape;audio/x-ms-wma;audio/ogg;audio/mp4;audio/x-wav;audio/x-aiff;audio/aiff;audio/zvell;audio/x-zvell;
 DESKTOP
 {
     cat "$sdk/runtime-pereliv.LICENSE"
     cat "$qt/THIRD-PARTY.txt"
     printf '\n\nZVELL\n'
     cat engine/vendor/zvell/licenses/ZVELL-Apache-2.0.txt
+    printf '\n\nWavPack\n'
+    cat engine/vendor/wavpack/licenses/WavPack-BSD.txt
+    printf '\n\nFFmpeg, TagLib, utfcpp\n'
+    cat engine/vendor/ffmpeg/licenses/*.txt engine/vendor/taglib/licenses/*.txt
     sha256sum "$sdk"/usr/share/doc/*/copyright | awk '!seen[$1]++ {print $2}' | while read -r file; do
         printf '\n\n%s\n' "$(basename "$(dirname "$file")")"
         cat "$file"

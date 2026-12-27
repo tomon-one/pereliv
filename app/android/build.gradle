@@ -97,6 +97,9 @@ android {
         res.srcDir(new File(bench, 'android/panelIcons'))
         assets.srcDir(demoDir)
         assets.srcDir(file('../../engine/vendor/zvell/licenses'))
+        assets.srcDir(file('../../engine/vendor/wavpack/licenses'))
+        assets.srcDir(file('../../engine/vendor/ffmpeg/licenses'))
+        assets.srcDir(file('../../engine/vendor/taglib/licenses'))
     }
     // cargo-ndk также копирует отдельную сборку движка для Flutter.
     packaging.jniLibs.excludes.add('**/libpereliv_engine.so')

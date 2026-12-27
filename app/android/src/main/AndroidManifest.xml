@@ -32,6 +32,9 @@
                 <data android:scheme="content" />
                 <data android:scheme="file" />
                 <data android:host="*" android:pathPattern=".*\\.zvell" android:pathSuffix=".zvell" android:mimeType="application/octet-stream" />
+                <data android:host="*" android:pathPattern=".*\\.wv" android:pathSuffix=".wv" android:mimeType="application/octet-stream" />
+                <data android:host="*" android:pathPattern=".*\\.ape" android:pathSuffix=".ape" android:mimeType="application/octet-stream" />
+                <data android:host="*" android:pathPattern=".*\\.wma" android:pathSuffix=".wma" android:mimeType="application/octet-stream" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -39,6 +42,9 @@
                 <data android:scheme="content" />
                 <data android:scheme="file" />
                 <data android:host="*" android:pathPattern=".*\\.zvell" android:pathSuffix=".zvell" />
+                <data android:host="*" android:pathPattern=".*\\.wv" android:pathSuffix=".wv" />
+                <data android:host="*" android:pathPattern=".*\\.ape" android:pathSuffix=".ape" />
+                <data android:host="*" android:pathPattern=".*\\.wma" android:pathSuffix=".wma" />
             </intent-filter>
         </activity>
         <service android:name=".Playback" android:exported="false"
