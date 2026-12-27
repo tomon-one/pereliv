@@ -425,6 +425,7 @@
     {"Сеть Discord дискорд", "Network Discord"},
     {"Сеть…", "Network…"},
     {"Система", "System"},
+    {"Системный", "System default"},
     {"Системный прокси", "System proxy"},
     {"Скачать обновление", "Download update"},
     {"Скорость зависит от расстояния курсора до точки нажатия", "Speed depends on distance from the initial click"},

@@ -678,40 +678,75 @@ class Preferences final : public QWidget {
                 node=input["properties"]["object.id"].toVariant().toString().toInt();
             }
             if (stream<0) return notify(uiText("Поток плеера не найден. Запустите воспроизведение"));
-            if (!target.isEmpty()) {
-                // За время показа меню устройство или поток могли исчезнуть.
-                for (QJsonValue sink:sinks) if (sink["name"].toString()==target) {
-                    if (sink["index"].toInt(-1)==current) return;
-                    if (verify) return notify(uiText("Звуковой сервер не переключил выход"));
-                    auto check=[this,button,target](QByteArray){
-                        button->setEnabled(false);
-                        QTimer::singleShot(400,button,[this,button,target]{ outputs(button,target,true); });
-                    };
-                    // PipeWire может подтвердить move-sink-input, оставив прежний маршрут.
-                    auto serial=sink["properties"]["object.serial"].toVariant().toString();
-                    if (node>0 && serial.toULongLong() && QFileInfo("/usr/bin/pw-metadata").isExecutable())
-                        audioCommand(button,"pw-metadata",{"-n","default",QString::number(node),"target.object",serial,"Spa:Id"},check);
-                    else
-                        audioCommand(button,"pactl",{"move-sink-input",QString::number(stream),target},check);
+            const bool pipewire=node>0 && QFileInfo("/usr/bin/pw-metadata").isExecutable();
+            const bool system=target=="@DEFAULT_SINK@";
+            if (target.isEmpty() || (system && verify)) {
+                audioCommand(button,"pactl",{"get-default-sink"},[this,button,sinks,current,node,pipewire,verify](QByteArray data){
+                    auto name=QString::fromUtf8(data.trimmed());
+                    bool matches=false;
+                    for (QJsonValue sink:sinks)
+                        if (sink["name"].toString()==name && sink["index"].toInt(-1)==current) matches=true;
+                    if (verify) {
+                        if (!matches) notify(uiText("Звуковой сервер не переключил выход"));
+                        return;
+                    }
+                    // Совпадение выходов не означает, что поток следует за системой.
+                    if (pipewire && matches) {
+                        audioCommand(button,"pw-metadata",{"-n","default",QString::number(node)},[this,button,sinks,current,name](QByteArray meta){
+                            auto key=meta.contains("key:'target.object'") ? "target.object" : "target.node";
+                            auto prefix=QByteArray("key:'")+key+"' value:'";
+                            outputMenu(button,sinks,current,name,!meta.contains(prefix) || meta.contains(prefix+"-1'"));
+                        });
+                    } else outputMenu(button,sinks,current,name,matches);
+                });
+                return;
+            }
+            // За время показа меню устройство или поток могли исчезнуть.
+            QString serial;
+            if (system) serial="-1"; // WirePlumber снимает привязку даже при совпадении выходов.
+            else {
+                QJsonValue device;
+                for (QJsonValue sink:sinks) if (sink["name"].toString()==target) device=sink;
+                if (!device.isObject()) return notify(uiText("Устройство отключено. Выберите другой выход"));
+                if (verify) {
+                    if (device["index"].toInt(-1)!=current) notify(uiText("Звуковой сервер не переключил выход"));
                     return;
                 }
-                return notify(uiText("Устройство отключено. Выберите другой выход"));
+                serial=device["properties"]["object.serial"].toVariant().toString();
             }
-            auto *menu=new Choices(button,w);
-            menu->setAttribute(Qt::WA_DeleteOnClose);
-            menu->setMaximumWidth(qMin(360,w.width()-16));
-            for (QJsonValue sink:sinks) {
-                auto name=sink["name"].toString();
-                if (name.isEmpty() || sink["index"].toInt(-1)<0) continue;
-                auto label=sink["properties"]["node.nick"].toString();
-                if (label.isEmpty()) label=sink["description"].toString();
-                if (label.isEmpty() || label.contains("(null)")) label=name;
-                auto *item=menu->addAction(label,button,[this,button,name]{ outputs(button,name); });
-                item->setCheckable(true);
-                item->setChecked(sink["index"].toInt()==current);
-            }
-            menu->below(button);
+            auto check=[this,button,target](QByteArray){
+                button->setEnabled(false);
+                QTimer::singleShot(400,button,[this,button,target]{ outputs(button,target,true); });
+            };
+            // PipeWire может подтвердить move-sink-input, оставив прежний маршрут.
+            if (pipewire && (system || serial.toULongLong()))
+                audioCommand(button,"pw-metadata",{"-n","default","--",QString::number(node),"target.object",serial,"Spa:Id"},check);
+            else
+                audioCommand(button,"pactl",{"move-sink-input",QString::number(stream),target},check);
         });
+    }
+    void outputMenu(QToolButton *button,const QJsonArray &sinks,int current,const QString &system,bool follows) {
+        if (!button->isVisible()) return;
+        auto *menu=new Choices(button,w);
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        menu->setMaximumWidth(qMin(360,w.width()-16));
+        const QString title=uiText("Системный");
+        auto *automatic=menu->addAction(title,button,[this,button]{ outputs(button,"@DEFAULT_SINK@"); });
+        automatic->setCheckable(true);
+        automatic->setChecked(follows);
+        menu->addSeparator();
+        for (QJsonValue sink:sinks) {
+            auto name=sink["name"].toString();
+            if (name.isEmpty() || sink["index"].toInt(-1)<0) continue;
+            auto label=sink["properties"]["node.nick"].toString();
+            if (label.isEmpty()) label=sink["description"].toString();
+            if (label.isEmpty() || label.contains("(null)")) label=name;
+            if (name==system) automatic->setText(title+" · "+label);
+            auto *item=menu->addAction(label,button,[this,button,name]{ outputs(button,name); });
+            item->setCheckable(true);
+            item->setChecked(!follows && sink["index"].toInt()==current);
+        }
+        menu->below(button);
     }
     void sound() {
         auto *output=button(uiText("Выбрать…"),"option");
