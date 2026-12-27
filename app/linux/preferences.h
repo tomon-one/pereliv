@@ -753,10 +753,16 @@ class Preferences final : public QWidget {
         w.dropdown(*output);
         connect(output,&QToolButton::clicked,output,[this,output]{ outputs(output); });
         row("volume",uiText("Аудиовыход"),uiText("Только для текущего потока плеера"),output);
-        row("animation",uiText("Перелив треков"),uiText("Конец трека звучит вместе с началом следующего"),
-            scale(0,12,qRound(audio.blendMs/1000.),uiText(" с"),[this](int n){ audio.blendMs=n*1000; w.saveSound(audio); }));
-        row("levels",uiText("Нормализация громкости"),uiText("Тихие и громкие треки звучат примерно на одном уровне"),
-            toggle(audio.leveling,[this](bool on){ audio.leveling=on; w.saveSound(audio); }));
+        auto *direct=toggle(audio.direct,[this](bool on){ audio.direct=on; w.saveSound(audio); });
+        auto *blend=scale(0,12,qRound(audio.blendMs/1000.),uiText(" с"),[this](int n){ audio.blendMs=n*1000; w.saveSound(audio); });
+        auto *level=toggle(audio.leveling,[this](bool on){ audio.leveling=on; w.saveSound(audio); });
+        for (auto *control : {blend,static_cast<QWidget *>(level)}) {
+            control->setDisabled(audio.direct);
+            connect(direct,&QAbstractButton::toggled,control,&QWidget::setDisabled);
+        }
+        row("album",uiText("Прямой вывод PCM"),uiText("Без нормализации и плавных переходов. Для точной передачи нужны 100% громкости плеера и одинаковая частота трека и выхода."),direct);
+        row("animation",uiText("Перелив треков"),uiText("Конец трека звучит вместе с началом следующего"),blend);
+        row("levels",uiText("Нормализация громкости"),uiText("Тихие и громкие треки звучат примерно на одном уровне"),level);
         const QList<int> minutes{0,1,5,15,30,45,60,90,120};
         QStringList labels;
         for (int n:minutes) labels << (n ? QString(uiText("%1 мин")).arg(n) : uiText("выкл."));

@@ -74,6 +74,7 @@ pub struct Mixer {
     /// Вход с тишины: 60 мс — холодная смена частоты даёт переходный процесс,
     /// 10 мс его только приглушали.
     enter: u64,
+    direct: bool,
     paused: bool,
     scratch_leaving: Vec<f32>,
     /// Убранные треки: освобождать их здесь нельзя (поток звука), их забирают.
@@ -94,6 +95,7 @@ impl Mixer {
             volume_step: 1.0 / (rate as f32 * 0.02),
             gain_step: 1.0 / rate as f32,
             enter: (rate as f64 * 0.060).round() as u64,
+            direct: false,
             paused: false,
             scratch_leaving: vec![0.0; BLOCK * 2],
             retired: Vec::with_capacity(8),
@@ -109,7 +111,7 @@ impl Mixer {
         self.events.push(Event::Started(deck.id));
         self.fade = None;
         match self.current.replace(deck) {
-            Some(old) if fade > 0 && !self.is_silent() => {
+            Some(old) if !self.direct && fade > 0 && !self.is_silent() => {
                 self.leaving = Some(old);
                 self.fade = Some(Fade { pos: 0, len: fade });
             }
@@ -120,7 +122,7 @@ impl Mixer {
     }
 
     fn enter_from_silence(&mut self) {
-        if self.enter > 0 && self.leaving.is_none() {
+        if !self.direct && self.enter > 0 && self.leaving.is_none() {
             self.fade = Some(Fade { pos: 0, len: self.enter });
         }
     }
@@ -142,12 +144,27 @@ impl Mixer {
         self.blend = frames;
     }
 
+    pub fn set_direct(&mut self, direct: bool) {
+        self.direct = direct;
+        if direct {
+            self.set_paused(self.paused);
+            self.fade = None;
+            if let Some(old) = self.leaving.take() {
+                self.retired.push(old);
+            }
+        }
+    }
+
     pub fn set_volume(&mut self, volume: f32) {
         self.volume_target = volume.clamp(0.0, 1.0);
     }
 
     pub fn set_paused(&mut self, paused: bool) {
         self.paused = paused;
+        // На паузе не тратим отсчёты на затухание, при запуске не теряем атаку.
+        if self.direct {
+            self.volume = if paused { 0.0 } else { self.volume_target };
+        }
     }
 
     pub fn set_gain(&mut self, id: u64, gain: f32) {
@@ -213,7 +230,7 @@ impl Mixer {
             let got = if held { 0 } else { current.source.fill_current(block) };
             block[got * 2..].fill(0.0);
             current.played += got as u64;
-            let (c0, c1) = ramp(current, n, self.gain_step);
+            let (c0, c1) = if self.direct { (1.0, 1.0) } else { ramp(current, n, self.gain_step) };
             let gain_current = |i: usize| c0 + (c1 - c0) * i as f32 / n as f32;
 
             let mut fade_done = false;
@@ -240,8 +257,10 @@ impl Mixer {
                 }
             } else if self.fade.is_none() && !self.paused && self.volume == self.volume_target && c0 == c1 {
                 // Сохраняем порядок умножений и округление каждого отсчёта.
-                for sample in &mut block[..got * 2] {
-                    *sample = *sample * c0 * self.volume;
+                if c0 != 1.0 || self.volume != 1.0 {
+                    for sample in &mut block[..got * 2] {
+                        *sample = *sample * c0 * self.volume;
+                    }
                 }
             } else {
                 for i in 0..got.max(if self.fade.is_some() { n } else { 0 }) {
@@ -307,7 +326,7 @@ impl Mixer {
             None => 0,
         };
         next.source.prefetch();
-        if self.blend == 0 || self.fade.is_some() || self.paused || left == 0 {
+        if self.direct || self.blend == 0 || self.fade.is_some() || self.paused || left == 0 {
             return None;
         }
         if left > self.blend {
@@ -414,6 +433,51 @@ mod tests {
         assert!(heard(1_000, false), "переход на слышном — прежний затихает");
         assert!(!heard(0, false), "без перехода прежний уходит сразу");
         assert!(!heard(1_000, true), "на беззвучной паузе прежнему затихать некуда");
+    }
+
+    #[test]
+    fn direct_cancels_an_active_transition_and_respects_volume() {
+        let mut m = Mixer::new(48_000);
+        m.switch(deck(1, 0.75, 4800, true), 0);
+        m.switch(deck(2, -0.5, 4800, true), 1000);
+        render(&mut m, 128, 128);
+        m.set_volume(0.5);
+        m.set_direct(true);
+        assert_eq!(render(&mut m, 128, 64), vec![-0.25; 256]);
+        assert!(m.leaving.is_none());
+        assert_eq!(m.now(), Some((2, 256)));
+    }
+
+    #[test]
+    fn direct_keeps_the_first_frame_and_joins_without_gain_or_fades() {
+        let mut m = Mixer::new(48_000);
+        m.set_blend(12000);
+        m.set_paused(true);
+        m.set_direct(true);
+        m.switch(deck(1, 0.75, 4, true), 80);
+        m.set_next(Some(deck(2, -0.5, 6, true)));
+        m.set_gain(1, 0.125);
+        m.set_gain(2, 0.25);
+        assert_eq!(render(&mut m, 128, 16), vec![0.0; 256]);
+        m.set_paused(false);
+        assert_eq!(left(&render(&mut m, 7, 3)), [0.75, 0.75, 0.75, 0.75, -0.5, -0.5, -0.5]);
+        m.set_paused(true);
+        assert_eq!(m.now(), Some((2, 3)));
+        assert_eq!(render(&mut m, 16, 8), vec![0.0; 32]);
+        assert_eq!(m.now(), Some((2, 3)));
+        m.set_paused(false);
+        m.switch(deck(3, 0.125, 10, true), 80);
+        assert_eq!(left(&render(&mut m, 1, 1)), [0.125]);
+        m.set_volume(0.0);
+        m.set_paused(true);
+        m.set_paused(false);
+        assert_eq!(left(&render(&mut m, 1, 1)), [0.0]);
+        m.stop();
+        m.set_volume(1.0);
+        m.set_paused(false);
+        m.set_direct(false);
+        m.switch(deck(4, 0.5, 4800, true), 0);
+        assert_eq!(left(&render(&mut m, 1, 1)), [0.0]);
     }
 
     /// Трек с тишины начинается не рывком: первый отсчёт (он не ноль) без входа слышен щелчком.

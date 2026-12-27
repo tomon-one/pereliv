@@ -2459,6 +2459,14 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             box.settingHint(description)
             return bar
         }
+        val direct = android.widget.Switch(this).apply {
+            settingIcon(R.drawable.panel_album)
+            text = ui(R.string.direct_pcm)
+            isChecked = data[3] != 0
+            minHeight = 48.dp
+        }
+        box.addView(direct)
+        box.settingHint(ui(R.string.direct_pcm_hint))
         val blend = seconds(ui(R.string.p_crossfade), ui(R.string.p_crossfade_hint), data[0], 12)
         val back = seconds(ui(R.string.p_previous_button), ui(R.string.p_previous_hint), data[1], 10)
         val level = android.widget.Switch(this).apply {
@@ -2469,8 +2477,16 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         }
         box.addView(level)
         box.settingHint(ui(R.string.p_normalization_hint))
+        fun updateControls() {
+            blend.isEnabled = !direct.isChecked
+            level.isEnabled = !direct.isChecked
+            blend.alpha = if (direct.isChecked) 0.45f else 1f
+            level.alpha = blend.alpha
+        }
+        updateControls()
+        direct.setOnClickListener { updateControls(); save?.invoke() }
         save={
-            if (service===player) player.setSound(value(blend.progress,data[0]),value(back.progress,data[1]),level.isChecked)
+            if (service===player) player.setSound(value(blend.progress,data[0]),value(back.progress,data[1]),level.isChecked,direct.isChecked)
         }
         level.setOnClickListener { save() }
         look?.apply(box)

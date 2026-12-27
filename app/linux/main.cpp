@@ -2144,6 +2144,7 @@ class Window : public QWidget {
         auto description=[box](const QString &text) {
             auto *label=new QLabel(text);
             label->setObjectName("sub");
+            label->setWordWrap(true);
             box->addWidget(label);
         };
         auto seconds = [&](QString title, QString hint, uint32_t ms, int maximum) {
@@ -2166,10 +2167,18 @@ class Window : public QWidget {
             box->addSpacing(8);
             return bar;
         };
+        auto *direct = new QCheckBox(uiText("Прямой вывод PCM"));
+        direct->setChecked(settings.direct);
+        box->addWidget(direct);
+        description(uiText("Без нормализации и плавных переходов. Для точной передачи нужны 100% громкости плеера и одинаковая частота трека и выхода."));
         auto *blend = seconds(uiText("Перелив треков"), uiText("Конец трека звучит вместе с началом следующего"), settings.blendMs, 12);
         auto *back = seconds(uiText("Кнопка «Назад»"), uiText("После этого времени кнопка вернёт к началу трека"), settings.backMs, 10);
         auto *level = new QCheckBox(uiText("Нормализация громкости"));
         level->setChecked(settings.leveling);
+        blend->setDisabled(settings.direct);
+        level->setDisabled(settings.direct);
+        connect(direct,&QAbstractButton::toggled,blend,&QWidget::setDisabled);
+        connect(direct,&QAbstractButton::toggled,level,&QWidget::setDisabled);
         box->addWidget(level);
         description(uiText("Тихие и громкие треки звучат примерно на одном уровне"));
         box->addSpacing(8);
@@ -2184,7 +2193,7 @@ class Window : public QWidget {
         connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
         connect(buttons, &QDialogButtonBox::accepted, dialog, [=] {
             const BlikSound next{value(blend->value(), settings.blendMs), value(back->value(), settings.backMs),
-                                 level->isChecked(), write->isChecked()};
+                                 level->isChecked(), write->isChecked(), direct->isChecked()};
             saveSound(next);
             dialog->accept();
         });

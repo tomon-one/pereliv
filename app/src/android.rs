@@ -135,7 +135,7 @@ pub extern "system" fn Java_ru_pereliv_blik_Native_sound<'a>(
 ) -> JIntArray<'a> {
     env.with_env(|env| -> Result<_, Failure> {
         let sound = session(|s| Ok(s.sound))?;
-        let values = [sound.blend_ms as i32, sound.back_ms as i32, sound.leveling as i32];
+        let values = [sound.blend_ms as i32, sound.back_ms as i32, sound.leveling as i32, sound.direct as i32];
         let array = env.new_int_array(values.len())?;
         array.set_region(env, 0, &values)?;
         Ok(array)
@@ -144,11 +144,11 @@ pub extern "system" fn Java_ru_pereliv_blik_Native_sound<'a>(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ru_pereliv_blik_Native_setSound<'a>(
-    mut env: EnvUnowned<'a>, _: JObject<'a>, blend: i32, back: i32, leveling: bool,
+    mut env: EnvUnowned<'a>, _: JObject<'a>, blend: i32, back: i32, leveling: bool, direct: bool,
 ) {
     env.with_env(|_| -> Result<(), Failure> {
         session(|s| s.set_sound(super::Sound {
-            blend_ms: blend as u32, back_ms: back as u32, leveling,
+            blend_ms: blend as u32, back_ms: back as u32, leveling, direct,
         }))?;
         Ok(())
     }).resolve::<ThrowRuntimeExAndDefault>()

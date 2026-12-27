@@ -74,7 +74,7 @@ bool blik_set_file_options(Blik *, bool folder, bool permanent);
 char *blik_name_by_tags(BlikText artist, BlikText title);
 uint8_t *blik_prepare_cover(BlikText data, size_t *len);
 bool blik_open_files(Blik *, const char *const *paths, size_t count, BlikState *out);
-typedef struct { uint32_t blendMs, backMs; bool leveling, writeGain; } BlikSound;
+typedef struct { uint32_t blendMs, backMs; bool leveling, writeGain, direct; } BlikSound;
 BlikSound blik_sound(const Blik *);
 bool blik_set_sound(Blik *, BlikSound);
 int blik_seek_step(const Blik *);

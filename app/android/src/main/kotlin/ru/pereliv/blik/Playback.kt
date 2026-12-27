@@ -65,7 +65,7 @@ internal object Native {
     external fun scene(index: Int): ByteArray
     external fun look(patch: String, year: Int, day: Int): String
     external fun sound(): IntArray
-    external fun setSound(blendMs: Int, backMs: Int, leveling: Boolean)
+    external fun setSound(blendMs: Int, backMs: Int, leveling: Boolean, direct: Boolean)
     external fun layout(): IntArray
     external fun setLayout(key: String, value: Int)
     external fun network(): String
@@ -968,9 +968,9 @@ class Playback : Service() {
         }
     }
 
-    fun setSound(blendMs: Int, backMs: Int, leveling: Boolean) {
+    fun setSound(blendMs: Int, backMs: Int, leveling: Boolean, direct: Boolean) {
         worker.post {
-            try { Native.setSound(blendMs, backMs, leveling) }
+            try { Native.setSound(blendMs, backMs, leveling, direct) }
             catch (e: Exception) { report(ui(R.string.p_couldnt_save_audio_settings, e.reason())) }
         }
     }

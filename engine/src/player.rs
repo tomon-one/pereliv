@@ -46,6 +46,7 @@ enum Command {
     Switch(Deck, u64),
     Next(Option<Deck>),
     Blend(u64),
+    Direct(bool),
     Volume(f32),
     Paused(bool),
     Gain(u64, f32),
@@ -90,6 +91,7 @@ struct Wish {
     paused: bool,
     volume: f32,
     blend_seconds: f64,
+    direct: bool,
     last_command: Instant,
     /// Была команда: спящий выход проснуться.
     woken: bool,
@@ -164,6 +166,7 @@ impl Player {
                 paused: false,
                 volume: 1.0,
                 blend_seconds: 0.0,
+                direct: false,
                 last_command: Instant::now(),
                 woken: false,
                 retry_now: false,
@@ -264,6 +267,11 @@ impl Player {
         let seconds = seconds.clamp(0.0, MAX_BLEND_SECONDS as f64);
         lock(&self.out.wish).blend_seconds = seconds;
         self.send(Command::Blend((seconds * self.rate() as f64) as u64));
+    }
+
+    pub fn set_direct(&mut self, direct: bool) {
+        lock(&self.out.wish).direct = direct;
+        self.send(Command::Direct(direct));
     }
 
     pub fn set_volume(&mut self, volume: f32) {
@@ -521,9 +529,9 @@ impl Keeper {
     }
 
     fn renew_mixer(&mut self, rate: u32) {
-        let (blend_seconds, volume, paused) = {
+        let (blend_seconds, volume, paused, direct) = {
             let wish = lock(&self.out.wish);
-            (wish.blend_seconds, wish.volume, wish.paused)
+            (wish.blend_seconds, wish.volume, wish.paused, wish.direct)
         };
         let mut audio = lock(&self.audio);
         // Прежние треки освобождаются здесь, не в потоке звука
@@ -531,6 +539,7 @@ impl Keeper {
         audio.mixer.set_blend((blend_seconds * rate as f64) as u64);
         audio.mixer.set_volume(volume);
         audio.mixer.set_paused(paused);
+        audio.mixer.set_direct(direct);
         drop(audio);
         self.out.rate.store(rate, Ordering::SeqCst);
         // Трек с прежней частотой мог уйти в очередь команд и после — его тоже сменит `Reset`
@@ -555,6 +564,7 @@ impl Audio {
         match command {
             Command::Switch(deck, fade) => self.mixer.switch(deck, fade),
             Command::Next(deck) => self.mixer.set_next(deck),
+            Command::Direct(direct) => self.mixer.set_direct(direct),
             Command::Blend(frames) => self.mixer.set_blend(frames),
             Command::Volume(v) => self.mixer.set_volume(v),
             Command::Paused(p) => self.mixer.set_paused(p),
@@ -763,6 +773,9 @@ mod tests {
         for s in [i16::MIN, -12345, -1, 0, 1, 12345, i16::MAX] {
             assert_eq!(to_i16(s as f32 / 32768.0), s);
             assert_eq!(to_i32(s as f32 / 32768.0), (s as i32) << 16);
+        }
+        for s in [-8_388_608, -1_234_567, -1, 0, 1, 1_234_567, 8_388_607] {
+            assert_eq!(to_i32(s as f32 / 8_388_608.0), s << 8);
         }
         assert_eq!(to_i16(2.0), i16::MAX);
         assert_eq!(to_i16(-2.0), i16::MIN);

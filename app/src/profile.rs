@@ -370,7 +370,7 @@ impl Profile {
         }
         // Не клонируем очередь, плейлисты и библиотеку при сбросе.
         let mut old = Vec::new();
-        for key in ["rowHeight","columns","leveling","blend","moveDropped","writeGain","backAfter","seekStep",
+        for key in ["rowHeight","columns","leveling","blend","direct","moveDropped","writeGain","backAfter","seekStep",
                     "showFolder","eraseNow","journalFull","journalNames","clock","netOn","proxy","askApple","showShops"] {
             if let Some(v) = self.state.as_object_mut().unwrap().remove(key) { old.push((key, v)); }
         }

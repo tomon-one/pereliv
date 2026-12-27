@@ -148,9 +148,14 @@ struct Sound {
     leveling: bool,
     #[cfg(target_os = "linux")]
     write_gain: bool,
+    direct: bool,
 }
 
 impl Sound {
+    fn normalizes(self) -> bool {
+        self.leveling && !self.direct
+    }
+
     fn writes_tags(self) -> bool {
         #[cfg(target_os = "linux")]
         { self.write_gain }
@@ -167,6 +172,7 @@ impl Sound {
             blend_ms: ms("blend", 8., 12.),
             back_ms: ms("backAfter", 3., 10.),
             leveling: state["leveling"] != false,
+            direct: state["direct"] == true,
             #[cfg(target_os = "linux")]
             write_gain: profile.is_some() && state["writeGain"] != false,
         }
@@ -294,6 +300,7 @@ impl Session {
         let volume = 0.; // Беззвучный стенд.
         player.set_volume(volume);
         player.set_paused(true);
+        if sound.direct { player.set_direct(true); }
         player.set_blend(sound.blend_ms as f64 / 1000.);
         let mut session = Self {
             folder: folder.to_owned(), watch,
@@ -619,6 +626,7 @@ impl Session {
                 ("blend", (sound.blend_ms as f64 / 1000.).into()),
                 ("backAfter", (sound.back_ms as f64 / 1000.).into()),
                 ("leveling", sound.leveling.into()),
+                ("direct", sound.direct.into()),
                 #[cfg(target_os = "linux")]
                 ("writeGain", sound.write_gain.into()),
             ])?;
@@ -629,12 +637,13 @@ impl Session {
 
     fn apply_sound(&mut self, sound: Sound) {
         let old = std::mem::replace(&mut self.sound, sound);
+        if old.direct != sound.direct { self.player.set_direct(sound.direct); }
         if old.blend_ms != sound.blend_ms {
             self.player.set_blend(sound.blend_ms as f64 / 1000.);
         }
-        if old.leveling != sound.leveling { self.retune(); }
+        if old.normalizes() != sound.normalizes() { self.retune(); }
         if old.writes_tags() != sound.writes_tags()
-            || (old.leveling != sound.leveling && !sound.writes_tags()) {
+            || (old.normalizes() != sound.normalizes() && !sound.writes_tags()) {
             self.stop_sweep();
             self.start_sweep();
         }
@@ -648,13 +657,13 @@ impl Session {
     }
 
     fn gain(&self, index: usize) -> f64 {
-        if self.sound.leveling { self.tracks[index].gain_db } else { 0. }
+        if self.sound.normalizes() { self.tracks[index].gain_db } else { 0. }
     }
 
     fn retune(&mut self) {
         if let Some(id) = self.id {
             let gain = self.detached_gain.unwrap_or(self.tracks[self.queue.current()].gain_db);
-            self.player.set_gain(id, if self.sound.leveling { gain } else { 0. });
+            self.player.set_gain(id, if self.sound.normalizes() { gain } else { 0. });
         }
         if let Some((id, index)) = self.next {
             self.player.set_gain(id, self.gain(index));
@@ -663,7 +672,7 @@ impl Session {
 
     fn start_sweep(&mut self) {
         let write = self.sound.writes_tags();
-        if self.sound.leveling || write {
+        if self.sound.normalizes() || write {
             self.sweep = leveling::Sweep::start(self.library(), &self.queue, self.profile.as_ref(), write);
         }
     }
@@ -702,7 +711,7 @@ impl Session {
                 }
             }
         }
-        if retune && self.sound.leveling {
+        if retune && self.sound.normalizes() {
             self.retune();
         }
         written
