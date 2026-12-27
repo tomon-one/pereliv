@@ -787,10 +787,10 @@ impl Session {
         self.play_queued(self.queue.previous(restart), play)
     }
 
-    fn advance(&mut self, play: bool) -> Result<()> {
+    fn advance(&mut self, play: bool, manual: bool) -> Result<()> {
         let mut failure = None;
         let mut skipped = 0;
-        while let Some(index) = self.queue.following(true, skipped) {
+        while let Some(index) = self.queue.following(manual, skipped) {
             match self.play_queued(index, play) {
                 Ok(()) => return Ok(()),
                 Err(error) => {
@@ -963,7 +963,7 @@ impl Session {
                     .ok_or_else(|| Error::other(crate::i18n::tr("Очередь уже изменилась")))?;
                 self.play_queued(*index, true)?;
             }
-            Command::Next => self.advance(true)?,
+            Command::Next => self.advance(true, true)?,
             Command::Previous => self.previous(true)?,
             // Системные команды MPRIS сохраняют паузу, в том числе при переливе.
             #[cfg(target_os = "linux")]
@@ -977,7 +977,7 @@ impl Session {
             #[cfg(target_os = "linux")]
             Command::MediaNext if self.queue.following(true, 0).is_none() => self.stop(),
             #[cfg(target_os = "linux")]
-            Command::MediaNext => self.advance(self.playing)?,
+            Command::MediaNext => self.advance(self.playing, true)?,
             #[cfg(target_os = "linux")]
             Command::MediaPrevious => self.previous(self.playing)?,
             Command::Play if self.id.is_none() => {
@@ -1059,15 +1059,16 @@ impl Session {
                 Event::Ended(id) if self.id == Some(id) => self.ended = true,
                 Event::Drained if self.ended => {
                     self.ended = false;
+                    // Движок мог опустеть, пока открывался уже переданный ему следующий трек.
+                    if self.next.is_some() { continue; }
                     // Два коротких файла успели закончиться до одного опроса.
-                    if prepare && self.playing && self.next.is_none()
-                        && let Some(next) = self.queue.following(false, 0) {
+                    if prepare && self.playing {
                         self.id = None;
-                        if let Err(error) = self.play_queued(next, true) {
+                        if let Err(error) = self.advance(true, false) {
                             self.set_playing(false);
                             return Err(error);
                         }
-                        continue;
+                        if self.id.is_some() { continue; }
                     }
                     self.set_playing(false);
                     self.id = None;

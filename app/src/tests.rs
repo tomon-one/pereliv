@@ -242,6 +242,38 @@ fn playback_with_test_tracks() -> Result<()> {
 }
 
 #[test]
+#[ignore = "Нужна изолированная тестовая ALSA"]
+fn short_tracks_skip_unreadable_successor_between_polls() -> Result<()> {
+    use std::fs;
+    let _device = fake_device()?;
+    let dir = std::env::temp_dir().join("short-queue");
+    fs::create_dir(&dir)?;
+    for (name, frames) in [("a", 960), ("b", 960), ("c", 960), ("d", 96_000)] {
+        pereliv_engine::wav::write_wav(&dir.join(format!("{name}.wav")), 48_000, &vec![0.; frames * 2]);
+    }
+    let mut session = Session::open(&dir)?;
+    session.apply(Command::Blend(0))?;
+    assert_eq!(session.tracks[2].path, dir.join("c.wav"));
+    fs::write(dir.join("c.wav"), b"bad")?;
+    session.apply(Command::Play)?;
+    assert_eq!(session.next.unwrap().1, 1);
+    // Не опрашиваем сессию до завершения обоих коротких треков.
+    let second = session.player.take_played().unwrap();
+    let started = Instant::now();
+    while second.millis() < 20 || session.player.now().is_some() {
+        assert!(started.elapsed() < Duration::from_secs(4));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let state = session.apply(Command::Poll)?;
+    assert_eq!(state.index, 3, "{state:?}");
+    assert_eq!(state.skipped, Some(2));
+    assert!(session.playing);
+    drop(session);
+    fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[test]
 #[ignore = "Нужны PERELIV_TEST_TRACKS и изолированная тестовая ALSA"]
 fn audio_focus_keeps_position_and_user_intent() -> Result<()> {
     use std::fs;
