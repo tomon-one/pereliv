@@ -115,7 +115,7 @@ impl Cached {
         Ok(true)
     }
 
-    fn track(self, stamp: Stamp, artwork: Artwork) -> Track {
+    fn track(self, stamp: Stamp, artwork: Artwork, previous: Option<&Track>) -> Track {
         let artist = self.artist.unwrap_or_default();
         let album = self.album.unwrap_or_default();
         let tagged = self.title.is_some();
@@ -124,8 +124,13 @@ impl Cached {
             self.path.file_stem().unwrap_or_default().to_string_lossy().into_owned()
         });
         let key = format!("{title}\0{artist}\0{album}");
+        // Альбомы обычно идут подряд. Делим строку без отдельного словаря исполнителей.
+        let artist = match previous {
+            Some(t) if t.artist.as_ref() == artist => t.artist.clone(),
+            _ => artist.into(),
+        };
         Track {
-            path: self.path, stamp, artwork, title: title.into(), artist: artist.into(), key, tagged, year,
+            path: self.path, stamp, artwork, title: title.into(), artist, key, tagged, year,
             added: self.added.unwrap_or(self.modified),
             album_artist_genre: (self.album_artist.is_some() || self.genre.is_some())
                 .then(|| Box::new((self.album_artist.unwrap_or_default(), self.genre.unwrap_or_default()))),
@@ -156,8 +161,7 @@ fn read_rows(dir: &Path, writable: &mut bool) -> Result<Vec<Cached>> {
     Ok(Vec::new())
 }
 
-fn cache(dir: &Path, writable: &mut bool) -> Result<HashMap<PathBuf, Cached>> {
-    let rows = read_rows(dir, writable)?;
+fn cache(rows: Vec<Cached>, writable: &mut bool) -> HashMap<PathBuf, Cached> {
     let mut by_path = HashMap::with_capacity(rows.len());
     for mut row in rows {
         let path = std::mem::take(&mut row.path);
@@ -166,7 +170,7 @@ fn cache(dir: &Path, writable: &mut bool) -> Result<HashMap<PathBuf, Cached>> {
             eprintln!("{}", crate::i18n::tr("library.json: повреждён или повторяется путь"));
         }
     }
-    Ok(by_path)
+    by_path
 }
 
 pub(super) fn clear_gains(dir: &Path) -> Result<()> {
@@ -470,13 +474,58 @@ pub(super) fn outside(path: &Path) -> Result<Track> {
     let mut row = Cached { path: path.to_owned(), ..Default::default() };
     row.update(stamp, true, None)?;
     let art = if row.has_cover { Artwork::Embedded } else { Artwork::Missing };
-    Ok(row.track(stamp, art))
+    Ok(row.track(stamp, art, None))
 }
 
-pub(super) fn load(scan: &mut Scan, profile: Option<&Path>, order: &str, down: bool) -> Result<Vec<Track>> {
+// Если каталог не изменился, оставляем записи на месте. Не строим ещё
+// одну таблицу со всеми тегами и второй массив записей одновременно.
+fn unchanged(scan: &Scan, rows: &[Cached]) -> Option<Vec<Stamp>> {
+    if rows.len() != scan.files.len() || !scan.moved.is_empty() || scan.removed.is_some()
+        || !scan.replaced.is_empty() || !scan.fresh.is_empty() || scan.edited.is_some() {
+        return None;
+    }
+    let mut seen = HashSet::with_capacity(rows.len());
+    let mut stamps = Vec::with_capacity(rows.len());
+    for row in rows {
+        let (path, &stamp) = scan.files.get_key_value(&row.path)?;
+        if path.as_os_str() != row.path.as_os_str() || row.away || !row.matches(stamp) || !seen.insert(path) {
+            return None;
+        }
+        stamps.push(stamp);
+    }
+    Some(stamps)
+}
+
+#[test]
+fn unchanged_cache_requires_one_current_row_per_file() {
+    let stamp = Stamp { device: 1, inode: 2, size: 3, modified: UNIX_EPOCH };
+    let other = Stamp { inode: 4, ..stamp };
+    let mut scan = Scan::default();
+    scan.files.insert("a".into(), stamp);
+    scan.files.insert("b".into(), other);
+    let row = |name: &str| Cached { path: name.into(), size: 3, ..Default::default() };
+    let mut rows = [row("b"), row("a")];
+    assert!(unchanged(&scan, &rows).is_some_and(|s| s == [other, stamp]));
+    assert!(unchanged(&scan, &[row("a"), row("a")]).is_none());
+    rows[0].away = true;
+    assert!(unchanged(&scan, &rows).is_none());
+    rows[0].away = false;
+    rows[0].gain_file = Some(stamp.identity());
+    assert!(unchanged(&scan, &rows).is_none());
+    rows[0].gain_file = None;
+    scan.replaced.insert("a".into());
+    assert!(unchanged(&scan, &rows).is_none());
+}
+
+fn load_rows(scan: &mut Scan, profile: Option<&Path>) -> Result<(Vec<Cached>, Vec<Stamp>)> {
     let mut writable = true;
     let mut dirty = false;
-    let mut cached = profile.map(|dir| cache(dir, &mut writable)).transpose()?.unwrap_or_default();
+    let saved = profile.map(|dir| read_rows(dir, &mut writable)).transpose()?.unwrap_or_default();
+    if let Some(stamps) = unchanged(scan, &saved) {
+        scan.files = HashMap::new();
+        return Ok((saved, stamps));
+    }
+    let mut cached = cache(saved, &mut writable);
     if let Some(path) = &scan.removed { dirty |= cached.remove(path).is_some(); }
     for (old, new) in &scan.moved {
         if let Some(row) = cached.remove(old) {
@@ -529,9 +578,12 @@ pub(super) fn load(scan: &mut Scan, profile: Option<&Path>, order: &str, down: b
         }
         profile::save(dir, "library.json", &rows)?;
         rows.truncate(visible);
-    } else {
-        drop(cached);
     }
+    Ok((rows, stamps))
+}
+
+pub(super) fn load(scan: &mut Scan, profile: Option<&Path>, order: &str, down: bool) -> Result<Vec<Track>> {
+    let (mut rows, stamps) = load_rows(scan, profile)?;
     let mut indexed: Vec<_> = (0..rows.len()).collect();
     if profile.is_some() {
         indexed.sort_by_cached_key(|&i| {
@@ -548,7 +600,8 @@ pub(super) fn load(scan: &mut Scan, profile: Option<&Path>, order: &str, down: b
         indexed.sort_unstable_by_key(|&i| &rows[i].path);
     }
     let albums = album_folders(&rows);
-    Ok(indexed.into_iter().map(|i| {
+    let mut tracks = Vec::with_capacity(indexed.len());
+    for i in indexed {
         let row = std::mem::take(&mut rows[i]);
         let dir = row.path.parent().unwrap();
         let artwork = if row.has_cover {
@@ -558,8 +611,9 @@ pub(super) fn load(scan: &mut Scan, profile: Option<&Path>, order: &str, down: b
         } else {
             Artwork::Missing
         };
-        row.track(stamps[i], artwork)
-    }).collect())
+        tracks.push(row.track(stamps[i], artwork, tracks.last()));
+    }
+    Ok(tracks)
 }
 
 // Для папки важны все треки, в том числе со встроенной обложкой.
