@@ -10,9 +10,12 @@ import android.graphics.*
 import android.os.AsyncTask
 import android.os.Build
 import android.os.Bundle
+import android.text.Layout
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.AlignmentSpan
 import android.util.Log
 import android.util.TypedValue
-import android.view.Gravity
 import android.view.View
 import android.widget.RemoteViews
 import org.json.JSONArray
@@ -147,11 +150,10 @@ internal class WidgetPanel(private val context: Context, ids: IntArray? = null) 
         val (w, h) = size
         val current = list.optJSONArray(0)
         val title = current?.optString(2).orEmpty()
-        setTextViewText(R.id.title, title.ifEmpty { ui(R.string.widget_nothing) })
-        // На Android 10 RemoteViews отклоняет весь виджет при вызове TextView.setGravity.
-        if (Build.VERSION.SDK_INT >= 31) {
-            setInt(R.id.title, "setGravity", if (title.isEmpty()) Gravity.CENTER else Gravity.START)
-        }
+        // Заглушка по центру уже в XML. На Android 10 RemoteViews не поддерживает setGravity.
+        setTextViewText(R.id.title, if (title.isEmpty()) ui(R.string.widget_nothing) else SpannableString(title).apply {
+            setSpan(AlignmentSpan.Standard(Layout.Alignment.ALIGN_NORMAL), 0, length, Spanned.SPAN_PARAGRAPH)
+        })
         setTextViewText(R.id.artist, current?.optString(3))
         setViewVisibility(R.id.artist, if (title.isEmpty() || h < 60) View.GONE else View.VISIBLE)
         setOnClickPendingIntent(R.id.cover, PendingIntent.getActivity(context, 0,
