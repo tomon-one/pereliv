@@ -280,7 +280,7 @@
     <string name="p_crossfade_hint">"Overlap the end of one track with the start of the next"</string>
     <string name="p_previous_button">"Previous button"</string>
     <string name="p_previous_hint">"After this time, the button restarts the current track"</string>
-    <string name="direct_pcm">"Direct PCM output"</string>
+    <string name="direct_pcm">"Bit-perfect"</string>
     <string name="direct_pcm_hint">"Disables normalization and fades. Track and output sample rates must match. Android and Bluetooth can still alter the sound."</string>
     <string name="p_loudness_normalization">"Loudness normalization"</string>
     <string name="p_normalization_hint">"Keep quiet and loud tracks at similar levels"</string>

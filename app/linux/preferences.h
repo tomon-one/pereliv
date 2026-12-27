@@ -760,7 +760,7 @@ class Preferences final : public QWidget {
             control->setDisabled(audio.direct);
             connect(direct,&QAbstractButton::toggled,control,&QWidget::setDisabled);
         }
-        row("album",uiText("Прямой вывод PCM"),uiText("Без нормализации и плавных переходов. Для точной передачи нужны 100% громкости плеера и одинаковая частота трека и выхода."),direct);
+        row("album",QStringLiteral("Bit-perfect"),uiText("Без нормализации и плавных переходов. Для точной передачи нужны 100% громкости плеера и одинаковая частота трека и выхода."),direct);
         row("animation",uiText("Перелив треков"),uiText("Конец трека звучит вместе с началом следующего"),blend);
         row("levels",uiText("Нормализация громкости"),uiText("Тихие и громкие треки звучат примерно на одном уровне"),level);
         const QList<int> minutes{0,1,5,15,30,45,60,90,120};

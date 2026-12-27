@@ -280,7 +280,7 @@
     <string name="p_crossfade_hint">"Конец трека звучит вместе с началом следующего"</string>
     <string name="p_previous_button">"Кнопка «Назад»"</string>
     <string name="p_previous_hint">"После этого времени кнопка вернёт к началу трека"</string>
-    <string name="direct_pcm">"Прямой вывод PCM"</string>
+    <string name="direct_pcm">"Bit-perfect"</string>
     <string name="direct_pcm_hint">"Без нормализации и плавных переходов. Частота трека должна совпадать с частотой выхода. Android и Bluetooth могут менять звук."</string>
     <string name="p_loudness_normalization">"Нормализация громкости"</string>
     <string name="p_normalization_hint">"Тихие и громкие треки звучат примерно на одном уровне"</string>

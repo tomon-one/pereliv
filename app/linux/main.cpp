@@ -2167,7 +2167,7 @@ class Window : public QWidget {
             box->addSpacing(8);
             return bar;
         };
-        auto *direct = new QCheckBox(uiText("Прямой вывод PCM"));
+        auto *direct = new QCheckBox(QStringLiteral("Bit-perfect"));
         direct->setChecked(settings.direct);
         box->addWidget(direct);
         description(uiText("Без нормализации и плавных переходов. Для точной передачи нужны 100% громкости плеера и одинаковая частота трека и выхода."));

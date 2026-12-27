@@ -387,7 +387,6 @@
     {"Проверь выпуск ещё раз", "Check the release again"},
     {"Проверять автоматически каждые 12–23 часа", "Check automatically every 12–23 hours"},
     {"Прослушивание", "Listening"},
-    {"Прямой вывод PCM", "Direct PCM output"},
     {"Публикация обложек отключится.", "Artwork sharing will be turned off."},
     {"Публиковать", "Publish"},
     {"Публиковать обложки из файлов", "Publish embedded artwork"},

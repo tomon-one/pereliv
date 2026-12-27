@@ -27,7 +27,7 @@
 
 > **[В разработке](CHANGELOG.md#в-разработке)** — русский и английский интерфейс, таймер сна,
 > импорт и экспорт [M3U и M3U8](docs/architecture.md#плейлисты-m3u-и-m3u8),
-> [прямой вывод PCM](docs/engine.md#direct-pcm), выбор аудиовыхода на [Linux](docs/architecture.md#аудиовыход-на-linux)
+> [режим Bit-perfect](docs/engine.md#direct-pcm), выбор аудиовыхода на [Linux](docs/architecture.md#аудиовыход-на-linux)
 > и [Android 9 и новее](docs/architecture.md#аудиовыход-на-android). В сборку 8 эти изменения ещё не входили.
 
 > **Разработка с ИИ:** код написан с использованием ИИ-ассистентов под
