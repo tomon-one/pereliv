@@ -564,7 +564,10 @@ impl Session {
     pub fn save(&mut self) -> Result<()> {
         self.count_played();
         if let Some(data) = &mut self.profile {
-            let state = data.save_state(&self.tracks, &self.queue, self.source, self.position_ms, self.playing);
+            // Как в MPRIS: без выхода воспроизведение приостановлено. В самой сессии
+            // сохраняем намерение продолжить, если устройство вернётся до выхода.
+            let playing = self.playing && !self.output_lost;
+            let state = data.save_state(&self.tracks, &self.queue, self.source, self.position_ms, playing);
             let stats = data.save_listening();
             self.pending_save = true;
             state.and(stats)?;
@@ -1073,6 +1076,7 @@ impl Session {
                 Event::NoOutput | Event::OutputBack => {
                     self.count_played();
                     self.output_lost = event == Event::NoOutput;
+                    if self.playing { self.pending_save = true; }
                 }
                 _ => {}
             }

@@ -1,6 +1,6 @@
 //! Проигрыватель: микшер в потоке звука карты и команды к нему.
 //! Методы зовутся из потока окна и не ждут карту: выход открывает и держит свой поток (`Keeper`).
-//! Поток звука не ждёт и не выделяет память.
+//! При обработке звуковых данных поток не ждёт и не выделяет память.
 
 use crate::i18n::{self, tr};
 use std::path::Path;
@@ -57,7 +57,8 @@ struct Now {
     id: AtomicU64,
     frame: AtomicU64,
     calls: AtomicU64,
-    broken: AtomicBool,
+    /// До какого вызова выхода считать его неисправным. MAX — требуется переоткрытие.
+    recover_at: AtomicU64,
     /// Пик басов, `f32` битами: у неотрицательных порядок битов — порядок чисел, `fetch_max` честен.
     level: AtomicU32,
 }
@@ -308,7 +309,7 @@ impl Player {
     }
 
     pub fn break_output(&mut self, new_rate: bool) {
-        self.now.broken.store(true, Ordering::Relaxed);
+        self.now.recover_at.store(u64::MAX, Ordering::Relaxed);
         let mut wish = lock(&self.out.wish);
         wish.retry_now = true;
         if new_rate {
@@ -437,7 +438,7 @@ impl Keeper {
             self.last_calls = (calls, Instant::now());
         }
         let stalled = self.last_calls.1.elapsed() > STALL;
-        let failed = self.now.broken.load(Ordering::Relaxed);
+        let failed = calls < self.now.recover_at.load(Ordering::Relaxed);
         let due = retry_now || self.last_try.is_none_or(|t| t.elapsed() >= RETRY);
         if !(stalled || failed || self.stream.is_none()) || !due {
             return;
@@ -460,7 +461,7 @@ impl Keeper {
     fn reopen(&mut self) -> Result<(), PlayerError> {
         self.last_try = Some(Instant::now());
         self.stream = None;
-        self.now.broken.store(false, Ordering::Relaxed);
+        self.now.recover_at.store(0, Ordering::Relaxed);
         let device = cpal::default_host().default_output_device().ok_or(PlayerError::NoDevice)?;
         let default = device.default_output_config().map_err(|e| PlayerError::Device(e.to_string()))?;
         // Прежняя частота, если устройство её берёт: треки не прерываются. Первый выход — частота карты
@@ -596,6 +597,22 @@ impl Audio {
     }
 }
 
+impl Now {
+    /// Возвращает true для первого сообщения о сбое или при переходе к постоянной ошибке.
+    fn output_failed(&self, kind: cpal::ErrorKind) -> bool {
+        let calls = self.calls.load(Ordering::Relaxed);
+        // ALSA pulse иногда ещё не знает задержку. CPAL повторяет опрос сам.
+        // Два запроса данных без новой ошибки дают потоку пройти цикл записи.
+        let until = if cfg!(target_os = "linux") && kind == cpal::ErrorKind::BackendError {
+            calls.saturating_add(2)
+        } else {
+            u64::MAX
+        };
+        let previous = self.recover_at.fetch_max(until, Ordering::Relaxed);
+        previous <= calls || (until == u64::MAX && previous != u64::MAX)
+    }
+}
+
 fn open_stream(
     device: &cpal::Device,
     config: cpal::SupportedStreamConfig,
@@ -608,9 +625,16 @@ fn open_stream(
     let broken = now.clone();
     let on_error = move |e: cpal::Error| {
         // Перенаправление на новое устройство, задержка, пропуск — звук идёт дальше
-        if !matches!(e.kind(), cpal::ErrorKind::DeviceChanged | cpal::ErrorKind::RealtimeDenied | cpal::ErrorKind::Xrun) {
+        use cpal::ErrorKind;
+        let kind = e.kind();
+        if matches!(kind, ErrorKind::DeviceChanged | ErrorKind::RealtimeDenied | ErrorKind::Xrun) {
+            return;
+        }
+        if broken.output_failed(kind) {
             eprintln!("{}: {e}", tr("звук"));
-            broken.broken.store(true, Ordering::Relaxed);
+        } else if cfg!(target_os = "linux") && kind == ErrorKind::BackendError {
+            // До появления данных о задержке ALSA может будить CPAL без перерыва.
+            std::thread::sleep(Duration::from_micros(500));
         }
     };
     fn play<T: cpal::SizedSample + 'static>(
@@ -710,6 +734,28 @@ mod tests {
         fn remaining(&self) -> Option<u64> {
             None
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn backend_recovers_only_after_two_callbacks_without_another_error() {
+        use cpal::ErrorKind::{BackendError, DeviceNotAvailable};
+        let now = Now::default();
+        let failed = || now.calls.load(Ordering::Relaxed) < now.recover_at.load(Ordering::Relaxed);
+        assert!(now.output_failed(BackendError));
+        assert!(!now.output_failed(BackendError));
+        now.calls.store(1, Ordering::Relaxed);
+        assert!(failed());
+        assert!(!now.output_failed(BackendError));
+        now.calls.store(2, Ordering::Relaxed);
+        assert!(failed());
+        now.calls.store(3, Ordering::Relaxed);
+        assert!(!failed());
+        assert!(now.output_failed(BackendError));
+        assert!(now.output_failed(DeviceNotAvailable));
+        now.calls.store(6, Ordering::Relaxed);
+        assert!(!now.output_failed(BackendError));
+        assert!(failed());
     }
 
     #[test]

@@ -1141,6 +1141,20 @@ fn desktop_restores_only_the_saved_track() -> Result<()> {
     assert!(!blik_set_seek_step(player, 0) && !blik_set_seek_step(player, 31));
     assert!(blik_set_seek_step(player, 6));
     assert!(unsafe { blik_close(second) });
+    let path = system.join("state.json");
+    let mut saved: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
+    assert_eq!(saved["playing"], false);
+    for value in [serde_json::Value::Null, "false".into(), 1.into(), false.into()] {
+        if value.is_null() {
+            saved.as_object_mut().unwrap().remove("playing");
+        } else {
+            saved["playing"] = value;
+        }
+        fs::write(&path, serde_json::to_vec(&saved)?)?;
+        let restored = open(false);
+        assert_eq!(unsafe { &*restored }.state().position_ms, 12345);
+        assert!(unsafe { blik_close(restored) });
+    }
     let third = open(false);
     let player = unsafe { &mut *third };
     assert!(blik_apply(player, 0, 0, &mut state));
@@ -1176,7 +1190,19 @@ fn desktop_restores_only_the_saved_track() -> Result<()> {
     assert_eq!(player.queue(), player.list(1)?);
     assert!(blik_apply(player, 3, 0, &mut state) && state.index == 4);
     assert!(blik_apply(player, 8, 0, &mut state));
+    assert!(blik_apply(player, 10, 0, &mut state));
+    player.output_lost = true;
+    player.save()?;
+    assert!(player.state().playing);
+    let read = || -> Result<serde_json::Value> { Ok(serde_json::from_slice(&fs::read(&path)?)?) };
+    assert_eq!(read()?["playing"], false);
+    player.output_lost = false;
+    player.save()?;
+    assert_eq!(read()?["playing"], true);
+    player.output_lost = true;
     assert!(unsafe { blik_close(third) });
+    let fourth = open(false);
+    assert!(unsafe { blik_close(fourth) });
     fs::remove_dir_all(root)?;
     Ok(())
 }

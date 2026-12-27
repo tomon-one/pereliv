@@ -599,7 +599,7 @@ impl Profile {
         let state = &self.state;
         let saved = index.find(&state["path"], &state["tags"]);
         #[cfg(target_os = "linux")]
-        { self.resume = saved.is_some() && state["playing"] != false; }
+        { self.resume = saved.is_some() && state["playing"] == true; }
         let list = self.playlists.iter().enumerate()
             .find(|(i, list)| state["source"] == list.source(*i));
         let mut source = Source::Library;
