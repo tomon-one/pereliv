@@ -9,6 +9,7 @@ import android.content.IntentFilter
 import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -88,7 +89,31 @@ internal object Native {
         stem: String, jpeg: ByteArray?, copy: String?): String
     external fun readError(index: Int): String?
     external fun track(index: Int): Track
-    external fun thumbnail(path: String, embedded: Boolean, key: Long, cache: String, side: Int): ByteArray
+    // Вызов из JNI. На Android 8 и при отказе декодера остаётся путь через Rust.
+    @Suppress("unused")
+    fun scaledJpeg(bytes: ByteArray, side: Int): ByteArray? {
+        if (Build.VERSION.SDK_INT < 28) return null
+        return try {
+            val source = ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes))
+            val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                val w = info.size.width
+                val h = info.size.height
+                val longest = maxOf(w, h)
+                if (longest !in 1..8192) throw java.io.IOException()
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                if (longest > side) {
+                    fun scaled(n: Int) = maxOf(1, (n * side + longest / 2) / longest)
+                    decoder.setTargetSize(scaled(w), scaled(h))
+                }
+            }
+            try {
+                val out = java.io.ByteArrayOutputStream()
+                if (bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)) out.toByteArray() else null
+            } finally { bitmap.recycle() }
+        } catch (_: java.io.IOException) { null }
+    }
+
+    external fun thumbnail(path: String, embedded: Boolean, key: Long, cache: String, side: Int, cachedOnly: Boolean): ByteArray?
     external fun command(action: String, value: Long, target: Int, list: Int, results: IntArray? = null): State
     external fun widget(): String
     external fun currentAlbum(index:Int):String
@@ -132,6 +157,7 @@ class Playback : Service() {
         override fun sizeOf(key: Long, value: Thumbnail) = value.bitmap.allocationByteCount
     }
     private val side by lazy { thumbnailSide }
+    private val rowSide by lazy { (40 * resources.displayMetrics.density).toInt().coerceIn(1, side) }
     private val cache by lazy { File(cacheDir, "thumbs").path }
     private var currentCover: Bitmap? = null
     private val main = Handler(Looper.getMainLooper())
@@ -1351,17 +1377,22 @@ class Playback : Service() {
     fun cover(item: Track, owner: Any, large: Boolean = false, rowPixels: Int = 0, ready: (Bitmap) -> Unit): Bitmap? {
         cancelCover(owner)
         if (item.path == null) return null
-        val compact = rowPixels in 1..side/2
+        val compact = rowPixels in 1..rowSide
         if (!large) cached(item, compact)?.let { return it }
-        images.postAtTime({
+        fun load(cachedOnly: Boolean) {
             try {
-                val bitmap = (if (large) readThumbnail(item, cache, 600) else thumbnail(item, rowPixels))
-                    ?: return@postAtTime
-                main.post { if (!closed) ready(bitmap) }
+                val bitmap = if (large) readThumbnail(item, cache, 600)
+                    else thumbnail(item, rowPixels, cachedOnly)
+                if (bitmap != null) main.post { if (!closed) ready(bitmap) }
+                else if (cachedOnly && !closed) {
+                    // Сначала отдать видимые миниатюры с диска, потом уменьшать оригиналы.
+                    images.postAtTime({ load(false) }, owner, SystemClock.uptimeMillis())
+                }
             } catch (e: Exception) {
                 Log.w("Блик", "Обложка «${item.title}»", e)
             }
-        }, owner, SystemClock.uptimeMillis())
+        }
+        images.postAtTime({ load(!large) }, owner, SystemClock.uptimeMillis())
         return null
     }
 
@@ -1369,11 +1400,15 @@ class Playback : Service() {
     private fun cached(item: Track, compact: Boolean): Bitmap? =
         thumbnails.get(item.key)?.takeIf { compact || !it.compact }?.bitmap
 
-    private fun thumbnail(item: Track, rowPixels: Int = 0): Bitmap? {
-        val compact = rowPixels in 1..side/2
-        return cached(item, compact) ?: readThumbnail(item, cache, side, rowPixels)?.also {
-            thumbnails.put(item.key, Thumbnail(it, compact))
-        }
+    private fun thumbnail(item: Track, rowPixels: Int = 0, cachedOnly: Boolean = false): Bitmap? {
+        val compact = rowPixels in 1..rowSide
+        // Один размер для всех компактных строк, даже после изменения их высоты.
+        val pixels = if (compact) rowSide else side
+        cached(item, compact)?.let { return it }
+        val bitmap = readThumbnail(item, cache, pixels, rowPixels, cachedOnly)
+            ?: if (cachedOnly && compact) readThumbnail(item, cache, side, rowPixels, true) else null
+        if (bitmap != null) thumbnails.put(item.key, Thumbnail(bitmap, compact))
+        return bitmap
     }
 
     private fun update(next: State, action: Action, changed: Boolean) {
@@ -1479,9 +1514,9 @@ class Playback : Service() {
     }
 }
 
-internal fun readThumbnail(item: Track, cache: String, side: Int, rowPixels: Int = 0): Bitmap? {
+internal fun readThumbnail(item: Track, cache: String, side: Int, rowPixels: Int = 0, cachedOnly: Boolean = false): Bitmap? {
     val path = item.path ?: return null
-    val bytes = Native.thumbnail(path, item.embedded, item.key, cache, side)
+    val bytes = Native.thumbnail(path, item.embedded, item.key, cache, side, cachedOnly) ?: return null
     val options = BitmapFactory.Options()
     if (rowPixels in 1..side/2 || bytes.firstOrNull() != 0xff.toByte()) {
         options.inJustDecodeBounds = true

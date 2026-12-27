@@ -1483,7 +1483,7 @@ class Window : public QWidget {
 
     QImage thumbnail(int row, int requested) const {
         size_t size = 0;
-        auto *bytes = blik_thumbnail(session, row, cache, requested, &size);
+        auto *bytes = loadThumbnail(session, row, cache, requested, &size);
         if (!bytes) {
             qWarning("%s", pereliv_error());
             return {};
@@ -1497,7 +1497,7 @@ class Window : public QWidget {
     void loadNext() {
         if (loading >= 0) return;
         while (!pending.isEmpty()) {
-            int row = *pending.begin();
+            int row = pending.contains(current) ? current : *pending.begin();
             pending.remove(row);
             const int pos = hints.value(row, -1);
             const bool inGrid = !grid.isHidden() && grid.visualRect(tiles.locate(row)).intersects(grid.viewport()->rect());

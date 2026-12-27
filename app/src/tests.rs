@@ -1073,6 +1073,18 @@ fn folder_art_and_thumbnails_follow_the_album_without_restarting_audio() -> Resu
     let embedded = image(&first);
     let front = image(&second);
     let other = image(&third);
+    // Два файла с одним изображением переиспользуют JPEG, другой размер и картинка — нет.
+    let copies = dir.join("copies");
+    let copy = dir.join("copy.flac");
+    fs::copy(&first, &copy)?;
+    let small = library::outside(&first)?.artwork().unwrap().thumbnail(&copies, 56)?;
+    let duplicate = library::outside(&copy)?;
+    let art = duplicate.artwork().unwrap();
+    assert_eq!(art.thumbnail_with(&copies, 56, |_| panic!("duplicate resize"))?, small);
+    assert_eq!(art.thumbnail(&copies, 168)?, cover::shrink(&embedded, 168).unwrap());
+    assert_eq!(library::outside(&second)?.artwork().unwrap().thumbnail(&copies, 168)?, cover::shrink(&front, 168).unwrap());
+    fs::remove_file(copy)?;
+    fs::remove_dir_all(copies)?;
     let edit = |path: &Path, album: &str| tags::edit_tags(path, &tags::Edit {
         album: Some(album.into()), cover: Some(None), ..Default::default()
     }).unwrap();
@@ -1106,7 +1118,11 @@ fn folder_art_and_thumbnails_follow_the_album_without_restarting_audio() -> Resu
     assert_eq!(session.tracks[2].cover()?, front);
     let picture = session.tracks[1].artwork().unwrap();
     let key = picture.key();
+    assert_eq!(picture.cached_thumbnail(&cache, 168)?, None);
+    assert!(!cache.exists());
     let thumbnail = picture.thumbnail(&cache, 168)?;
+    assert_eq!(picture.cached_thumbnail(&cache, 168)?.as_ref(), Some(&thumbnail));
+    assert_eq!(picture.cached_thumbnail(&cache, 56)?, None);
     assert_eq!(thumbnail, cover::shrink(&front, 168).unwrap());
     let file = fs::read_dir(&cache)?.next().unwrap()?.path();
     let inode = fs::metadata(&file)?.ino();
@@ -1114,6 +1130,7 @@ fn folder_art_and_thumbnails_follow_the_album_without_restarting_audio() -> Resu
     assert_eq!(fs::read_dir(&cache)?.count(), 1);
     assert_eq!(fs::metadata(&file)?.ino(), inode);
     fs::write(&file, b"broken")?;
+    assert_eq!(picture.cached_thumbnail(&cache, 168)?, None);
     assert_eq!(picture.thumbnail(&cache, 168)?, thumbnail);
     assert_ne!(fs::metadata(&file)?.ino(), inode);
     let folder_art = folder.join("folder.jpg");

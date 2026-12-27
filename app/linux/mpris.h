@@ -22,21 +22,20 @@ inline QString textOf(BlikText text) {
     return QString::fromUtf8(text.data, text.len).remove(QChar::Null);
 }
 
-// Rust уже уменьшил JPEG. Для встроенных GIF и BMP берём один кадр без метаданных.
+// JPEG уменьшаем при декодировании. Для встроенных GIF и BMP берём один кадр.
 inline QImage coverFrame(const uint8_t *bytes, size_t len, int side) {
     auto raw=QByteArray::fromRawData(reinterpret_cast<const char *>(bytes),len);
     QBuffer buffer(&raw);
     buffer.open(QIODevice::ReadOnly);
     QImageReader reader(&buffer);
+    reader.setAutoTransform(true);
     const auto size=reader.size();
     if (!size.isValid() || size.width()>8192 || size.height()>8192) return {};
     if (size.width()>side || size.height()>side) reader.setScaledSize(size.scaled(side,side,Qt::KeepAspectRatio));
     return reader.read();
 }
 
-inline QByteArray coverJpeg(const uint8_t *bytes, size_t len, int side) {
-    if (len>=2 && bytes[0]==0xff && bytes[1]==0xd8)
-        return QByteArray(reinterpret_cast<const char *>(bytes),len);
+inline QByteArray encodeCover(const uint8_t *bytes, size_t len, int side) {
     const auto frame=coverFrame(bytes,len,side);
     if (frame.isNull()) return {};
     QImage rgb(frame.size(),QImage::Format_RGB32);
@@ -45,6 +44,21 @@ inline QByteArray coverJpeg(const uint8_t *bytes, size_t len, int side) {
     QBuffer jpeg;
     jpeg.open(QIODevice::WriteOnly);
     return rgb.save(&jpeg,"JPEG",90) ? jpeg.data() : QByteArray{};
+}
+
+inline uint8_t *loadThumbnail(const Blik *session, size_t row, const char *cache, int side, size_t *len) {
+    QByteArray result;
+    return blik_thumbnail(session,row,cache,side,len,[](BlikText raw,uint32_t pixels,void *context) -> BlikText {
+        auto &jpeg=*static_cast<QByteArray *>(context);
+        jpeg=encodeCover(reinterpret_cast<const uint8_t *>(raw.data),raw.len,pixels);
+        return {jpeg.constData(),size_t(jpeg.size())};
+    },&result);
+}
+
+inline QByteArray coverJpeg(const uint8_t *bytes, size_t len, int side) {
+    if (len>=2 && bytes[0]==0xff && bytes[1]==0xd8)
+        return QByteArray(reinterpret_cast<const char *>(bytes),len);
+    return encodeCover(bytes,len,side);
 }
 
 // Некоторые запускатели не экранируют «?» и «#» в имени файла.
@@ -126,7 +140,7 @@ class Mpris final : public QObject {
         if (!track.cover || artKey != track.cover_key) art.reset();
         if (track.cover && !art) {
             size_t len = 0;
-            if (auto *bytes = blik_thumbnail(session, state.index, cache, side, &len)) {
+            if (auto *bytes = loadThumbnail(session, state.index, cache, side, &len)) {
                 auto file = std::make_unique<QTemporaryFile>(QFile::decodeName(cache) + "/mpris-XXXXXX.jpg");
                 const auto jpeg=coverJpeg(bytes,len,side);
                 if (!jpeg.isEmpty() && file->open() && file->write(jpeg)==jpeg.size() && file->flush()) {

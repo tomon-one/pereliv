@@ -417,14 +417,36 @@ pub extern "system" fn Java_ru_pereliv_blik_Native_track<'a>(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ru_pereliv_blik_Native_thumbnail<'a>(
-    mut env: EnvUnowned<'a>, _: JObject<'a>, path: JString<'a>, embedded: bool,
-    key: i64, cache: JString<'a>, side: i32,
+    mut env: EnvUnowned<'a>, native: JObject<'a>, path: JString<'a>, embedded: bool,
+    key: i64, cache: JString<'a>, side: i32, cached_only: bool,
 ) -> JByteArray<'a> {
     env.with_env(|env| -> Result<_, Failure> {
         let path = path.try_to_string(env)?;
         let cache = cache.try_to_string(env)?;
         let source = Cover::reopen(Path::new(&path), embedded, key as u64)?;
-        let bytes = source.thumbnail(Path::new(&cache), side as u32)?;
+        let cache = Path::new(&cache);
+        let bytes = if cached_only {
+            let Some(bytes) = source.cached_thumbnail(cache, side as u32)? else {
+                return Ok(JByteArray::default());
+            };
+            bytes
+        } else {
+            source.thumbnail_with(cache, side as u32, |bytes| {
+                // На телефоне JPEG можно уменьшить прямо при декодировании.
+                // Не копируем в Java большие оригиналы.
+                if bytes.len() <= 4 << 20 && bytes.starts_with(&[0xff, 0xd8]) {
+                    let input = env.byte_array_from_slice(bytes).map_err(io::Error::other)?;
+                    let output = env.call_method(&native, jni_str!("scaledJpeg"), jni_sig!("([BI)[B"),
+                        &[JValue::Object(&input), JValue::Int(side)])
+                        .and_then(|v| v.l()).map_err(io::Error::other)?;
+                    if !output.is_null() {
+                        let jpeg = env.cast_local::<JByteArray>(output).map_err(io::Error::other)?;
+                        return env.convert_byte_array(jpeg).map_err(io::Error::other);
+                    }
+                }
+                pereliv_engine::cover::shrink(bytes, side as u32).map_err(io::Error::other)
+            })?
+        };
         Ok(env.byte_array_from_slice(&bytes)?)
     }).resolve::<ThrowRuntimeExAndDefault>()
 }

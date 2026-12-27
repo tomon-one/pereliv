@@ -135,7 +135,8 @@ bool blik_set_slider(Blik *, double value);
 // Текст UTF-8 заимствован до изменения сессии. Миниатюра принадлежит окну.
 bool blik_track(const Blik *, size_t row, BlikTrack *out);
 uint8_t *blik_share_image(const char *path, bool embedded, uint64_t key, const char *cache, size_t *len);
-uint8_t *blik_thumbnail(const Blik *, size_t row, const char *cache, uint32_t side, size_t *len);
+uint8_t *blik_thumbnail(const Blik *, size_t row, const char *cache, uint32_t side, size_t *len,
+                        BlikText (*scale)(BlikText, uint32_t, void *), void *context);
 bool blik_close(Blik *);
 
 const char *pereliv_error(void);

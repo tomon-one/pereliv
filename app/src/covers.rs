@@ -165,31 +165,71 @@ impl<'a> Cover<'a> {
         Ok(bytes)
     }
 
-    pub fn thumbnail(&self, cache: &Path, side: u32) -> Result<Vec<u8>> {
+    fn thumbnail_path(&self, cache: &Path, side: u32) -> Result<PathBuf> {
         if !(1..=600).contains(&side) {
             return Err(Error::other(crate::i18n::tr("Недопустимый размер миниатюры")));
         }
         // По одному файлу на источник и размер. Замена картинки перезаписывает
         // прежнюю миниатюру, даже если у альбома сотни треков.
-        let path = cache.join(format!("{:016x}.thumb", hash((self.path, side))));
+        Ok(cache.join(format!("{:016x}.thumb", hash((self.path, side)))))
+    }
+
+    fn cached(&self, path: &Path) -> Option<Vec<u8>> {
+        let mut file = OpenOptions::new().read(true)
+            .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW).open(path).ok()?;
+        let stat = file.metadata().ok()?;
+        if !stat.is_file() || !(17..=2 << 20).contains(&stat.len()) { return None; }
+        let mut header = [0; 16];
+        file.read_exact(&mut header).ok()?;
+        if header[..8] != self.key().to_le_bytes() { return None; }
+        let mut saved = vec![0; stat.len() as usize - header.len()];
+        file.read_exact(&mut saved).ok()?;
+        (header[8..] == hash(&saved).to_le_bytes()).then_some(saved)
+    }
+
+    #[cfg(any(target_os = "android", test))]
+    pub fn cached_thumbnail(&self, cache: &Path, side: u32) -> Result<Option<Vec<u8>>> {
+        Ok(self.cached(&self.thumbnail_path(cache, side)?))
+    }
+
+    pub fn thumbnail(&self, cache: &Path, side: u32) -> Result<Vec<u8>> {
+        self.thumbnail_with(cache, side, |bytes| cover::shrink(bytes, side).map_err(Error::other))
+    }
+
+    pub(super) fn thumbnail_with(&self, cache: &Path, side: u32,
+        shrink: impl FnOnce(&[u8]) -> Result<Vec<u8>>,
+    ) -> Result<Vec<u8>> {
+        let path = self.thumbnail_path(cache, side)?;
+        if let Some(saved) = self.cached(&path) { return Ok(saved); }
         let key = self.key().to_le_bytes();
-        if let Ok(mut file) = OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW).open(&path)
-            && let Ok(stat) = file.metadata() && stat.is_file() && stat.len() <= 2 << 20 {
-            let mut header = [0; 16];
-            let mut saved = Vec::new();
-            if file.read_exact(&mut header).is_ok() && header[..8] == key
-                && file.take(2 << 20).read_to_end(&mut saved).is_ok()
-                && !saved.is_empty() && header[8..] == hash(&saved).to_le_bytes() {
-                return Ok(saved);
-            }
-        }
         let bytes = self.read()?;
         // Как в 0.1.1, встроенные GIF и BMP уменьшает системный декодер.
         if self.embedded && bytes.len() <= cover::MAX_BYTES
             && (bytes.starts_with(b"GIF") || bytes.starts_with(b"BM")) {
             return Ok(bytes);
         }
-        let small = cover::shrink(&bytes, side).map_err(Error::other)?;
+        // В соседних файлах альбома часто одна и та же встроенная картинка.
+        // Держим только последнюю миниатюру, без оригинала и без привязки к тегам альбома.
+        type Recent = (u32, [u8; 32], Vec<u8>);
+        thread_local! {
+            static LAST: std::cell::RefCell<Option<Recent>> = const { std::cell::RefCell::new(None) };
+        }
+        let small = if self.embedded {
+            use sha2::{Digest, Sha256};
+            let digest: [u8; 32] = Sha256::digest(&bytes).into();
+            let hit = LAST.with_borrow(|last| last.as_ref()
+                .filter(|(size, id, _)| *size == side && *id == digest)
+                .map(|(_, _, jpeg)| jpeg.clone()));
+            if let Some(jpeg) = hit {
+                jpeg
+            } else {
+                let jpeg = shrink(&bytes)?;
+                LAST.set((jpeg.len() <= 128 * 1024).then(|| (side, digest, jpeg.clone())));
+                jpeg
+            }
+        } else {
+            shrink(&bytes)?
+        };
         if !self.stamp.matches(self.path) {
             return Err(Error::other(crate::i18n::tr("Обложка изменилась во время чтения")));
         }

@@ -854,13 +854,21 @@ extern "C" fn blik_track(session: &Session, row: usize, out: &mut Row) -> bool {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn blik_thumbnail(
     session: &Session, row: usize, cache: *const c_char, side: u32, len: &mut usize,
+    scale: extern "C" fn(Text, u32, *mut c_void) -> Text, context: *mut c_void,
 ) -> *mut u8 {
     *len = 0;
     attempt(|| {
         let cache = unsafe { path_from(cache) }.ok_or_else(|| Error::other(crate::i18n::tr("Не задана папка кэша")))?;
         let cover = session.tracks.get(row).and_then(|t| t.artwork())
             .ok_or_else(|| Error::other(crate::i18n::tr("Нет обложки")))?;
-        cover.thumbnail(cache, side)
+        cover.thumbnail_with(cache, side, |bytes| {
+            if bytes.starts_with(&[0xff, 0xd8]) {
+                // Qt владеет результатом до возврата из blik_thumbnail.
+                let scaled = scale(Text::new(bytes), side, context);
+                if scaled.len != 0 { return Ok(unsafe { scaled.bytes()? }.to_vec()); }
+            }
+            pereliv_engine::cover::shrink(bytes, side).map_err(Error::other)
+        })
     }).map_or(null_mut(), |bytes| unsafe { give_bytes(bytes, len) })
 }
 
