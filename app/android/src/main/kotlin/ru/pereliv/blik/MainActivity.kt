@@ -2500,17 +2500,17 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         }
         box.addView(level)
         val levelHint=box.settingHint(ui(R.string.p_normalization_hint))
+        // Затемняем элементы переключателя по отдельности, без слоя на всю ширину.
+        level.forceHasOverlappingRendering(false)
         var active=if (direct.isChecked) 0f else 1f
         fun drawEffects(amount:Float) {
             active=amount
             val opacity=.55f+.45f*amount
             title.alpha=opacity
-            blend.alpha=opacity
+            blend.transition(blendStep*amount,opacity)
             level.alpha=opacity
             hint.alpha=.74f*opacity
             levelHint.alpha=.74f*opacity
-            val position=blendStep*amount
-            blend.thumbPosition=position.takeUnless { it==blend.progress.toFloat() }
         }
         slide.addUpdateListener { drawEffects(it.animatedValue as Float) }
         fun updateControls(animate:Boolean) {

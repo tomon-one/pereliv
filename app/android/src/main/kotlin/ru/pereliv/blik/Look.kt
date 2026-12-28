@@ -407,8 +407,13 @@ internal fun LinearLayout.settingHint(value:String):TextView = TextView(context)
 // Сохраняем обработку жестов, клавиш и TalkBack системного SeekBar.
 internal class SettingSlider(context:Context, withIcon:Boolean=true):SeekBar(context,null,0) {
     // Во время перехода рисуем между делениями, не меняя значение SeekBar.
-    var thumbPosition:Float?=null
-        set(value) { field=value; invalidate() }
+    private var thumbPosition:Float?=null
+    private var opacity=1f
+    fun transition(position:Float, opacity:Float) {
+        thumbPosition=position.takeUnless { it==progress.toFloat() }
+        this.opacity=opacity
+        invalidate()
+    }
     private val dp=resources.displayMetrics.density
     private val brush=Paint(Paint.ANTI_ALIAS_FLAG)
     private var line=intArrayOf(Color.WHITE,Color.WHITE)
@@ -433,18 +438,24 @@ internal class SettingSlider(context:Context, withIcon:Boolean=true):SeekBar(con
         val end=width-paddingRight.toFloat()
         if (end<=x) return
         val y=height*.5f
-        val at=x+(end-x)*(thumbPosition ?: progress.toFloat())/max.coerceAtLeast(1)
+        val at=kotlin.math.round(x+(end-x)*(thumbPosition ?: progress.toFloat())/max.coerceAtLeast(1))
         val fill=brush.shader ?: android.graphics.LinearGradient(x,y,end,y,line,null,android.graphics.Shader.TileMode.CLAMP)
         brush.shader=null
-        brush.color=ink and 0xffffff or 0x23000000
+        brush.color=ink and 0xffffff or ((0x23*opacity).toInt() shl 24)
         val r=2*dp
-        canvas.drawRoundRect(x,y-r,end,y+r,r,r,brush)
+        val radius=(if (isPressed) 8 else 7)*dp
+        // Чтобы дорожка не просвечивала сквозь ручку, заводим концы только под её край.
+        val gap=if (opacity<1f) radius-dp else 0f
+        val start=if (gap>0) at+gap else x
+        if (start<end) canvas.drawRoundRect(start,y-r,end,y+r,r,r,brush)
         if (isPressed || isFocused) canvas.drawCircle(at,y,12*dp,brush)
         brush.color=ink
         brush.shader=fill
-        canvas.drawRoundRect(x,y-r,at,y+r,r,r,brush)
+        // Цветная часть сама уходит в ноль. Меняем прозрачность только у дорожки и ручки.
+        if (at-gap>x) canvas.drawRoundRect(x,y-r,at-gap,y+r,r,r,brush)
         brush.shader=null
-        canvas.drawCircle(at,y,(if (isPressed) 8 else 7)*dp,brush)
+        brush.alpha=(Color.alpha(ink)*opacity).toInt()
+        canvas.drawCircle(at,y,radius,brush)
         brush.shader=fill
     }
 }
@@ -745,6 +756,12 @@ internal class Look(context: Context, val data: JSONObject, previous: Look?) {
         val off=intArrayOf()
         val edge=(3*dp).toInt()
         val gap=(8*dp).toInt()
+        view.background=GradientDrawable().apply {
+            cornerRadius=8*dp
+            setColor(ColorStateList(arrayOf(intArrayOf(android.R.attr.state_pressed),
+                intArrayOf(android.R.attr.state_focused),intArrayOf(android.R.attr.state_hovered),off),
+                intArrayOf(divider,selected,divider,Color.TRANSPARENT)))
+        }
         view.setPadding(0,gap,0,gap)
         view.showText=false
         view.switchMinWidth=(40*dp).toInt()
