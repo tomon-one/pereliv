@@ -2465,14 +2465,14 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
                     private var touching=false
                     override fun onProgressChanged(bar: SeekBar, n: Int, user: Boolean) {
                         if (limit==12 && user) {
-                            slide.cancel()
                             blendStep=n
+                            if (slide.isStarted) slide.end()
                         }
                         display(n)
                         if (user && !touching) save?.invoke()
                     }
                     override fun onStartTrackingTouch(bar: SeekBar) {
-                        if (limit==12) slide.cancel()
+                        if (limit==12 && slide.isStarted) slide.end()
                         touching=true
                     }
                     override fun onStopTrackingTouch(bar: SeekBar) { touching=false; save?.invoke() }
@@ -2500,30 +2500,32 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         }
         box.addView(level)
         val levelHint=box.settingHint(ui(R.string.p_normalization_hint))
-        slide.addUpdateListener { blend.progress=it.animatedValue as Int }
+        var active=if (direct.isChecked) 0f else 1f
+        fun drawEffects(amount:Float) {
+            active=amount
+            val opacity=.55f+.45f*amount
+            title.alpha=opacity
+            blend.alpha=opacity
+            level.alpha=opacity
+            hint.alpha=.74f*opacity
+            levelHint.alpha=.74f*opacity
+            val position=blendStep*amount
+            blend.thumbPosition=position.takeUnless { it==blend.progress.toFloat() }
+        }
+        slide.addUpdateListener { drawEffects(it.animatedValue as Float) }
         fun updateControls(animate:Boolean) {
             val locked=direct.isChecked
-            fun dim(view:View, normal:Float=1f) {
-                val opacity=if (locked) normal*.55f else normal
-                view.animate().cancel()
-                if (animate) view.animate().alpha(opacity).setDuration(150).start()
-                else view.alpha=opacity
-            }
+            slide.cancel()
             blend.isEnabled=!locked
+            blend.progress=if (locked) 0 else blendStep
             level.isEnabled=!locked
             level.isChecked=normalize && !locked
             if (!animate) level.jumpDrawablesToCurrentState()
-            dim(title)
-            dim(blend)
-            dim(hint,.74f)
-            dim(level)
-            dim(levelHint,.74f)
-            val target=if (locked) 0 else blendStep
-            slide.cancel()
-            if (animate && target!=blend.progress) {
-                slide.setIntValues(blend.progress,target)
+            val target=if (locked) 0f else 1f
+            if (animate && target!=active) {
+                slide.setFloatValues(active,target)
                 slide.start()
-            } else blend.progress=target
+            } else drawEffects(target)
         }
         updateControls(false)
         save={

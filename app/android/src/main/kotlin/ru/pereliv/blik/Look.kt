@@ -406,6 +406,9 @@ internal fun LinearLayout.settingHint(value:String):TextView = TextView(context)
 
 // Сохраняем обработку жестов, клавиш и TalkBack системного SeekBar.
 internal class SettingSlider(context:Context, withIcon:Boolean=true):SeekBar(context,null,0) {
+    // Во время перехода рисуем между делениями, не меняя значение SeekBar.
+    var thumbPosition:Float?=null
+        set(value) { field=value; invalidate() }
     private val dp=resources.displayMetrics.density
     private val brush=Paint(Paint.ANTI_ALIAS_FLAG)
     private var line=intArrayOf(Color.WHITE,Color.WHITE)
@@ -430,7 +433,7 @@ internal class SettingSlider(context:Context, withIcon:Boolean=true):SeekBar(con
         val end=width-paddingRight.toFloat()
         if (end<=x) return
         val y=height*.5f
-        val at=x+(end-x)*progress/max.coerceAtLeast(1)
+        val at=x+(end-x)*(thumbPosition ?: progress.toFloat())/max.coerceAtLeast(1)
         val fill=brush.shader ?: android.graphics.LinearGradient(x,y,end,y,line,null,android.graphics.Shader.TileMode.CLAMP)
         brush.shader=null
         brush.color=ink and 0xffffff or 0x23000000
