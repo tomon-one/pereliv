@@ -2166,6 +2166,38 @@ class Window : public QWidget {
         present(dialog);
     }
 
+    void directEffect(QAbstractButton *direct, QWidget *control, bool on, QWidget *row=nullptr) {
+        // У отдельного диалога уже есть эффект появления. Qt не совмещает его с вложенным.
+        auto *fade=row ? new QGraphicsOpacityEffect(row) : nullptr;
+        if (row) row->setGraphicsEffect(fade);
+        auto *blend=dynamic_cast<Slider *>(control);
+        auto *item=row ? row : control;
+        auto display=[fade,blend](double active){
+            if (fade) {
+                fade->setEnabled(active<1.);
+                fade->setOpacity(.55+.45*active);
+            }
+            if (blend) { blend->strength=active; blend->update(); }
+        };
+        display(on ? 0. : 1.);
+        item->setDisabled(on);
+        if (!direct) return;
+        connect(direct,&QAbstractButton::toggled,item,&QWidget::setDisabled);
+        if (!fade && !blend) return;
+        auto *move=new QVariantAnimation(item);
+        move->setDuration(150);
+        move->setEasingCurve(QEasingCurve::OutCubic);
+        connect(move,&QVariantAnimation::valueChanged,item,[display](QVariant t){ display(t.toDouble()); });
+        connect(direct,&QAbstractButton::toggled,item,[this,move,display](bool lock){
+            const double start=move->state()==QAbstractAnimation::Running ? move->currentValue().toDouble() : double(lock);
+            move->stop();
+            if (!motion) return display(lock ? 0. : 1.);
+            move->setStartValue(start);
+            move->setEndValue(lock ? 0. : 1.);
+            move->start();
+        });
+    }
+
     void soundDialog(BlikSound settings) {
         auto *dialog = new Sheet(this);
         dialog->setAttribute(Qt::WA_DeleteOnClose);
@@ -2183,9 +2215,11 @@ class Window : public QWidget {
             label->setWordWrap(true);
             box->addWidget(label);
         };
+        auto *direct = new QCheckBox(QStringLiteral("Bit-perfect"));
+        direct->setChecked(settings.direct);
         auto seconds = [&](QString title, QString hint, uint32_t ms, int maximum) {
             auto *label = new QLabel;
-            auto *bar = new QSlider(Qt::Horizontal);
+            auto *bar = new Slider;
             bar->setRange(0, maximum + (ms % 1000 != 0));
             bar->setPageStep(1);
             bar->setAccessibleName(title);
@@ -2195,26 +2229,28 @@ class Window : public QWidget {
                 auto text = QString::number(value(n, ms) / 1000.).replace('.', ',');
                 label->setText(title + " · " + (n ? text + uiText(" с") : QString(uiText("выкл."))));
             };
-            display(bar->value());
+            display(maximum==12 && settings.direct ? 0 : bar->value());
             connect(bar, &QSlider::valueChanged, label, display);
+            if (maximum==12) connect(direct,&QAbstractButton::toggled,label,[bar,display](bool on){ display(on ? 0 : bar->value()); });
             box->addWidget(label);
             box->addWidget(bar);
             description(hint);
             box->addSpacing(8);
             return bar;
         };
-        auto *direct = new QCheckBox(QStringLiteral("Bit-perfect"));
-        direct->setChecked(settings.direct);
         box->addWidget(direct);
-        description(uiText("Без нормализации и плавных переходов. Для точной передачи нужны 100% громкости плеера и одинаковая частота трека и выхода."));
+        description(uiText("Отключает перелив и нормализацию. Для точной передачи нужна громкость плеера 100%. Если трек записан на 44,1 кГц, устройство тоже должно работать на 44,1 кГц. При 48 кГц звук будет пересчитан."));
         auto *blend = seconds(uiText("Перелив треков"), uiText("Конец трека звучит вместе с началом следующего"), settings.blendMs, 12);
         auto *back = seconds(uiText("Кнопка «Назад»"), uiText("После этого времени кнопка вернёт к началу трека"), settings.backMs, 10);
         auto *level = new QCheckBox(uiText("Нормализация громкости"));
-        level->setChecked(settings.leveling);
-        blend->setDisabled(settings.direct);
-        level->setDisabled(settings.direct);
-        connect(direct,&QAbstractButton::toggled,blend,&QWidget::setDisabled);
-        connect(direct,&QAbstractButton::toggled,level,&QWidget::setDisabled);
+        level->setChecked(!settings.direct && settings.leveling);
+        level->setProperty("preferred",settings.leveling);
+        connect(level,&QAbstractButton::clicked,level,[level](bool on){ level->setProperty("preferred",on); });
+        connect(direct,&QAbstractButton::toggled,level,[level](bool on){
+            level->setChecked(!on && level->property("preferred").toBool());
+        });
+        directEffect(direct,blend,settings.direct);
+        directEffect(direct,level,settings.direct);
         box->addWidget(level);
         description(uiText("Тихие и громкие треки звучат примерно на одном уровне"));
         box->addSpacing(8);
@@ -2229,7 +2265,7 @@ class Window : public QWidget {
         connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
         connect(buttons, &QDialogButtonBox::accepted, dialog, [=] {
             const BlikSound next{value(blend->value(), settings.blendMs), value(back->value(), settings.backMs),
-                                 level->isChecked(), write->isChecked(), direct->isChecked()};
+                                 level->property("preferred").toBool(), write->isChecked(), direct->isChecked()};
             saveSound(next);
             dialog->accept();
         });

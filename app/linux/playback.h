@@ -9,6 +9,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QSlider>
+#include <QStyleOptionSlider>
 #include <QScrollBar>
 #include <QBasicTimer>
 #include <QTimer>
@@ -720,6 +721,15 @@ public:
 // Таймер принадлежит только полосе. Позиция и доступность остаются у QSlider.
 // Позиция задаётся по точке нажатия. При отключённом tracking значение меняется на отпускании.
 class Slider final : public QSlider {
+    void initStyleOption(QStyleOptionSlider *option) const override {
+        QSlider::initStyleOption(option);
+        // Qt может записать sliderPosition в value при блокировке. Двигаем только рисунок.
+        if (strength<1. && maximum()>minimum()) {
+            option->minimum=0;
+            option->maximum=1000;
+            option->sliderPosition=option->sliderValue=qRound(1000*strength*(sliderPosition()-minimum())/(maximum()-minimum()));
+        }
+    }
     void point(QMouseEvent *e) {
         const int half=objectName()=="sampleLine" ? 0 : 7;
         setSliderPosition(QStyle::sliderValueFromPosition(minimum(),maximum(),qRound(e->position().x())-half,
@@ -738,6 +748,7 @@ class Slider final : public QSlider {
         }
     }
 public:
+    double strength=1.;
     Slider() : QSlider(Qt::Horizontal) {}
 };
 

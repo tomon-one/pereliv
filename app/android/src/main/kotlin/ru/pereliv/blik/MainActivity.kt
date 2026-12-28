@@ -2443,7 +2443,10 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
             n == step(old) -> old
             else -> (n - 1) * 1000
         }
-        fun seconds(title: String, description: String, ms: Int, limit: Int): SeekBar {
+        var blendStep=step(data[0])
+        var normalize=data[2]!=0
+        val slide=android.animation.ValueAnimator().apply { duration=150 }
+        fun seconds(title: String, description: String, ms: Int, limit: Int): Triple<TextView,SettingSlider,TextView> {
             val label = TextView(this).apply {
                 textSize=14f
                 settingIcon(if (limit==12) R.drawable.panel_bars else R.drawable.panel_skip_previous)
@@ -2461,17 +2464,23 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     private var touching=false
                     override fun onProgressChanged(bar: SeekBar, n: Int, user: Boolean) {
+                        if (limit==12 && user) {
+                            slide.cancel()
+                            blendStep=n
+                        }
                         display(n)
                         if (user && !touching) save?.invoke()
                     }
-                    override fun onStartTrackingTouch(bar: SeekBar) { touching=true }
+                    override fun onStartTrackingTouch(bar: SeekBar) {
+                        if (limit==12) slide.cancel()
+                        touching=true
+                    }
                     override fun onStopTrackingTouch(bar: SeekBar) { touching=false; save?.invoke() }
                 })
             }
             box.addView(label)
             box.addView(bar, -1, 48.dp)
-            box.settingHint(description)
-            return bar
+            return Triple(label,bar,box.settingHint(description))
         }
         val direct = android.widget.Switch(this).apply {
             settingIcon(R.drawable.panel_album)
@@ -2481,28 +2490,55 @@ open class MainActivity : Activity(), ServiceConnection, Playback.Listener {
         }
         box.addView(direct)
         box.settingHint(ui(R.string.direct_pcm_hint))
-        val blend = seconds(ui(R.string.p_crossfade), ui(R.string.p_crossfade_hint), data[0], 12)
-        val back = seconds(ui(R.string.p_previous_button), ui(R.string.p_previous_hint), data[1], 10)
+        val (title,blend,hint) = seconds(ui(R.string.p_crossfade), ui(R.string.p_crossfade_hint), data[0], 12)
+        val (_,back) = seconds(ui(R.string.p_previous_button), ui(R.string.p_previous_hint), data[1], 10)
         val level = android.widget.Switch(this).apply {
             settingIcon(R.drawable.panel_levels)
             text = ui(R.string.p_loudness_normalization)
-            isChecked = data[2] != 0
+            isChecked = normalize && !direct.isChecked
             minHeight = 48.dp
         }
         box.addView(level)
-        box.settingHint(ui(R.string.p_normalization_hint))
-        fun updateControls() {
-            blend.isEnabled = !direct.isChecked
-            level.isEnabled = !direct.isChecked
-            blend.alpha = if (direct.isChecked) 0.45f else 1f
-            level.alpha = blend.alpha
+        val levelHint=box.settingHint(ui(R.string.p_normalization_hint))
+        slide.addUpdateListener { blend.progress=it.animatedValue as Int }
+        fun updateControls(animate:Boolean) {
+            val locked=direct.isChecked
+            fun dim(view:View, normal:Float=1f) {
+                val opacity=if (locked) normal*.55f else normal
+                view.animate().cancel()
+                if (animate) view.animate().alpha(opacity).setDuration(150).start()
+                else view.alpha=opacity
+            }
+            blend.isEnabled=!locked
+            level.isEnabled=!locked
+            level.isChecked=normalize && !locked
+            if (!animate) level.jumpDrawablesToCurrentState()
+            dim(title)
+            dim(blend)
+            dim(hint,.74f)
+            dim(level)
+            dim(levelHint,.74f)
+            val target=if (locked) 0 else blendStep
+            slide.cancel()
+            if (animate && target!=blend.progress) {
+                slide.setIntValues(blend.progress,target)
+                slide.start()
+            } else blend.progress=target
         }
-        updateControls()
-        direct.setOnClickListener { updateControls(); save?.invoke() }
+        updateControls(false)
         save={
-            if (service===player) player.setSound(value(blend.progress,data[0]),value(back.progress,data[1]),level.isChecked,direct.isChecked)
+            if (service===player) player.setSound(value(blendStep,data[0]),value(back.progress,data[1]),normalize,direct.isChecked)
         }
-        level.setOnClickListener { save() }
+        direct.setOnCheckedChangeListener { _,_ ->
+            updateControls(look?.motion==true)
+            save()
+        }
+        level.setOnCheckedChangeListener { _,on ->
+            if (level.isEnabled && normalize!=on) {
+                normalize=on
+                save()
+            }
+        }
         look?.apply(box)
     }
 

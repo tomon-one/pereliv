@@ -223,7 +223,7 @@ class Preferences final : public QWidget {
             #option {color:%3}
             #rule {background:%2;margin:0 10px}
             #settingRow {margin:3px 0;border-radius:8px}
-            #settingRow:hover {background:%2}
+            #settingRow:enabled:hover {background:%2}
             #rowTitle {font-weight:500}
             #action:disabled {color:%3}
             #danger {color:%6;font-weight:500}
@@ -755,14 +755,23 @@ class Preferences final : public QWidget {
         row("volume",uiText("Аудиовыход"),uiText("Только для текущего потока плеера"),output);
         auto *direct=toggle(audio.direct,[this](bool on){ audio.direct=on; w.saveSound(audio); });
         auto *blend=scale(0,12,qRound(audio.blendMs/1000.),uiText(" с"),[this](int n){ audio.blendMs=n*1000; w.saveSound(audio); });
-        auto *level=toggle(audio.leveling,[this](bool on){ audio.leveling=on; w.saveSound(audio); });
-        for (auto *control : {blend,static_cast<QWidget *>(level)}) {
-            control->setDisabled(audio.direct);
-            connect(direct,&QAbstractButton::toggled,control,&QWidget::setDisabled);
+        auto *level=toggle(!audio.direct && audio.leveling,[this](bool on){ audio.leveling=on; w.saveSound(audio); });
+        // Поиск может убрать любую из трёх строк.
+        if (!row("album",QStringLiteral("Bit-perfect"),uiText("Отключает перелив и нормализацию. Для точной передачи нужна громкость плеера 100%. Если трек записан на 44,1 кГц, устройство тоже должно работать на 44,1 кГц. При 48 кГц звук будет пересчитан."),direct)) direct=nullptr;
+        if (auto *desc=row("animation",uiText("Перелив треков"),uiText("Конец трека звучит вместе с началом следующего"),blend)) {
+            auto *bar=blend->findChild<QSlider *>();
+            auto *text=blend->findChild<QLabel *>();
+            w.directEffect(direct,bar,audio.direct,desc->parentWidget());
+            if (audio.direct) text->setText(uiText("выкл."));
+            if (direct) connect(direct,&QAbstractButton::toggled,bar,[text,bar](bool on){
+                const int seconds=on ? 0 : bar->value();
+                text->setText(seconds ? QString::number(seconds)+uiText(" с") : uiText("выкл."));
+            });
         }
-        row("album",QStringLiteral("Bit-perfect"),uiText("Без нормализации и плавных переходов. Для точной передачи нужны 100% громкости плеера и одинаковая частота трека и выхода."),direct);
-        row("animation",uiText("Перелив треков"),uiText("Конец трека звучит вместе с началом следующего"),blend);
-        row("levels",uiText("Нормализация громкости"),uiText("Тихие и громкие треки звучат примерно на одном уровне"),level);
+        if (auto *desc=row("levels",uiText("Нормализация громкости"),uiText("Тихие и громкие треки звучат примерно на одном уровне"),level)) {
+            w.directEffect(direct,level,audio.direct,desc->parentWidget());
+            if (direct) connect(direct,&QAbstractButton::toggled,level,[this,level](bool on){ level->setChecked(!on && audio.leveling); });
+        }
         const QList<int> minutes{0,1,5,15,30,45,60,90,120};
         QStringList labels;
         for (int n:minutes) labels << (n ? QString(uiText("%1 мин")).arg(n) : uiText("выкл."));
