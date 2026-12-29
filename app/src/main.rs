@@ -3,6 +3,7 @@ use gpui::{
     prelude::*, px, relative, rgb, size, uniform_list,
 };
 use pereliv_session::{Command, Session, State, Track};
+use std::collections::{HashMap, HashSet};
 use std::io::{Error, Result};
 use std::ops::Range;
 use std::path::PathBuf;
@@ -16,10 +17,11 @@ struct Tile {
 }
 
 impl Tile {
-    fn read(track: &Track) -> Self {
-        let cover = track.artwork().and_then(|_| Self::picture(track).map_err(|e| {
-            eprintln!("{}: {e}", track.title);
-        }).ok());
+    fn read(track: &Track, albums: &mut HashMap<u64, Option<Arc<RenderImage>>>) -> Self {
+        let cover = track.artwork().and_then(|art| {
+            let load = || Self::picture(track).inspect_err(|e| eprintln!("{}: {e}", track.title)).ok();
+            if art.embedded { load() } else { albums.entry(art.key()).or_insert_with(load).clone() }
+        });
         Self { title: track.title.clone().into(), artist: track.artist.clone().into(), cover }
     }
 
@@ -49,6 +51,7 @@ fn run_player(
     let mut previous = None;
     let mut command = Command::Poll;
     let mut loaded = 0;
+    let mut albums = HashMap::new();
     loop {
         let state = session.apply(command)?;
         if previous != Some(state) {
@@ -59,8 +62,9 @@ fn run_player(
         }
         command = if loaded < session.tracks().len() {
             let tiles = session.tracks()[loaded..].iter().take(6)
-                .map(Tile::read).collect::<Vec<_>>();
+                .map(|track| Tile::read(track, &mut albums)).collect::<Vec<_>>();
             loaded += tiles.len();
+            if loaded == session.tracks().len() { albums = HashMap::new(); }
             if updates.send_blocking(Update::Tiles(tiles)).is_err() {
                 break;
             }
@@ -180,14 +184,19 @@ impl Render for Library {
             .child(div().p_3().text_lg().child(format!("Библиотека · {}", self.tiles.len())))
             .when_some(self.error.clone(), |root, message| root.child(div().p_3().child(message)))
             .child(uniform_list("grid", rows, cx.processor(move |view, range: Range<usize>, window, cx| {
-                // GPUI сохранит обложки, которые снова попадут в текущий кадр.
                 let visible = range.start * columns..(range.end * columns).min(view.tiles.len());
-                for i in view.visible.clone().filter(|i| !visible.contains(i)) {
-                    if let Some(cover) = &view.tiles[i].cover && let Err(error) = window.drop_image(cover.clone()) {
-                        eprintln!("Не удалось освободить текстуру: {error}");
+                if view.visible != visible {
+                    // Общую текстуру освобождаем один раз, когда ушла последняя плитка альбома.
+                    let mut images = visible.clone().filter_map(|i| view.tiles[i].cover.as_ref().map(|c| c.id))
+                        .collect::<HashSet<_>>();
+                    for i in view.visible.clone().filter(|i| !visible.contains(i)) {
+                        if let Some(cover) = &view.tiles[i].cover && images.insert(cover.id)
+                            && let Err(error) = window.drop_image(cover.clone()) {
+                            eprintln!("Не удалось освободить текстуру: {error}");
+                        }
                     }
+                    view.visible = visible;
                 }
-                view.visible = visible;
                 range.map(|row| {
                     let start = row * columns;
                     let end = (start + columns).min(view.tiles.len());
@@ -209,7 +218,7 @@ fn main() {
             app_id: Some("ru.pereliv.blik".into()),
             ..Default::default()
         }, move |window, cx| {
-            window.set_window_title("Перелив · Блик");
+            window.set_window_title("Перелив · Луч");
             cx.new(|cx| Library::open(folder, cx))
         }).detach_and_log_err(cx);
     });

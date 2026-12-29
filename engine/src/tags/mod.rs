@@ -2,7 +2,7 @@
 //! FLAC и ZVELL — комментарии и PICTURE, mp3 — `id3.rs`, m4a — `mp4.rs`, Ogg — `ogg.rs`, WAV/AIFF — блок ID3 (`riff.rs`). CAF — только чтение.
 //! Своими руками, не lofty: он переставлял поля FLAC (два ARTIST) и переделывал тег mp3 целиком (ID3v2.3 → 2.4, кадр TIPL).
 //! Пишется во временную копию рядом; копия проверяется (звук совпадает до отсчёта, записанное читается назад) и подменяет оригинал.
-//! Сбой на любом шаге оставляет оригинал нетронутым.
+//! До замены оригинал не трогаем. Сбой синхронизации после замены сообщаем отдельно.
 
 use crate::i18n::tr;
 use std::fs::{self, File};
@@ -22,7 +22,7 @@ mod mp4;
 mod ogg;
 mod riff;
 
-pub(crate) use riff::wav_info;
+pub(crate) use riff::riff_info;
 
 const KEY: &str = "REPLAYGAIN_TRACK_GAIN";
 
@@ -96,6 +96,7 @@ pub enum TagError {
     ReadOnly,
     Busy,
     Failed(String),
+    Replaced(std::io::Error),
 }
 
 impl std::fmt::Display for TagError {
@@ -104,6 +105,7 @@ impl std::fmt::Display for TagError {
             TagError::Unsupported => f.write_str(tr("в такой файл теги не пишутся")),
             TagError::ReadOnly => f.write_str(tr("файл защищён от записи")),
             TagError::Busy => f.write_str(tr("файл только что менялся — запись позже")),
+            TagError::Replaced(e) => write!(f, "{}: {e}", tr("файл заменён, но сохранение на диск не подтверждено")),
             TagError::Failed(e) => write!(f, "{}: {e}", tr("теги не записались (файл не тронут)")),
         }
     }
@@ -294,16 +296,16 @@ fn write(
         if let Some(folder) = path.parent() {
             // Каталог не умеет fsync (EINVAL, EOPNOTSUPP у иных ФС) — не беда; отказ тома (EIO) — сказать
             match File::open(folder).and_then(|f| f.sync_all()) {
-                Err(e) if !matches!(e.raw_os_error(), Some(22 | 95)) => return Err(failed(e)),
+                Err(e) if !matches!(e.raw_os_error(), Some(22 | 95)) => return Err(TagError::Replaced(e)),
                 _ => {}
             }
         }
         // vfat (флешка) пишет каталог и таблицу размещения отложенно: без fsync по новому имени
         // вынутая в течение минуты флешка оставляла запись каталога на освобождённых кластерах
-        File::open(path).and_then(|f| f.sync_all()).map_err(failed)?;
-        copy.metadata().map_err(failed)
+        File::open(path).and_then(|f| f.sync_all()).map_err(TagError::Replaced)?;
+        copy.metadata().map_err(TagError::Replaced)
     })();
-    if result.is_err() {
+    if result.is_err() && !matches!(result, Err(TagError::Replaced(_))) {
         let _ = fs::remove_file(&temp);
     }
     result
@@ -493,7 +495,9 @@ fn write_wavpack(path: &Path, temp: &Path, edit: &Edit) -> Result<(), TagError> 
             data.extend_from_slice(b"cover.jpg\0");
             data.extend_from_slice(jpeg);
         }
-        if !tag.set(c"Cover Art (Front)", &data, true) { return Err(error()); }
+        if data.is_empty() {
+            if !tag.remove_pictures() { return Err(error()); }
+        } else if !tag.set(c"Cover Art (Front)", &data, true) { return Err(error()); }
     }
     if tag.save() { Ok(()) } else { Err(error()) }
 }

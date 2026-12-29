@@ -258,10 +258,121 @@ def blik_cover(height):
     circle(d, 265, 289, 3, '#121727')
     place(image, record, 929, height/2, 12, 16)
 
+    return finish_cover(image, height, 'Блик', '0.2.0')
+
+
+def walnut(height):
+    rng = random.Random('Луч')
+    size = coords(1280, height)
+    wood = Image.new('L', coords(1320, height+100), 128)
+    # Волокна разной длины следуют общему изгибу шпона.
+    for w, h, weight in [(6, 48, .65), (12, 210, .35), (24, 680, .24), (230, 1200, .15)]:
+        grain = Image.frombytes('L', (w, h), rng.randbytes(w*h))
+        wood = Image.blend(wood, grain.resize(wood.size, Image.Resampling.BICUBIC), weight)
+
+    def sample(x, y):
+        u, v = x/SCALE, y/SCALE
+        bend = 12*math.sin(u/220 + v/95) + 3*math.sin(u/79 - v/63)
+        curl = 32*math.exp(-((u-385)/215)**2 - ((v-455)/85)**2)
+        return coords(u+20, v+20+.026*u+bend+curl)
+
+    mesh = []
+    step = 32*SCALE
+    for y in range(0, size[1], step):
+        for x in range(0, size[0], step):
+            quad = sample(x,y) + sample(x,y+step) + sample(x+step,y+step) + sample(x+step,y)
+            mesh.append(((x, y, x+step, y+step), quad))
+    wood = wood.transform(size, Image.Transform.MESH, mesh, Image.Resampling.BICUBIC)
+    image = Image.merge('RGB', [wood.point(lambda v: base + v*gain)
+                                for base, gain in [(41,.68), (22,.42), (23,.26)]])
+    light = Image.radial_gradient('L').resize(coords(2000, 1490))
+    shade = light.crop(coords(140, 540, 1420, 540+height))
+    image.paste('#140f19', (0, 0), shade.point(lambda v: v*.85))
+    return image
+
+
+def luch_cover(height):
+    image = walnut(height)
+    scope = Image.new('RGBA', coords(626, 434))
+    d = ImageDraw.Draw(scope)
+
+    def panel(x, y, w, h, r, color):
+        d.rounded_rectangle(coords(x, y, x+w, y+h), r*SCALE, color)
+
+    def label(x, y, text, size=12, color=INK):
+        d.text(coords(x, y), text, font=font(BOLD, size), anchor='mm', fill=color)
+
+    # Корпус и утопленная рамка трубки.
+    for inset, color in [(0, '#11172b'), (3, '#70788f'), (7, '#c2c9d5'),
+                         (10, '#f4ebdc'), (13, '#dcd7ca')]:
+        panel(inset, inset, 626-2*inset, 434-2*inset, 28-inset, color)
+    for x in (26, 600):
+        for y in (26, 408):
+            circle(d, x, y, 5, '#a7a69f')
+            d.line(coords(x-3, y+1, x+3, y-1), '#636571', SCALE)
+    for i, color in [(0,'#fff6e8'), (2,'#90929a'), (5,'#272e42'),
+                     (13,'#414858'), (17,'#12182a'), (21,'#0d2130')]:
+        panel(32+i, 45+i, 416-2*i, 344-2*i, 50-i, color)
+
+    # Сетка, деления и след луча на люминофоре.
+    screen = Image.new('L', scope.size)
+    ImageDraw.Draw(screen).ellipse(coords(54, 68, 426, 366), 160)
+    scope.paste('#175259', (0, 0), screen.filter(ImageFilter.GaussianBlur(34*SCALE)))
+    for i in range(-5, 6):
+        x = 240 + 34*i
+        d.line(coords(x, 81, x, 353), '#408286' if i == 0 else '#27525f', SCALE)
+    for i in range(-4, 5):
+        y = 217 + 34*i
+        d.line(coords(70, y, 410, y), '#408286' if i == 0 else '#27525f', SCALE)
+    for i in range(-25, 26):
+        v = i*6.8
+        d.line(coords(240+v, 214, 240+v, 220), '#60959a', SCALE)
+        if abs(i) < 21:
+            d.line(coords(237, 217+v, 243, 217+v), '#60959a', SCALE)
+    trace = Image.new('L', scope.size)
+    t = ImageDraw.Draw(trace)
+    points = [coords(70+x, 217-82*math.sin(math.tau*x/340)) for x in range(341)]
+    t.line(points, 255, 5*SCALE)
+    t.ellipse(coords(403, 210, 417, 224), 255)
+    for blur, color in [(15, '#00ad9e'), (5, '#19ffba'), (1, '#93ffcb')]:
+        scope.paste(color, (0, 0), trace.filter(ImageFilter.GaussianBlur(blur*SCALE))
+                    .point(lambda v: min(255, v*3)))
+    d.line(points, '#e0ffdb', 2*SCALE)
+    circle(d, 410, 217, 4, '#ffffff')
+
+    label(240, 28, 'П Е Р Е Л И В     •     Л У Ч – 0 3', 13)
+    for x in range(125, 365, 12):
+        panel(x, 398, 6, 12, 3, '#787b81')
+    panel(462, 44, 125, 344, 10, '#b8b8b5')
+    panel(464, 46, 121, 340, 9, '#c9c8bf')
+    for y, title, direction, color in [(124, 'В / ДЕЛ', -2.3, '#5fbab3'),
+                                       (259, 'МС / ДЕЛ', -.8, '#eb8955')]:
+        label(525, y-59, title)
+        for i in range(21):
+            a = math.radians(135 + 13.5*i)
+            r = 51 if i % 5 == 0 else 47
+            d.line([coords(525+n*math.cos(a), y+n*math.sin(a)) for n in (41,r)], INK, SCALE)
+        for r, dy, shade in [(39, 3, '#8e8d8a'), (38, 0, INK), (34, 0, '#515666'),
+                             (30, 0, '#31384a'), (24, 0, color)]:
+            circle(d, 525, y+dy, r, shade)
+        d.line([coords(525+n*math.cos(direction), y+n*math.sin(direction))
+                for n in (14,35)], '#fff7de', 4*SCALE)
+    panel(478, 325, 93, 46, 7, '#343949')
+    circle(d, 496, 348, 8, '#101927')
+    circle(d, 496, 348, 5, '#80ffca')
+    panel(515, 333, 46, 30, 4, '#131b30')
+    panel(518, 334, 40, 22, 3, '#ec8054')
+    label(538, 345, 'I', 13, '#fff0d9')
+    scope = scope.rotate(-8, Image.Resampling.BICUBIC, expand=True)
+    place(image, scope, 885, height/2, 14, 17)
+    return finish_cover(image, height, 'Луч', '0.3.0')
+
+
+def finish_cover(image, height, title, version):
     d = ImageDraw.Draw(image)
     d.text(coords(88, 125), 'Перелив', font=font(BOLD, 34), fill='#e2e2f2')
-    d.text(coords(79, 169), 'Блик', font=font(TITLE, 154), fill='#ffffff')
-    d.text(coords(88, 346), '0.2.0', font=font(REGULAR, 48), fill='#b9ccf0')
+    d.text(coords(79, 169), title, font=font(TITLE, 154), fill='#ffffff')
+    d.text(coords(88, 346), version, font=font(REGULAR, 48), fill='#b9ccf0')
     d.text(coords(88, height-39), 'Собрано задолго до рассвета', font=font(REGULAR, 20),
            anchor='ls', fill='#a1a8c4')
     return image.resize((1280, height), Image.Resampling.LANCZOS)
@@ -269,11 +380,15 @@ def blik_cover(height):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--blik', action='store_true')
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument('--blik', action='store_true')
+    group.add_argument('--luch', action='store_true')
     args = parser.parse_args()
     output = ROOT / 'docs/releases'
     output.mkdir(exist_ok=True)
-    if args.blik:
+    if args.luch:
+        luch_cover(640).save(output / 'luch-0.3.0-1280x640.png', optimize=True)
+    elif args.blik:
         blik_cover(640).save(output / 'blik-0.2.0-1280x640.png', optimize=True)
     else:
         tape = cassette()

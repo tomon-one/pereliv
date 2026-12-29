@@ -36,6 +36,11 @@ extern "C" int pereliv_taglib_write(const char *path, int ape, const char *const
                     ByteVector image("cover.jpg", 10);
                     image.append(ByteVector(bytes, size));
                     tag->setItem(key, APE::Item(key, image, true));
+                } else {
+                    const auto items = tag->itemListMap();
+                    for (const auto &item : items)
+                        if (item.second.type() == APE::Item::Binary && item.first.upper().startsWith("COVER ART ("))
+                            tag->removeItem(item.first);
                 }
             }
             return file.save();
@@ -71,10 +76,10 @@ extern "C" int pereliv_taglib_write(const char *path, int ape, const char *const
                 picture.setMimeType("image/jpeg");
                 picture.setPicture(ByteVector(bytes, size));
                 tag->setAttribute("WM/Picture", ASF::Attribute(picture));
+                for (const auto &item : old)
+                    if (item.toPicture().type() != ASF::Picture::FrontCover)
+                        tag->addAttribute("WM/Picture", item);
             }
-            for (const auto &item : old)
-                if (item.toPicture().type() != ASF::Picture::FrontCover)
-                    tag->addAttribute("WM/Picture", item);
         }
         return file.save();
     } catch (...) { return 0; }

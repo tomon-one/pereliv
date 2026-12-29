@@ -9,9 +9,9 @@ use serde_json::{Value, json};
 use std::io::{Error, Result};
 
 const PUBLIC: &str = "3TGCdG7HzgJZmdrSsQROCTTOKcna3/Rdd16nzpwx90w=";
-const VERSION: &str = concat!("pr-Блик.", env!("CARGO_PKG_VERSION"));
+const VERSION: &str = concat!("pr-Луч.", env!("CARGO_PKG_VERSION"));
 // Номер выпуска, отдельно от тестового packageId.
-const BUILD: u32 = 8;
+const BUILD: u32 = 9;
 const FILE: &str = "update.json";
 const DOWNLOAD: &str = "https://github.com/tomon-one/pereliv/releases/download/";
 const LIMIT: usize = 1 << 20;

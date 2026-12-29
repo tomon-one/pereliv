@@ -7,12 +7,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use symphonia::core::codecs::audio::well_known::{CODEC_ID_AAC, CODEC_ID_FLAC, CODEC_ID_MP3, CODEC_ID_OPUS};
+use symphonia::core::codecs::audio::well_known::{CODEC_ID_AAC, CODEC_ID_ADPCM_IMA_WAV, CODEC_ID_ADPCM_MS, CODEC_ID_FLAC, CODEC_ID_MP3, CODEC_ID_OPUS};
 use symphonia::core::audio::{Channels, Position};
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error as SymError;
 use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::well_known::{FORMAT_ID_CAF, FORMAT_ID_OGG};
+use symphonia::core::formats::well_known::{FORMAT_ID_CAF, FORMAT_ID_OGG, FORMAT_ID_WAVE};
 use symphonia::core::packet::Packet;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
@@ -494,7 +494,14 @@ impl Reader {
             return decoder.seek((seconds.max(0.0) * self.rate as f64).round() as u64);
         }
         let format = self.format.as_mut().expect("контейнер пакетного декодера");
-        let target = if format.format_info().format == FORMAT_ID_CAF {
+        // В RIFF 0.6.1 смещение вычисляется как кадр × размер блока.
+        // В ADPCM блок содержит много кадров. Пропускаем целые пакеты без декодирования.
+        let adpcm = format.format_info().format == FORMAT_ID_WAVE
+            && matches!(&self.decoder, Codec::Symphonia(d)
+                if matches!(d.codec_params().codec, CODEC_ID_ADPCM_IMA_WAV | CODEC_ID_ADPCM_MS));
+        let target = if adpcm {
+            SeekTo::Time { time: Time::ZERO, track_id: Some(self.track_id) }
+        } else if format.format_info().format == FORMAT_ID_CAF {
             let ts = self.time_base.and_then(|base| base.calc_timestamp(time))
                 .ok_or_else(|| ReadError::Broken(tr("место перемотки вне файла").into()))?;
             SeekTo::Timestamp { ts, track_id: self.track_id }
@@ -529,6 +536,21 @@ impl Reader {
         self.cut.store(false, Ordering::Relaxed);
         self.skip = 0;
         self.aim = Some(seeked.required_ts.get());
+        if adpcm {
+            self.aim = None;
+            self.skip = (seconds.max(0.0) * self.rate as f64).round() as u64;
+            while self.skip > 0 {
+                let Some(packet) = format.next_packet().map_err(|e| ReadError::Broken(e.to_string()))? else {
+                    self.ended = true;
+                    break;
+                };
+                if self.skip < packet.dur.get() {
+                    self.first_packet = Some(Box::new(packet));
+                    break;
+                }
+                self.skip -= packet.dur.get();
+            }
+        }
         if let (Some(left), Some(total)) = (&mut self.left, self.frames) {
             *left = total.saturating_sub((seconds.max(0.0) * self.rate as f64).round() as u64);
         }
@@ -1098,6 +1120,38 @@ mod tests {
         let mut sound = Vec::new();
         while reader.read(&mut sound).unwrap() {}
         sound
+    }
+
+    #[test]
+    fn wav_adpcm_seek_keeps_the_exact_tail() {
+        for codec in ["adpcm_ima_wav", "adpcm_ms"] {
+            let Some(path) = tone(&format!("{codec}.wav"), 2, &["-c:a", codec]) else { return };
+            let mut reader = Reader::open(&path).unwrap();
+            let all = read_all(&mut reader);
+            for ms in [650, 200, 870, 0] {
+                reader.seek(ms as f64 / 1000.).unwrap();
+                let tail = read_all(&mut reader);
+                let from = ms * reader.rate as usize / 1000 * 2;
+                assert!(tail == all[from..], "{codec}, {ms} ms");
+            }
+        }
+    }
+
+    #[test]
+    fn aiff_artist_and_title_before_and_after_sound() {
+        let Some(path) = tone("auth.aiff", 1, &["-c:a", "pcm_s16be"]) else { return };
+        let original = std::fs::read(&path).unwrap();
+        let audio = original.windows(4).position(|w| w == b"SSND").unwrap();
+        for at in [audio, original.len()] {
+            let mut bytes = original.clone();
+            bytes.splice(at..at, *b"NAME\0\0\0\x04SeedAUTH\0\0\0\x03Duo\0");
+            let size = (bytes.len() as u32 - 8).to_be_bytes();
+            bytes[4..8].copy_from_slice(&size);
+            std::fs::write(&path, bytes).unwrap();
+            let tags = crate::info::read_info(&path).unwrap();
+            assert_eq!(tags.title.as_deref(), Some("Seed"));
+            assert_eq!(tags.artist.as_deref(), Some("Duo"));
+        }
     }
 
     #[test]

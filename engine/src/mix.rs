@@ -69,7 +69,7 @@ pub struct Mixer {
     volume_target: f32,
     /// Шаг громкости за кадр: от тишины до полной за ~20 мс, без щелчка.
     volume_step: f32,
-    /// Шаг поправки трека за кадр: заметно, но не рывком — ~1 с на 6 дБ.
+    /// Линейный коэффициент усиления меняется на единицу за секунду.
     gain_step: f32,
     output_gain: f32,
     /// Вход с тишины: 60 мс — холодная смена частоты даёт переходный процесс,
@@ -265,6 +265,7 @@ impl Mixer {
             let (c0, c1) = if self.direct { (1.0, 1.0) } else { ramp(current, n, self.gain_step) };
             let gain_current = |i: usize| c0 + (c1 - c0) * i as f32 / n as f32;
 
+            let mut mixed = got;
             let mut fade_done = false;
             // `true` — доиграл сам, а не прерван
             let mut drop_leaving = None;
@@ -272,6 +273,7 @@ impl Mixer {
                 let got_leaving = leaving.source.fill(&mut self.scratch_leaving[..n * 2]);
                 self.scratch_leaving[got_leaving * 2..n * 2].fill(0.0);
                 leaving.played += got_leaving as u64;
+                mixed = got.max(got_leaving);
                 let (l0, l1) = ramp(leaving, n, self.gain_step);
                 for i in 0..n {
                     let t = (fade.pos + i as u64) as f32 / fade.len as f32;
@@ -295,7 +297,7 @@ impl Mixer {
                     }
                 }
             } else {
-                for i in 0..got.max(if self.fade.is_some() { n } else { 0 }) {
+                for i in 0..got {
                     let a = match &self.fade {
                         Some(fade) => gain_current(i) * fade_in((fade.pos + i as u64) as f32 / fade.len as f32),
                         None => gain_current(i),
@@ -305,12 +307,12 @@ impl Mixer {
                     block[i * 2 + 1] = block[i * 2 + 1] * a * v;
                 }
                 if let Some(fade) = self.fade.as_mut() {
-                    fade.pos += n as u64;
+                    fade.pos += got as u64;
                     fade_done = fade.pos >= fade.len;
                 }
             }
             if for_output && (self.leaving.is_some() || self.output_gain < 1.0) {
-                self.protect_mix(block);
+                self.protect_mix(&mut block[..mixed * 2]);
             }
             if let Some(natural) = drop_leaving {
                 let leaving = self.leaving.take().expect("уходящий есть: проверено выше");
@@ -328,11 +330,8 @@ impl Mixer {
                 let ended = self.current.take().expect("текущий трек есть: проверено выше");
                 self.events.push(Event::Ended(ended.id));
                 self.retired.push(ended);
-                if self.leaving.is_none() && self.fade.is_none() {
-                    done += got;
-                } else {
-                    done += n;
-                }
+                // В последнем блоке могут остаться отсчёты уходящего трека.
+                done += mixed;
                 // Входящий короче сведения и следующего нет: уходящий доигрывает
                 if self.next.is_none()
                     && let Some(leaving) = self.leaving.take()
@@ -397,8 +396,10 @@ impl Mixer {
         if self.direct || self.blend == 0 || self.fade.is_some() || self.paused || left == 0 {
             return None;
         }
-        if left > self.blend {
-            return Some(left - self.blend);
+        // Если следующий трек короче перехода, заканчиваем оба потока вместе.
+        let overlap = next.source.remaining().map_or(self.blend, |n| n.min(self.blend));
+        if left > overlap {
+            return Some(left - overlap);
         }
         let next = self.next.take()?;
         self.events.push(Event::Started(next.id));
@@ -575,6 +576,29 @@ mod tests {
             mixer.events,
             [Event::Started(1), Event::Ended(1), Event::Started(2), Event::Ended(2), Event::Drained]
         );
+    }
+
+    #[test]
+    fn short_tracks_keep_their_frames_across_block_boundaries() {
+        for chunk in [128, 512, 1024] {
+            let mut mixer = Mixer::new(48_000);
+            mixer.switch(deck(1, 0.25, 1200, true), 0);
+            mixer.set_next(Some(deck(2, 0.5, 4800, true)));
+            let joined = left(&render(&mut mixer, 6001, chunk));
+            assert!(joined[1..6000].iter().all(|&v| v > 0.0));
+            assert_eq!(joined[6000], 0.0);
+
+            for known in [true, false] {
+                let mut mixer = Mixer::new(48_000);
+                mixer.set_blend(48_000);
+                mixer.switch(deck(1, 0.25, 96_000, true), 0);
+                mixer.set_next(Some(deck(2, 0.0, 47_800, known)));
+                let tail = left(&render(&mut mixer, 96_001, chunk));
+                assert!(tail[95_800..96_000].iter().all(|&v| v > 0.0));
+                assert_eq!(tail[96_000], 0.0);
+                assert_eq!(mixer.events.last(), Some(&Event::Drained));
+            }
+        }
     }
 
     #[test]

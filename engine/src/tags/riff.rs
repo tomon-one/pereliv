@@ -108,30 +108,39 @@ fn info_list(body: &[u8]) -> Vec<([u8; 4], String)> {
     out
 }
 
-/// INFO WAV для чтения тегов: symphonia его не читает, а ffmpeg и рипперы пишут только туда.
+/// Родные метаданные WAV и AIFF, которых нет в ревизии декодера.
 /// Есть блок ID3 — пусто: при первой записи INFO переносится в ID3 ([carried]), стёртое там поле не должно вернуться.
-pub(crate) fn wav_info(path: &Path) -> Vec<([u8; 4], String)> {
+pub(crate) fn riff_info(path: &Path) -> Vec<([u8; 4], String)> {
     use std::io::{Read, Seek, SeekFrom};
     let Ok(mut file) = fs::File::open(path) else { return Vec::new() };
     let mut head = [0u8; 12];
-    if file.read_exact(&mut head).is_err() || kind_of(&head) != Some(Kind::Wav) {
-        return Vec::new();
-    }
+    if file.read_exact(&mut head).is_err() { return Vec::new(); }
+    let Some(kind) = kind_of(&head) else { return Vec::new() };
     let mut found = Vec::new();
     let mut chunk = [0u8; 8];
     while file.read_exact(&mut chunk).is_ok() {
         let id: [u8; 4] = chunk[..4].try_into().unwrap_or_default();
-        let len = u32::from_le_bytes(chunk[4..].try_into().unwrap_or_default()) as usize;
+        let size = chunk[4..].try_into().unwrap_or_default();
+        let len = match kind {
+            Kind::Wav => u32::from_le_bytes(size),
+            Kind::Aiff => u32::from_be_bytes(size),
+        } as usize;
         if is_tag(&id) {
             return Vec::new();
         }
         // Список больше мегабайта — не теги, а порча или чужие данные
-        if &id == b"LIST" && (4..=1 << 20).contains(&len) {
+        let list = kind == Kind::Wav && &id == b"LIST" && len >= 4;
+        let field = kind == Kind::Aiff && matches!(&id, b"NAME" | b"AUTH");
+        if (list || field) && len <= 1 << 20 {
             let mut body = vec![0u8; len + len % 2];
             if file.read_exact(&mut body).is_err() {
                 break;
             }
-            if body.starts_with(b"INFO") {
+            if field {
+                if !found.iter().any(|(key, _)| *key == id) {
+                    found.push((id, text(&body[..len])));
+                }
+            } else if body.starts_with(b"INFO") {
                 found = info_list(&body[..len]);
             }
             continue;

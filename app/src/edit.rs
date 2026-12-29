@@ -339,6 +339,7 @@ impl Session {
 impl Changes {
     pub(super) fn remove(path: &Path, stamp: Stamp, permanently: bool) -> Result<Self> {
         if !stamp.matches(path) { return Err(Error::other(crate::i18n::tr("Файл изменился или исчез"))); }
+        check_wavpack_pair(path)?;
         if permanently {
             std::fs::remove_file(path)?;
         } else {

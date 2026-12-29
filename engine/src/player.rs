@@ -179,7 +179,7 @@ impl Player {
             output: AtomicU32::new(0),
             dealt: AtomicBool::new(false),
             silent: AtomicBool::new(false),
-            opening: Mutex::new(None),
+            opening: Mutex::new(Some(Instant::now())),
             told: Mutex::new(Vec::new()),
         });
         let (first_tx, first) = mpsc::channel();
@@ -189,6 +189,7 @@ impl Player {
             now: now.clone(),
             stream: None,
             asleep: false,
+            pause_unsupported: false,
             last_calls: (0, Instant::now()),
             last_try: None,
             first: Some(first_tx),
@@ -202,9 +203,13 @@ impl Player {
         match first.recv_timeout(START_WAIT) {
             Ok(Err(e)) => return Err(e),
             Ok(Ok(())) => {}
-            Err(_) => {
-                eprintln!("{}", i18n::device_timeout(START_WAIT.as_secs()));
-                player.out.say_silent();
+            Err(reason) => {
+                // Между тайм-аутом и этой проверкой выход мог уже открыться.
+                let opening = lock(&player.out.opening);
+                if opening.is_some() || reason == mpsc::RecvTimeoutError::Disconnected {
+                    eprintln!("{}", i18n::device_timeout(START_WAIT.as_secs()));
+                    player.out.say_silent();
+                }
             }
         }
         Ok(player)
@@ -385,6 +390,7 @@ struct Keeper {
     now: Arc<Now>,
     stream: Option<cpal::Stream>,
     asleep: bool,
+    pause_unsupported: bool,
     last_calls: (u64, Instant),
     last_try: Option<Instant>,
     /// Пока ждёт запуск: ему — итог первой попытки.
@@ -435,8 +441,12 @@ impl Keeper {
                 let _ = stream.play();
             }
         }
-        if paused && !self.asleep && idle > SLEEP_AFTER {
-            self.asleep = self.stream.as_ref().is_some_and(|s| s.pause().is_ok());
+        if paused && !self.asleep && !self.pause_unsupported && idle > SLEEP_AFTER
+            && let Some(stream) = &self.stream {
+            match stream.pause() {
+                Ok(()) => self.asleep = true,
+                Err(e) => self.pause_unsupported = e.kind() == cpal::ErrorKind::UnsupportedOperation,
+            }
         }
         if self.asleep {
             return;
@@ -469,6 +479,7 @@ impl Keeper {
     fn reopen(&mut self) -> Result<(), PlayerError> {
         self.last_try = Some(Instant::now());
         self.stream = None;
+        self.pause_unsupported = false;
         self.now.recover_at.store(0, Ordering::Relaxed);
         let device = cpal::default_host().default_output_device().ok_or(PlayerError::NoDevice)?;
         let default = device.default_output_config().map_err(|e| PlayerError::Device(e.to_string()))?;

@@ -1428,6 +1428,8 @@ class Window : public QWidget {
         if (event->type() == QEvent::WindowStateChange) {
             seek.play(playing && motion && !prefs,motion && !prefs);
             icon(maximize,isMaximized() ? "restore" : "maximize",muted,16);
+            maximize.setToolTip(isMaximized() ? uiText("Восстановить") : uiText("Развернуть"));
+            maximize.setAccessibleName(maximize.toolTip());
         }
         if (event->type()==QEvent::ActivationChange) {
             if (isActiveWindow() && checkedDay.isValid()) checkDate();
@@ -1571,7 +1573,7 @@ class Window : public QWidget {
                         const int pos = *hint;
                         hints.erase(hint);
                         if (order.id(pos) == row)
-                            emit order.dataChanged(order.index(pos), order.index(pos));
+                            emit order.dataChanged(order.index(pos), order.index(pos), {Qt::DisplayRole, Qt::DecorationRole, Qt::UserRole});
                     }
                     loadNext();
                 });
@@ -1912,12 +1914,12 @@ class Window : public QWidget {
         }
     };
 
-    void setOnline(bool on) {
+    void setOnline(bool on, bool refresh=true) {
         bool changed=online!=on;
         online = on;
         presence.setVisible(on);
         releases.setVisible(on);
-        if (changed && prefs) prefs->refresh();
+        if (changed && refresh && prefs) prefs->refresh();
         if (settingsQuery && !settingsQuery->text().isEmpty()) filterSettings();
     }
 
@@ -1950,6 +1952,7 @@ class Window : public QWidget {
                 uiText("Музыка, очередь, списки и темы сохранятся. Доступ к интернету и запись ReplayGain включатся."),
                 uiText("Сбросить"))) return;
         reset.setEnabled(false);
+        if (prefs) prefs->setEnabled(false);
         QMetaObject::invokeMethod(&worker, [this] {
             const bool ok = blik_reset_settings(session);
             auto error = ok ? setAutostart(false, program) : QString::fromUtf8(pereliv_error());
@@ -1960,6 +1963,7 @@ class Window : public QWidget {
             }
             QMetaObject::invokeMethod(this, [this, ok, error]() mutable {
                 reset.setEnabled(true);
+                if (prefs) prefs->setEnabled(true);
                 if (ok) {
                     if (error.isEmpty()) autostart.setChecked(false);
                     if (language::preference && !language::save(0)) error+=uiText("Не удалось сохранить язык");
@@ -1972,8 +1976,11 @@ class Window : public QWidget {
                     eraseNow = showShops = false;
                     showFolder = true;
                     moveDropped.setChecked(false);
-                    setOnline(true);
-                    if (prefs) prefs->refreshStorage();
+                    setOnline(true,false);
+                    if (prefs) {
+                        prefs->refreshStorage();
+                        prefs->read(true);
+                    }
                 }
                 showMessage(error.isEmpty() ? uiText("Настройки сброшены") : uiText("Не все настройки сброшены. ") + error);
             });
@@ -2541,6 +2548,10 @@ class Window : public QWidget {
 
     void setSearch(bool on) {
         if (on && mini) return;
+        if (on && drawer) {
+            sidebar.click();
+            if (drawer) return;
+        }
         searchReveal.show(on,motion && header.isVisible() && !prefs);
         searchButton.light(on);
         icon(searchButton,"search",on ? fg : muted);
@@ -3045,10 +3056,24 @@ class Window : public QWidget {
         void openAt(QPoint pos) {
             // Wayland может оставить уже открытое меню на месте при изменении высоты.
             for (auto *action:commands) action->setVisible(true);
-            const auto full=sizeHint();
+            const auto bounds=QRect(w.mapToGlobal(QPoint()),w.size()).adjusted(8,8,-8,-8);
+            const int room=qMin(bounds.height(),w.screen()->availableGeometry().height()-16);
+            auto full=sizeHint();
+            // На низком экране Qt переносит хвост во второй столбец. Уменьшаем только поля строк.
+            if (columnCount()>1 || full.height()>room) {
+                int height=8, items=0;
+                for (auto *a : actions()) {
+                    height+=actionGeometry(a).height();
+                    if (!a->isSeparator() && !qobject_cast<QWidgetAction *>(a)) ++items;
+                }
+                if (items && height>room) {
+                    const int pad=qMax(1,9-qCeil((height-room)/(2.*items)));
+                    setStyleSheet(styleSheet()+QString("QMenu::item {padding:%1px 26px %1px 12px}").arg(pad));
+                    full=sizeHint();
+                }
+            }
             for (auto *action:commands) action->setVisible(false);
             setMinimumWidth(full.width());
-            const auto bounds=QRect(w.mapToGlobal(QPoint()),w.size()).adjusted(8,8,-8,-8);
             pos.setY(qMax(bounds.top(),qMin(pos.y(),bounds.bottom()+1-full.height())));
             pos.setX(qMax(bounds.left(),qMin(pos.x(),bounds.right()+1-full.width())));
             popup(pos);
@@ -3241,7 +3266,7 @@ class Window : public QWidget {
     void display(BlikState state, const QString &name, bool hasTrack) {
         const bool queueChanged=current!=qint64(state.index) || revision!=state.revision || playingSource!=state.source;
         playingSource=state.source;
-        if (drawer && queueChanged) drawer->queueChanged(current!=qint64(state.index));
+        if (drawer && queueChanged) drawer->queueChanged(current!=qint64(state.index),current<0 || revision!=state.revision);
         const bool updateNow = wide && queueChanged;
         if (current == -1) {
             if (tiles.count != int(state.count)) tiles.reset(state.count);
@@ -3266,7 +3291,7 @@ class Window : public QWidget {
                 artPath.clear();
                 art.setImage({});
                 small.setIcon({});
-                seek.play(false);
+                seek.play(false,motion && !prefs);
                 seek.setValue(0);
                 playing = false;
                 toggle.setText(uiText("Играть"));
@@ -3480,13 +3505,15 @@ class Window : public QWidget {
     #include "preferences.h"
 
     bool focusNextPrevChild(bool next) override {
-        if (!prefs || !prefs->isVisible()) return QWidget::focusNextPrevChild(next);
+        QWidget *scope=prefs;
+        if (!scope) scope=drawer;
+        if (!scope || !scope->isVisible()) return QWidget::focusNextPrevChild(next);
         QWidget *start=focusWidget();
-        if (!start) start=prefs;
+        if (!start) start=scope;
         auto *item=start;
         do {
             item=next ? item->nextInFocusChain() : item->previousInFocusChain();
-            if (prefs->isAncestorOf(item) && item->isVisible() && item->isEnabled()
+            if (scope->isAncestorOf(item) && item->isVisible() && item->isEnabled()
                 && (item->focusPolicy() & Qt::TabFocus)) {
                 item->setFocus(next ? Qt::TabFocusReason : Qt::BacktabFocusReason);
                 break;
@@ -3512,7 +3539,7 @@ class Window : public QWidget {
 
 public:
     explicit Window(const QStringList &paths = {}) {
-        setWindowTitle(uiText("Перелив · Блик"));
+        setWindowTitle(uiText("Перелив · Луч"));
         setMinimumSize(240, 150);
         for (auto *line : {static_cast<QLabel *>(&title), &status})
             line->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -3725,7 +3752,7 @@ public:
             dialog->setWindowTitle(uiText("О программе"));
             dialog->setAttribute(Qt::WA_DeleteOnClose);
             auto *layout = new QVBoxLayout(dialog);
-            layout->addWidget(new QLabel(uiText("Перелив · Блик 0.2.1\nСобрано задолго до рассвета")));
+            layout->addWidget(new QLabel(uiText("Перелив · Луч 0.3.0\nСобрано задолго до рассвета")));
             auto *source = new QLabel(QString(uiText("<a style='color:%1' href='https://github.com/tomon-one/pereliv'>Исходный код</a> · GPL 3.0 или новее")).arg(fg.name()));
             source->setOpenExternalLinks(true);
             layout->addWidget(source);

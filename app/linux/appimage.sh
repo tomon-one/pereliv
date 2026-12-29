@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Qt 6.12.1 manylinux, вспомогательные библиотеки Debian 12 и type2-runtime.
+# Qt 6.12.1 с исправлениями, вспомогательные библиотеки Debian и type2-runtime.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 sdk=${BLIK_SDK:-"$PWD/.local/sdk/blik"}
@@ -14,7 +14,7 @@ if [[ ! -s "$qt/lib/libQt6Core.so.6" || ! -s "$qt/THIRD-PARTY.txt" ]]; then
     exit 1
 fi
 bin="${CARGO_TARGET_DIR:-"$PWD/.local/target/blik-linux"}/release"
-out="$PWD/.local/build/blik"
+out="${BLIK_OUT:-$PWD/.local/build/blik}"
 mkdir -p "$out"
 stage=$(mktemp -d "$out/image.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
@@ -33,8 +33,30 @@ for name in xcb-{cursor,image,render-util}.so.0 xcb-icccm.so.4 xcb-util.so.1 \
 done
 # Использовать системную пару Fontconfig и FreeType, когда она есть.
 mkdir "$root/usr/fonts-fallback"
-cp -L "$deps"/lib{fontconfig.so.1,freetype.so.6,harfbuzz.so.0,graphite2.so.3,png16.so.16} "$root/usr/fonts-fallback/"
+cp -L "$deps"/lib{fontconfig.so.1,freetype.so.6,png16.so.16} "$root/usr/fonts-fallback/"
+cp -L "$sdk/lib/x86_64-linux-gnu/libbz2.so.1.0" "$root/usr/fonts-fallback/"
 cp -L "$sdk/lib/x86_64-linux-gnu/libdbus-1.so.3" "$root/usr/lib/"
+# Не возвращать в образ прежние библиотеки из кэша SDK.
+(
+    cd "$root/usr"
+    sha256sum --check --quiet - <<'SUMS'
+e261093c3097526075dd61ec381024d9093f8d7c2fd18dc04191b6a6ac741b53  lib/libdbus-1.so.3
+8a6b5ae14e223d7c01bf09988ea9631c38fd5c898df6d330c343654b76414897  fonts-fallback/libpng16.so.16
+ed0d261ba36446b43a101662c177805035537404b6925fd097e7724c36da362a  fonts-fallback/libfreetype.so.6
+e4f501c8bd22390e42422691093d8af4e744a3e854809b809948055e8b08bda5  fonts-fallback/libbz2.so.1.0
+SUMS
+    # Не упаковывать неизменённые библиотеки wheel 6.12.1 поверх исправленных.
+    while read -r old file; do
+        if [[ $(sha256sum "lib/$file") == "$old "* ]]; then
+            echo "Обновите $file по инструкции AppImage в docs/build.md" >&2
+            exit 1
+        fi
+    done <<'WHEEL'
+8ce3427af0d2bf566bb422ce80a12014137d12ed452fe2dd9ed481ee46181168 libicuuc.so.73
+9e9451a49d3b41f23025c4bcdbe111846fed33ad51a9f41a5d145afd372191cb libQt6Gui.so.6
+fb0df8691ba381c46ede98d0721d1a7b63716e11194f48dd6aac46e0abe9b739 libQt6Network.so.6
+WHEEL
+)
 for plugin in platforms/{qwayland,qxcb,qoffscreen} tls/qopensslbackend imageformats/{qsvg,qgif,qjpeg,qwebp,qico} \
     wayland-shell-integration/xdg-shell wayland-decoration-client/bradient \
     wayland-graphics-integration-client/qt-plugin-wayland-egl platforminputcontexts/{compose,ibus}platforminputcontextplugin \
@@ -49,8 +71,8 @@ install -Dm644 app/linux/ru.pereliv.zvell.xml "$root/usr/share/mime/packages/ru.
 cat >"$root/ru.pereliv.blik.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application
-Name=Pereliv · Blik
-Name[ru]=Перелив · Блик
+Name=Pereliv · Luch
+Name[ru]=Перелив · Луч
 Categories=AudioVideo;Audio;Player;
 Exec=pereliv-blik %F
 Icon=ru.pereliv.blik
@@ -99,7 +121,7 @@ exec "$dir/usr/bin/pereliv-blik" "$@"
 RUN
 ) >"$root/AppRun"
 chmod +x "$root/AppRun"
-image=Pereliv-0.2.1-x86_64.AppImage
+image=Pereliv-0.3.0-x86_64.AppImage
 "$sdk/usr/bin/mksquashfs" "$root" "$stage/fs" -noappend -all-root -no-xattrs -comp zstd -processors "${CARGO_BUILD_JOBS:-3}" -no-progress
 cat "$sdk/runtime-pereliv" "$stage/fs" >"$stage/$image"
 chmod +x "$stage/$image"

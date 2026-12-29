@@ -12,7 +12,7 @@ class Drawer final : public QWidget {
     QVariantAnimation slide, marker;
     int tab=0, list=-1, cursor=-1, request=0, lastList=allLists;
     int offsets[3]{};
-    bool overview=false;
+    bool overview=false, queueReady=false;
     QString origin, further;
     QHash<int,int> waiting;
 
@@ -423,8 +423,8 @@ public:
         if (!w.motion) slide.setCurrentTime(slide.duration());
     }
     void showQueue() { select(-1,true); }
-    void queueChanged(bool trackChanged) {
-        if (list==-1) refresh(trackChanged);
+    void queueChanged(bool trackChanged,bool orderChanged) {
+        if (list==-1) refresh(trackChanged,queueReady && !orderChanged);
         else if (trackChanged && !overview) tracks.viewport()->update();
     }
     void dismiss() {
@@ -449,7 +449,9 @@ public:
         else if (op=="new" || op=="save") select(w.source.count()-2,true);
         else if (overview || index==list) refresh(false);
     }
-    void refresh(bool reset) {
+    void refresh(bool reset,bool reuseQueue=false) {
+        // Пока загружается новый порядок, следующий трек тоже должен запросить его.
+        if (!reuseQueue) queueReady=false;
         const int ticket=++request;
         const int offset=tracks.isHidden() ? offsets[tab] : tracks.verticalScrollBar()->value();
         const int selected=list;
@@ -460,7 +462,8 @@ public:
         w.dropdown(sort);
         sort.setFixedWidth(sort.sizeHint().width());
         const bool reloadCover=selected>0 && (!reset || collage.icon().cacheKey()==plus.cacheKey());
-        QMetaObject::invokeMethod(&w.worker,[owner=&w,guard=QPointer<Drawer>(this),selected,ticket,offset,reset,reloadCover] {
+        QMetaObject::invokeMethod(&w.worker,[owner=&w,guard=QPointer<Drawer>(this),selected,ticket,offset,reset,reloadCover,
+                                            reuseQueue,rows=reuseQueue ? model.ids : QList<int>{}]() mutable {
             auto *session=owner->session;
             if (!session) return;
             if (selected==allLists) {
@@ -483,15 +486,16 @@ public:
                 });
                 return;
             }
-            size_t count=0;
-            const auto *ids=blik_order(session,selected,&count);
-            QList<int> rows;
-            rows.reserve(count);
-            for (size_t i=0;i<count;++i) rows.append(ids[i]);
+            size_t count=rows.size();
+            const auto *ids=reuseQueue ? nullptr : blik_order(session,selected,&count);
+            if (!reuseQueue) {
+                rows.reserve(count);
+                for (size_t i=0;i<count;++i) rows.append(ids[i]);
+            }
             const int at=selected<0 ? int(blik_cursor(session)) : -1;
             const auto meta=details(qMax(0,int(count)-at-1),blik_total_seconds(session,selected,at+1));
             const auto cover=reloadCover ? owner->listImage(selected,ids,count) : QImage{};
-            QMetaObject::invokeMethod(owner,[guard,ticket,at,rows,meta,offset,reset,cover,reloadCover] {
+            QMetaObject::invokeMethod(owner,[guard,ticket,at,rows,meta,offset,reset,cover,reloadCover,reuseQueue] {
                 if (!guard || guard->request!=ticket) return;
                 auto &d=*guard;
                 d.tracks.queueCursor=d.cursor=at;
@@ -499,8 +503,12 @@ public:
                     d.collage.setIcon(cover.isNull() ? d.plus : QIcon(QPixmap::fromImage(cover)));
                 d.further=meta;
                 d.origin=d.w.queueTitle().toUpper();
-                d.waiting.clear();
-                d.model.reset(rows);
+                if (reuseQueue) d.tracks.doItemsLayout();
+                else {
+                    d.waiting.clear();
+                    d.model.reset(rows);
+                    d.queueReady=d.list==-1;
+                }
                 d.tracks.setVisible(!rows.isEmpty());
                 d.sort.setVisible(d.list>0 || (d.list==0 && !rows.isEmpty()));
                 d.summary.setVisible(!d.renaming && d.sort.isVisible());

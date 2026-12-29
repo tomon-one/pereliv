@@ -24,6 +24,7 @@ import android.util.Log
 import android.util.LruCache
 import android.widget.Toast
 import java.io.File
+import java.util.concurrent.CountDownLatch
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -55,6 +56,7 @@ internal object Native {
     external fun journal(flags: Int): String
     external fun notices(): String
     external fun open(folder: String, dir: String, recovered: String?, backup: String?, docs: String?, audible: Boolean): Int
+    external fun close()
     external fun supportsAudio(extension: String): Boolean
     external fun usesFile(path: String): Boolean
     external fun openFile(path: String, displayName: String?): Int
@@ -151,7 +153,20 @@ class Playback : Service() {
         val service get() = this@Playback
     }
 
-    private val thread = HandlerThread("Playback")
+    // При пересоздании окна прежняя служба ещё может дописывать файлы.
+    // Открываем профиль после завершения её очереди, не блокируя UI.
+    private companion object {
+        var previousSession: CountDownLatch? = null
+    }
+    private val released = CountDownLatch(1)
+    private val thread = object : HandlerThread("Playback") {
+        override fun run() {
+            try { super.run() } finally {
+                Native.close()
+                released.countDown()
+            }
+        }
+    }
     private lateinit var worker: Handler
     private val pictures = HandlerThread("Covers", Process.THREAD_PRIORITY_BACKGROUND)
     private lateinit var images: Handler
@@ -234,12 +249,14 @@ class Playback : Service() {
         super.onCreate()
         thread.start()
         worker = Handler(thread.looper)
+        previousSession?.let { previous -> worker.post { previous.await() } }
+        previousSession = released
         registerReceiver(noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), null, worker)
         pictures.start()
         images = Handler(pictures.looper)
         PlayerWidget.live = this
         widgetsChanged()
-        media = MediaSession(this, "Блик").apply {
+        media = MediaSession(this, "Луч").apply {
             setCallback(object : MediaSession.Callback() {
                 override fun onPlay() = send(Action.PLAY)
                 override fun onPause() = send(Action.PAUSE)
@@ -722,7 +739,18 @@ class Playback : Service() {
         }
     }
 
+    // При смене языка окно пересоздаётся, а служба с готовыми строками может остаться.
+    private var errorLanguage = Ui.locale.language
+    internal fun refreshErrorLanguage() {
+        val language = Ui.locale.language
+        if (errorLanguage == language) return
+        errorLanguage = language
+        readErrors = emptyList()
+        worker.post { if (opened && !closed) publishErrors() }
+    }
+
     private fun publishErrors() {
+        val language = Ui.locale.language
         val prefix = folder.path + "/"
         val errors = buildList<String> {
             while (true) {
@@ -731,7 +759,7 @@ class Playback : Service() {
             }
         }
         main.post {
-            if (!closed && readErrors != errors) {
+            if (!closed && language == errorLanguage && readErrors != errors) {
                 readErrors = errors
                 changed()
             }
@@ -786,7 +814,7 @@ class Playback : Service() {
     @Suppress("DEPRECATION")
     private fun watchCollection() {
         val names = setOf("lists.json", "collection.dat", "look.json")
-        backupFlags = Native.backups()
+        applyCopies(Native.backups())
         collectionObserver = object : FileObserver(profile.path, FileObserver.MOVED_TO or FileObserver.CLOSE_WRITE) {
             override fun onEvent(event: Int, path: String?) {
                 if (path in names) worker.post {
@@ -1015,15 +1043,18 @@ class Playback : Service() {
         worker.post { val flags = backupFlags; main.post { if (!closed) show(flags) } }
     }
 
+    private fun applyCopies(flags: Int) {
+        backupFlags = flags
+        if (flags and 2 == 0) images.post {
+            if (androidCopy.exists() && !androidCopy.delete()) report(ui(R.string.p_couldnt_remove_the_android_backup))
+        }
+    }
+
     fun setCopies(flags: Int) {
         worker.post {
             try {
-                val previous = backupFlags
-                if (previous == flags) return@post
-                backupFlags = Native.backups(flags)
-                if (previous and 2 != 0 && flags and 2 == 0) images.post {
-                    if (androidCopy.exists() && !androidCopy.delete()) report(ui(R.string.p_couldnt_remove_the_android_backup))
-                }
+                if (backupFlags == flags) return@post
+                applyCopies(Native.backups(flags))
                 // Запись look.json вызовет тот же обработчик, что и изменение списков.
             } catch (e: Exception) { report(e.reason()) }
         }
@@ -1062,16 +1093,19 @@ class Playback : Service() {
         main.post { Toast.makeText(this, message, Toast.LENGTH_LONG).show() }
     }
 
-    fun resetSettings() {
+    fun resetSettings(languageChanged: () -> Unit) {
         worker.post {
             if (!opened || closed) return@post
             try {
                 Native.resetSettings()
+                val previous = Ui.locale.language
                 Ui.select(this,0)
+                Ui.start(application)
+                if (Ui.locale.language != previous) main.post { languageChanged() }
                 val display = Display(Native.layout())
                 main.post { displayOptions = display; eraseNow = false; changed() }
                 setAccess(true, true, false)
-                if (shared) backupFlags = Native.backups()
+                if (shared) applyCopies(Native.backups())
                 loadLook()
                 updateReminders()
                 report(ui(R.string.p_settings_reset))
@@ -1209,21 +1243,22 @@ class Playback : Service() {
 
     fun collection(op: String, list: Int = -1, row: Int = -1, text: String = "", jpeg: ByteArray? = null,
                    done: () -> Unit = {}) {
-        if (tracks.isEmpty() || closed) return
+        if (closed || tracks.isEmpty() && op != "clear") return
         val displayed = tracks
         worker.post {
-            if (displayed !== workerTracks || closed) return@post
+            if (closed || displayed !== workerTracks && op != "clear") return@post
             try {
                 val ids = Native.collection(op, list, row, text, jpeg)
                 if (ids.isNotEmpty()) {
                     workerTracks = List(workerTracks.size) { i -> workerTracks[ids.getOrNull(i) ?: i] }
                     publishLibrary = true
                 }
+                if (changedList >= 0) publishLists = true
                 when (op) {
                     "add", "remove", "cover", "rename" -> changedList = list
                     else -> publishLists = true
                 }
-                execute(Action.POLL, 0)
+                execute(Action.POLL, 0, keepListOrder = op == "cover" || op == "rename")
                 main.post { if (!closed) done() }
             } catch (e: Exception) { report(e.reason()) }
         }
@@ -1300,8 +1335,8 @@ class Playback : Service() {
         audio.abandonAudioFocusRequest(request)
     }
 
-    private fun execute(action: Action, value: Long, target: Int = 0, list: Int = -1, results: IntArray? = null) {
-        worker.removeCallbacks(poll)
+    private fun execute(action: Action, value: Long, target: Int = 0, list: Int = -1, results: IntArray? = null,
+                        keepListOrder: Boolean = false) {
         try {
             if (focus == null) when (action) {
                 Action.PLAY, Action.SELECT, Action.PLAY_LIST, Action.PLAY_QUEUED,
@@ -1311,6 +1346,7 @@ class Playback : Service() {
                 }
                 else -> Unit
             }
+            worker.removeCallbacks(poll)
             val result = Native.command(action.name, value, target, list, results)
             if (!result.playing) releaseFocus()
             val order = if (publishLibrary || result.queueRevision != queueRevision) Native.order() else null
@@ -1318,8 +1354,9 @@ class Playback : Service() {
             val updateLists = publishLibrary || publishLists || (action == Action.MOVE_IN_LIST && Native.sorting(true) != lastListSort)
             val lists = if (updateLists) readLists() else null
             val changedId = if (action == Action.MOVE_IN_LIST) list else changedList
-            val changedPlaylist = if (!updateLists && changedId >= 0)
-                Playlist(Native.listName(changedId)!!, Native.order(changedId), Native.listCover(changedId)) else null
+            val name = if (!updateLists && changedId >= 0) Native.listName(changedId)!! else null
+            val cover = if (name != null) Native.listCover(changedId) else null
+            val listOrder = if (name != null && !keepListOrder) Native.order(changedId) else null
             val by = if (updateLists) Native.sorting(false) else null
             val byList = if (updateLists) Native.sorting(true).also { lastListSort = it } else null
             publishLists = false
@@ -1343,8 +1380,10 @@ class Playback : Service() {
                         playlists = lists
                         librarySort = by!!
                         listSort = byList!!
-                    } else if (changedPlaylist != null) {
-                        playlists = playlists.toMutableList().apply { this[changedId] = changedPlaylist }
+                    } else if (name != null) {
+                        playlists = playlists.toMutableList().apply {
+                            this[changedId] = Playlist(name, listOrder ?: this[changedId].tracks, cover)
+                        }
                     }
                     if (album!=null) currentAlbum=album
                     if (order != null) queue = order
@@ -1364,7 +1403,9 @@ class Playback : Service() {
                 }
             }
             if (result.playing && !result.held) worker.postDelayed(poll, 200)
-            else if (action == Action.OUTPUT) worker.postDelayed(poll, 500)
+            // На паузе ждём только восстановления выхода, в том числе после долгого запуска.
+            else if (action == Action.OUTPUT || (result.outputLost && workerTracks.isNotEmpty()))
+                worker.postDelayed(poll, 500)
         } catch (e: Exception) {
             if (action == Action.PLAY_WIDGET) {
                 if (!widgetPlaying) releaseFocus()
@@ -1463,6 +1504,8 @@ class Playback : Service() {
         return bitmap
     }
 
+    private var mediaStart = 0L
+
     private fun update(next: State, action: Action, changed: Boolean) {
         tracks.getOrNull(next.skipped)?.let {
             Toast.makeText(this, ui(R.string.p_couldnt_open, it.title), Toast.LENGTH_SHORT).show()
@@ -1479,18 +1522,22 @@ class Playback : Service() {
         state = next
         error = if (next.outputLost) ui(R.string.p_no_audio_output) else null
         changed()
+        val now = SystemClock.elapsedRealtime()
         if (!refresh && !restarted && !heldChanged) when (action) {
-            Action.POLL, Action.DUCK, Action.GAIN, Action.HOLD -> return
+            // MediaSession продолжает отсчёт даже при остановившемся аудиовыходе.
+            Action.POLL, Action.DUCK, Action.GAIN, Action.HOLD ->
+                if (!next.playing || next.held || kotlin.math.abs(now - mediaStart - next.position) < 400L) return
             else -> Unit
         }
         val item = tracks[next.index]
         if (changed) updateCover(item, next)
         val mode = if (next.playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
+        mediaStart = now - next.position
         media.setPlaybackState(PlaybackState.Builder()
             .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
                 PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_SKIP_TO_NEXT or
                 PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SEEK_TO or PlaybackState.ACTION_STOP)
-            .setState(mode, next.position, if (next.playing && !next.held) 1f else 0f)
+            .setState(mode, next.position, if (next.playing && !next.held) 1f else 0f, now)
             .build())
         if (!started && next.playing) {
             startService(Intent(this, Playback::class.java))

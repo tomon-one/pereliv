@@ -22,6 +22,7 @@ typedef struct {
     const char *data;
     size_t len;
 } BlikText;
+const char *blik_user_agent();
 void blik_set_language(BlikText code);
 typedef struct {
     BlikText title, artist, album, album_artist, genre, path;

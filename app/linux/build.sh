@@ -18,6 +18,7 @@ else
     flags=$(pkg-config --cflags --libs Qt6Widgets Qt6DBus Qt6Network)
     read -ra qt <<< "$flags"
 fi
+mkdir -p "$out"
 exe="$out/pereliv-blik"
 if [[ -n ${QT_LIB_DIR:-} ]]; then
     qt+=("-L$QT_LIB_DIR" "-Wl,-rpath-link,$QT_LIB_DIR" '-Wl,--disable-new-dtags,-rpath,$ORIGIN/../lib:/usr/lib64:/usr/lib/x86_64-linux-gnu:$ORIGIN/../fonts-fallback')

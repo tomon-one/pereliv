@@ -27,6 +27,8 @@ unsafe extern "C" {
     fn WavpackSeekSample64(ctx: Wv, frame: i64) -> i32;
     fn WavpackAppendTagItem(ctx: Wv, key: *const c_char, data: *const u8, size: i32) -> i32;
     fn WavpackAppendBinaryTagItem(ctx: Wv, key: *const c_char, data: *const u8, size: i32) -> i32;
+    fn WavpackGetNumBinaryTagItems(ctx: Wv) -> i32;
+    fn WavpackGetBinaryTagItemIndexed(ctx: Wv, index: i32, key: *mut c_char, size: i32) -> i32;
     fn WavpackDeleteTagItem(ctx: Wv, key: *const c_char) -> i32;
     fn WavpackWriteTag(ctx: Wv) -> i32;
 }
@@ -79,6 +81,20 @@ impl Context {
         let Ok(len) = value.len().try_into() else { return false };
         let append = if binary { WavpackAppendBinaryTagItem } else { WavpackAppendTagItem };
         unsafe { append(ptr, key.as_ptr(), value.as_ptr(), len) != 0 }
+    }
+
+    pub fn remove_pictures(&mut self) -> bool {
+        let ptr = self.0.as_ptr();
+        // В APEv2 до 255 байт в имени. Удаляем с конца, чтобы индексы не сдвигались.
+        for index in (0..unsafe { WavpackGetNumBinaryTagItems(ptr) }).rev() {
+            let mut buf = [0u8; 256];
+            let n = unsafe { WavpackGetBinaryTagItemIndexed(ptr, index, buf.as_mut_ptr().cast(), 256) };
+            if n <= 0 { return false; }
+            let Ok(key) = CStr::from_bytes_until_nul(&buf) else { return false };
+            if key.to_bytes().get(..11).is_some_and(|s| s.eq_ignore_ascii_case(b"cover art ("))
+                && !self.set(key, &[], true) { return false; }
+        }
+        true
     }
 
     pub fn save(&mut self) -> bool { unsafe { WavpackWriteTag(self.0.as_ptr()) != 0 } }

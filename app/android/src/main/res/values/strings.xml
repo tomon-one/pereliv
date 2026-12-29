@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">"Pereliv"</string>
-    <string name="app_name_test">"Pereliv · Blik"</string>
+    <string name="app_name_test">"Pereliv · Luch"</string>
     <string name="widget_square">"Cover"</string>
     <string name="widget_bar">"Bar"</string>
     <string name="widget_big">"With queue"</string>
@@ -286,7 +286,7 @@
     <string name="p_loudness_normalization">"Loudness normalization"</string>
     <string name="p_normalization_hint">"Keep quiet and loud tracks at similar levels"</string>
     <string name="p_about">"About"</string>
-    <string name="p_about_details">"Pereliv · Blik 0.2.1\nBuilt long before daylight\n\nGPL 3.0 or later"</string>
+    <string name="p_about_details">"Pereliv · Luch 0.3.0\nBuilt long before daylight\n\nGPL 3.0 or later"</string>
     <string name="p_source_code">"Source code"</string>
     <string name="p_no_browser_installed">"No browser installed"</string>
     <string name="p_licenses">"Licenses"</string>
@@ -333,13 +333,13 @@
     <string name="p_reset_all_settings">"Reset all settings…"</string>
     <string name="p_data_defaults">"data defaults"</string>
     <string name="p_reset_settings">"Reset settings?"</string>
-    <string name="p_reset_hint">"Music, queue, playlists and themes will be kept. Internet access will be enabled."</string>
+    <string name="p_reset_hint">"Music, queue, playlists, themes and backup settings will be kept. Internet access will be enabled."</string>
     <string name="p_reset">"Reset"</string>
     <string name="p_player_log">"Player log…"</string>
     <string name="p_log_keywords">"detail file names request urls share data"</string>
     <string name="p_log">"Log · %1$s"</string>
     <string name="p_verbose">"Verbose"</string>
-    <string name="p_detailed_log_hint">"Include file names and request URLs in the verbose log"</string>
+    <string name="p_detailed_log_hint">"Include file names and request URLs in the verbose log. Turning this off keeps past entries in the exported file."</string>
     <string name="p_save_and_share">"Save and share"</string>
     <string name="p_about_action">"About…"</string>
     <string name="p_about_keywords">"version licenses source GPL"</string>

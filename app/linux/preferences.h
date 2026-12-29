@@ -149,7 +149,7 @@ class Preferences final : public QWidget {
         hide();
         w.prefs=nullptr;
         if (w.art.isHidden()) w.art.setImage({});
-        w.seek.play(w.motion && w.playing);
+        w.seek.play(w.motion && w.playing,w.motion);
         w.setFocus(Qt::OtherFocusReason);
         deleteLater();
         w.reclaim.start();
@@ -505,10 +505,10 @@ class Preferences final : public QWidget {
                 }
                 p.end();
                 b->setIcon(pix);
-                connect(b,&QToolButton::clicked,this,[this,b,on,add] {
+                connect(b,&QToolButton::clicked,this,[this,b,on,add,label] {
                     if (on) b->setChecked(true);
                     else if (add) editTheme();
-                    else w.requestLook({{"choose",b->text()}});
+                    else w.requestLook({{"choose",label}});
                 });
                 grid->addWidget(b,cell/count,cell%count);
                 ++cell;
@@ -912,7 +912,7 @@ class Preferences final : public QWidget {
             w.setDiscord(changes);
         });
         share->setProperty("discordFlag","covers");
-        row("cloud-up",uiText("Публиковать обложки из файлов"),uiText("Копия будет доступна всем по ссылке"),share);
+        row("cloud-up",uiText("Публиковать обложки из тегов и папок"),uiText("Копия будет доступна всем по ссылке"),share);
         if (data["covers"].toBool()) {
             const auto *selected=hostNamed(key);
             QStringList names{selected ? uiText("Автоматически · ")+QString(selected->name) : uiText("Автоматически")};
@@ -1041,7 +1041,8 @@ class Preferences final : public QWidget {
     }
 
     static QString bytes(qint64 count) {
-        return QLocale(QLocale::Russian).formattedDataSize(count,count<1048576 ? 0 : 1,QLocale::DataSizeTraditionalFormat);
+        return QLocale(QString::fromLatin1(language::active->code)).formattedDataSize(
+            count,count<1048576 ? 0 : 1,QLocale::DataSizeTraditionalFormat);
     }
     void countFiles() {
         if (counting || !profileSize.isEmpty() || w.profileFolder.isEmpty()) return;
@@ -1107,7 +1108,7 @@ class Preferences final : public QWidget {
         action("broom",uiText("Очистить данные…"),w.clearData,uiText("Кэш обложек, замеры громкости, свой порядок, избранное и плейлисты"));
         action("reset",uiText("Сбросить все настройки…"),w.reset);
         if (!sectionMatch && !matches(uiText("О программе Перелив версия лицензии и исходники"))) return;
-        auto *version=new QLabel(uiText("Перелив · Блик 0.2.1<br><i>Собрано задолго до рассвета</i><br><br>© 2026 Tomon · GPL 3.0 или новее"));
+        auto *version=new QLabel(uiText("Перелив · Луч 0.3.0<br><i>Собрано задолго до рассвета</i><br><br>© 2026 Tomon · GPL 3.0 или новее"));
         version->setObjectName("sub");
         version->setAlignment(Qt::AlignCenter);
         box->addSpacing(12);
@@ -1252,6 +1253,8 @@ public:
         transport[0]->light(w.mix.isChecked());
         transport[4]->light(w.repeat!=0);
         transport[2]->setToolTip(w.playing ? uiText("Пауза") : uiText("Играть"));
+        transport[4]->setToolTip(w.loop.toolTip());
+        transport[4]->setAccessibleName(w.loop.accessibleName());
     }
 
     void refresh(bool palette=false) {
@@ -1260,7 +1263,12 @@ public:
         if (palette) skin();
         render(true);
     }
-    void read() {
+    void read(bool afterReset=false) {
+        if (afterReset) {
+            loaded=false;
+            // До ответа сессии блокируем звук и сеть. Страницу данных обновит ответ журнала.
+            if (page==2 || page==5 || !words.isEmpty()) render();
+        }
         QMetaObject::invokeMethod(&w.worker,[owner=&w,guard=QPointer<Preferences>(this)]{
             if (!owner->session) return;
             BlikNetwork net{};

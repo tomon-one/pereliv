@@ -27,6 +27,8 @@ fn size_label(bytes: u64) -> String {
 }
 
 impl Stamp {
+    pub(super) const MISSING: Self = Self { device: 0, inode: 0, size: 0, modified: UNIX_EPOCH };
+
     pub(super) fn size_label(&self) -> String {
         size_label(self.size)
     }
@@ -79,15 +81,41 @@ struct Cached {
     extra: serde_json::Map<String, serde_json::Value>,
 }
 
-pub(super) fn read_info(path: &Path) -> Result<info::TrackInfo> {
+// Язык сообщения выбирается при показе, даже если сканирование уже завершилось.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Issue {
+    Track(String, &'static str),
+    Message(String),
+    CorruptCache,
+}
+
+impl From<String> for Issue {
+    fn from(message: String) -> Self { Self::Message(message) }
+}
+
+impl std::fmt::Display for Issue {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Track(path, reason) => write!(out, "{path}: {}", crate::i18n::tr(reason)),
+            Self::Message(message) => out.write_str(message),
+            Self::CorruptCache => out.write_str(crate::i18n::tr("Повреждён кэш библиотеки")),
+        }
+    }
+}
+
+impl From<Issue> for Error {
+    fn from(issue: Issue) -> Self { Error::other(issue.to_string()) }
+}
+
+pub(super) fn read_info(path: &Path) -> std::result::Result<info::TrackInfo, Issue> {
     info::read_info(path).map_err(|error| {
         let reason = match error {
-            ReadError::Open(e) if e.kind() == ErrorKind::PermissionDenied => crate::i18n::tr("нет доступа к файлу"),
-            ReadError::Open(_) => crate::i18n::tr("не удалось открыть файл"),
-            ReadError::Broken(_) => crate::i18n::tr("файл повреждён"),
-            ReadError::Unsupported(_) => crate::i18n::tr("формат не распознан или не поддерживается"),
+            ReadError::Open(e) if e.kind() == ErrorKind::PermissionDenied => "нет доступа к файлу",
+            ReadError::Open(_) => "не удалось открыть файл",
+            ReadError::Broken(_) => "файл повреждён",
+            ReadError::Unsupported(_) => "формат не распознан или не поддерживается",
         };
-        Error::other(format!("{}: {reason}", path.display()))
+        Issue::Track(path.display().to_string(), reason)
     })
 }
 
@@ -97,7 +125,7 @@ impl Cached {
             && self.gain_file.is_none_or(|file| file == stamp.identity())
     }
 
-    fn update(&mut self, stamp: Stamp, replaced: bool, fresh: Option<info::TrackInfo>) -> Result<bool> {
+    fn update(&mut self, stamp: Stamp, replaced: bool, fresh: Option<info::TrackInfo>) -> std::result::Result<bool, Issue> {
         let modified = stamp.millis();
         // У некоторых MP3 нет длительности в заголовке. Замер всё равно действителен.
         if fresh.is_none() && !replaced && !self.away && self.matches(stamp) {
@@ -152,6 +180,7 @@ fn read_rows(dir: &Path, writable: &mut bool) -> Result<Vec<Cached>> {
         };
         match serde_json::from_reader::<_, Vec<Cached>>(BufReader::new(file)) {
             Ok(rows) => return Ok(rows),
+            Err(e) if e.is_io() => return Err(e.into()),
             Err(e) => {
                 *writable = false;
                 eprintln!("{name}: {e}");
@@ -229,7 +258,7 @@ pub(super) struct Scan {
     pub edited: Option<super::TagChange>,
     pub removed: Option<PathBuf>,
     pub pictures: Pictures,
-    pub issues: Vec<String>,
+    pub issues: Vec<Issue>,
     pub failed: Vec<PathBuf>,
 }
 
@@ -324,13 +353,13 @@ pub(super) fn rescan(folder: &Path, previous: &[Track], retry: &[PathBuf], chang
     while let Some(dir) = pending.pop() {
         // Подписка до чтения папки, без отдельного обхода и дескрипторов на каждый трек.
         if let Some(fd) = watch && let Err(e) = observe(fd, &dir) {
-            issues.push(crate::i18n::watch_failed(&e, dir.display()));
+            issues.push(crate::i18n::watch_failed(&e, dir.display()).into());
         }
         let entries = match fs::read_dir(&dir) {
             Ok(entries) => entries,
             Err(e) if dir == folder => return Err(Error::new(e.kind(), format!("{}: {e}", dir.display()))),
             Err(e) => {
-                issues.push(format!("{}: {e}", dir.display()));
+                issues.push(format!("{}: {e}", dir.display()).into());
                 continue;
             }
         };
@@ -338,19 +367,19 @@ pub(super) fn rescan(folder: &Path, previous: &[Track], retry: &[PathBuf], chang
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(e) => {
-                    issues.push(format!("{}: {e}", dir.display()));
+                    issues.push(format!("{}: {e}", dir.display()).into());
                     continue;
                 }
             };
             let path = entry.path();
             let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
-                issues.push(crate::i18n::encoding(path.display()));
+                issues.push(crate::i18n::encoding(path.display()).into());
                 continue;
             };
             let kind = match entry.file_type() {
                 Ok(kind) => kind,
                 Err(e) => {
-                    issues.push(format!("{}: {e}", path.display()));
+                    issues.push(format!("{}: {e}", path.display()).into());
                     continue;
                 }
             };
@@ -372,7 +401,7 @@ pub(super) fn rescan(folder: &Path, previous: &[Track], retry: &[PathBuf], chang
             if !supported(&ext) { continue; }
             match entry.metadata().and_then(|stat| Stamp::from_metadata(&stat)) {
                 Ok(stamp) => { files.insert(path, stamp); }
-                Err(e) => issues.push(format!("{}: {e}", path.display())),
+                Err(e) => issues.push(format!("{}: {e}", path.display()).into()),
             }
         }
     }
@@ -384,7 +413,7 @@ pub(super) fn rescan(folder: &Path, previous: &[Track], retry: &[PathBuf], chang
             if !supported(&ext) { continue; }
             match pereliv_engine::media_metadata(path).and_then(|stat| Stamp::from_metadata(&stat)) {
                 Ok(stamp) => { files.insert(path.clone(), stamp); }
-                Err(e) => issues.push(format!("{}: {e}", path.display())),
+                Err(e) => issues.push(format!("{}: {e}", path.display()).into()),
             }
         }
     });
@@ -394,7 +423,7 @@ pub(super) fn rescan(folder: &Path, previous: &[Track], retry: &[PathBuf], chang
         if files.contains_key(path) && let Err(error) = read_info(path) {
             files.remove(path);
             failed.push(path.clone());
-            issues.push(error.to_string());
+            issues.push(error);
         }
     }
     // Внешний трек из очереди не входит в previous. При переносе с другого
@@ -429,7 +458,7 @@ pub(super) fn rescan(folder: &Path, previous: &[Track], retry: &[PathBuf], chang
             Some(_) if changes.reread => match read_info(&t.path) {
                 Ok(info) if !t.matches_info(&info) => { fresh.insert(t.path.clone(), info); }
                 Ok(_) => {}
-                Err(error) => issues.push(error.to_string()),
+                Err(error) => issues.push(error),
             },
             _ => {}
         }
@@ -473,8 +502,20 @@ pub(super) fn supported(ext: &str) -> bool {
 }
 
 pub(super) fn outside(path: &Path) -> Result<Track> {
-    let stat = pereliv_engine::media_metadata(path)?;
+    restore_outside(path, false)
+}
+
+pub(super) fn restore_outside(path: &Path, keep_missing: bool) -> Result<Track> {
     let ext = path.extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+    let stat = match pereliv_engine::media_metadata(path) {
+        Ok(stat) => stat,
+        Err(e) if keep_missing && supported(&ext) && matches!(e.kind(), ErrorKind::NotFound | ErrorKind::PermissionDenied) => {
+            // Сохраняем место в ручной очереди. Следующий обход прочтёт вернувшийся файл.
+            let row = Cached { path: path.to_owned(), ..Default::default() };
+            return Ok(row.track(Stamp::MISSING, Artwork::Missing, None));
+        }
+        Err(e) => return Err(e),
+    };
     if !stat.is_file() || !supported(&ext) {
         return Err(Error::other(crate::i18n::tr("Нужен обычный аудиофайл")));
     }
@@ -485,27 +526,36 @@ pub(super) fn outside(path: &Path) -> Result<Track> {
     Ok(row.track(stamp, art, None))
 }
 
-// Если каталог не изменился, оставляем записи на месте. Не строим ещё
-// одну таблицу со всеми тегами и второй массив записей одновременно.
-fn unchanged(scan: &Scan, rows: &[Cached]) -> Option<Vec<Stamp>> {
-    if rows.len() != scan.files.len() || !scan.moved.is_empty() || scan.removed.is_some()
+// При том же наборе путей обновляем метаданные на месте. Иначе пришлось бы
+// держать сразу вторую таблицу со всеми тегами даже после изменения одного файла.
+fn cached_order(scan: &Scan, rows: &[Cached]) -> Option<(Vec<Stamp>, bool)> {
+    if rows.len() < scan.files.len() || !scan.moved.is_empty() || scan.removed.is_some()
         || !scan.replaced.is_empty() || !scan.fresh.is_empty() || scan.edited.is_some() {
         return None;
     }
     let mut seen = HashSet::with_capacity(rows.len());
-    let mut stamps = Vec::with_capacity(rows.len());
+    let mut stamps = Vec::with_capacity(scan.files.len());
+    let mut stale = false;
     for row in rows {
-        let (path, &stamp) = scan.files.get_key_value(&row.path)?;
-        if path.as_os_str() != row.path.as_os_str() || row.away || !row.matches(stamp) || !seen.insert(path) {
-            return None;
+        if row.path.as_os_str().is_empty() || !seen.insert(&row.path) { return None; }
+        if row.away {
+            if scan.files.contains_key(&row.path) { return None; }
+            continue;
         }
+        let (path, &stamp) = scan.files.get_key_value(&row.path)?;
+        if path.as_os_str() != row.path.as_os_str() { return None; }
+        stale |= !row.matches(stamp);
         stamps.push(stamp);
     }
-    Some(stamps)
+    (stamps.len() == scan.files.len()).then_some((stamps, stale))
 }
 
 #[test]
 fn unchanged_cache_requires_one_current_row_per_file() {
+    fn unchanged(scan: &Scan, rows: &[Cached]) -> Option<Vec<Stamp>> {
+        let (stamps, stale) = cached_order(scan, rows)?;
+        (!stale).then_some(stamps)
+    }
     let stamp = Stamp { device: 1, inode: 2, size: 3, modified: UNIX_EPOCH };
     let other = Stamp { inode: 4, ..stamp };
     let mut scan = Scan::default();
@@ -515,10 +565,15 @@ fn unchanged_cache_requires_one_current_row_per_file() {
     let mut rows = [row("b"), row("a")];
     assert!(unchanged(&scan, &rows).is_some_and(|s| s == [other, stamp]));
     assert!(unchanged(&scan, &[row("a"), row("a")]).is_none());
+    let away = || Cached { away: true, ..row("c") };
+    assert!(unchanged(&scan, &[row("b"), away(), row("a")]).is_some_and(|s| s == [other, stamp]));
+    assert!(unchanged(&scan, &[row("b"), away()]).is_none());
+    assert!(unchanged(&scan, &[row("b"), row("a"), away(), away()]).is_none());
     rows[0].away = true;
     assert!(unchanged(&scan, &rows).is_none());
     rows[0].away = false;
     rows[0].gain_file = Some(stamp.identity());
+    assert!(matches!(cached_order(&scan, &rows), Some((_, true))));
     assert!(unchanged(&scan, &rows).is_none());
     rows[0].gain_file = None;
     scan.replaced.insert("a".into());
@@ -528,9 +583,46 @@ fn unchanged_cache_requires_one_current_row_per_file() {
 fn load_rows(scan: &mut Scan, profile: Option<&Path>) -> Result<(Vec<Cached>, Vec<Stamp>)> {
     let mut writable = true;
     let mut dirty = false;
-    let saved = profile.map(|dir| read_rows(dir, &mut writable)).transpose()?.unwrap_or_default();
-    if let Some(stamps) = unchanged(scan, &saved) {
+    let mut saved = Vec::new();
+    if let Some(dir) = profile {
+        match read_rows(dir, &mut writable) {
+            Ok(rows) => {
+                saved = rows;
+                if !writable {
+                    scan.issues.push(Issue::CorruptCache);
+                    // Восстанавливаем только после сохранения оригинала.
+                    match fs::read(dir.join("library.json"))
+                        .and_then(|bytes| profile::keep_broken(dir, "library.json", &bytes)) {
+                        Ok(()) => { writable = true; dirty = true; }
+                        Err(e) => scan.issues.push(format!("library.json: {e}").into()),
+                    }
+                }
+            }
+            Err(e) => {
+                writable = false;
+                scan.issues.push(format!("library.json: {e}").into());
+            }
+        }
+    }
+    if !dirty && let Some((mut stamps, stale)) = cached_order(scan, &saved) {
         scan.files = HashMap::new();
+        if stale {
+            let mut present = saved.iter_mut().filter(|row| !row.away);
+            stamps.retain(|&stamp| {
+                let row = present.next().unwrap();
+                if let Err(e) = row.update(stamp, false, None) {
+                    scan.issues.push(e);
+                    scan.failed.push(row.path.clone());
+                    row.away = true;
+                    return false;
+                }
+                true
+            });
+            if writable && let Some(dir) = profile && let Err(e) = profile::save(dir, "library.json", &saved) {
+                scan.issues.push(format!("library.json: {e}").into());
+            }
+        }
+        if saved.len() != stamps.len() { saved.retain(|row| !row.away); }
         return Ok((saved, stamps));
     }
     let mut cached = cache(saved, &mut writable);
@@ -568,7 +660,7 @@ fn load_rows(scan: &mut Scan, profile: Option<&Path>) -> Result<(Vec<Cached>, Ve
                 stamps.push(stamp);
             }
             Err(e) => {
-                scan.issues.push(e.to_string());
+                scan.issues.push(e);
                 scan.failed.push(row.path.clone());
                 if known {
                     cached.insert(std::mem::take(&mut row.path), row);
@@ -584,7 +676,9 @@ fn load_rows(scan: &mut Scan, profile: Option<&Path>) -> Result<(Vec<Cached>, Ve
             old.away = true;
             rows.push(old);
         }
-        profile::save(dir, "library.json", &rows)?;
+        if let Err(e) = profile::save(dir, "library.json", &rows) {
+            scan.issues.push(format!("library.json: {e}").into());
+        }
         rows.truncate(visible);
     }
     Ok((rows, stamps))

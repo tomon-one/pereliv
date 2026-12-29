@@ -56,6 +56,7 @@ pub fn tr(source: &'static str) -> &'static str {
         "не удалось перемотать ZVLG" => "could not seek in the ZVLG stream",
         "неверный блок метаданных ZVLG" => "invalid ZVLG metadata block",
         "в такой файл теги не пишутся" => "tag editing is unavailable for this format",
+        "файл заменён, но сохранение на диск не подтверждено" => "file replaced, but writing to disk could not be confirmed",
         "файл защищён от записи" => "the file is read-only",
         "файл только что менялся — запись позже" => "the file just changed, try saving again later",
         "теги не записались (файл не тронут)" => "could not save tags (file unchanged)",

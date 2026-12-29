@@ -1,5 +1,6 @@
 #pragma once
 #include "language.h"
+#include <QAccessible>
 #include <QApplication>
 #include <QDialog>
 #include <QKeyEvent>
@@ -623,6 +624,12 @@ public:
     QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &idx) const override {
         return idx.data(Qt::SizeHintRole).toSize();
     }
+    static constexpr int gridInset = 8;
+    static constexpr int rowInset = 8;
+    static int rowPadding(int height) {
+        // У двух строк подписи верхний край на 17 пикселей выше центра.
+        return height < 40 ? rowInset : qMin(rowInset, height/2-17);
+    }
     static QRect heart(QRect r, bool grid) {
         return grid ? QRect(r.right()-47,r.top()+10,36,36) : QRect(r.right()-79,r.center().y()-17,36,36);
     }
@@ -636,9 +643,9 @@ public:
         const auto r = opt.rect;
         const auto fg = opt.palette.windowText().color(), muted = opt.palette.placeholderText().color();
         const auto accent = opt.palette.link().color();
-        const int side = grid ? r.width()-16 : qBound(20,r.height()-16,48);
+        const int side = grid ? r.width()-2*gridInset : qBound(20,r.height()-2*rowInset,48);
         const int digits = QString::number(idx.model()->rowCount()).size();
-        const auto art = grid ? QRect(r.x()+8,r.y()+8,side,side)
+        const auto art = grid ? QRect(r.x()+gridInset,r.y()+gridInset,side,side)
             : QRect(r.x()+30+8*digits,r.y()+(r.height()-side)/2,side,side);
         const auto mark = heart(r,grid);
         auto glass = fg;
@@ -993,7 +1000,7 @@ public:
         setFixedHeight(token.isNull() ? 12 : 38);
         update();
     }
-    void play(bool on, bool motion=true) {
+    void play(bool on, bool motion) {
         motionEnabled=motion;
         if (!motion) amplitude=0;
         if (running != on) { running = on; sample.invalidate(); update(); }
@@ -1152,10 +1159,12 @@ protected:
         if (moving && to==target) return;
         glideTo(from,to);
     }
-    void glideTo(int from, double to) {
+    void glideTo(int from, double to, int duration=200) {
         glide.stop();
         if (to==from) return;
-        glide.setDuration(200);
+        // Пока меняются границы, Qt пересчитывает значение на времени предыдущего кадра.
+        const QSignalBlocker block(glide);
+        glide.setDuration(duration);
         glide.setStartValue(double(from));
         glide.setEndValue(to);
         glide.start();
@@ -1203,6 +1212,19 @@ class TrackList : public SmoothView<QListView> {
     QElapsedTimer scrollTime;
     double speed = 0, fraction = 0;
     QRect mark() const { return QRect(origin-QPoint(13,13), QSize(27,27)); }
+    void dataChanged(const QModelIndex &first, const QModelIndex &last, const QList<int> &roles) override {
+        // Данные уже в кэше. Пока виден только отступ, их нарисует сама прокрутка.
+        if (first==last && roles.contains(Qt::DecorationRole) && isVisible() && !moving && !QAccessible::isActive()) {
+            const auto r = visualRect(first);
+            if (viewMode()==IconMode) {
+                if (r.top()+TrackPainter::gridInset >= viewport()->height()) return;
+            } else {
+                const int pad = TrackPainter::rowPadding(r.height());
+                if (r.bottom()-pad < 0 || r.top()+pad >= viewport()->height()) return;
+            }
+        }
+        QListView::dataChanged(first,last,roles);
+    }
     void updateGeometries() override {
         // Qt временно ограничивает позицию концом списка без отступа под плеер.
         const int before=verticalScrollBar()->value();
@@ -1368,10 +1390,7 @@ public:
         // Не запрашивать все промежуточные обложки при далёком переходе.
         if (!animate || from==to || !isVisible() || qAbs(to-from)>viewport()->height()*2) return;
         bar->setValue(from);
-        glide.setDuration(300);
-        glide.setStartValue(from);
-        glide.setEndValue(to);
-        glide.start();
+        glideTo(from,to,300);
     }
     void inset() { setViewportMargins(8,8,4,0); }
     QColor dragColor;

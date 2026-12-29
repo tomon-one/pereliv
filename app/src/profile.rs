@@ -49,7 +49,7 @@ pub(super) struct Profile {
     #[cfg(target_os = "linux")]
     pub resume: bool,
     pub saved: Instant,
-    saved_order: Option<u64>,
+    saved_order: Option<(Source, u64)>,
     pub listening: super::listening::Listening,
 }
 
@@ -108,7 +108,7 @@ pub(super) fn read_checked<T: serde::de::DeserializeOwned>(
     }
 }
 
-fn keep_broken(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
+pub(super) fn keep_broken(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
     let mut path = dir.join(format!("{name}.broken"));
     for i in 2.. {
         if !path.try_exists()? && !path.is_symlink() { break; }
@@ -271,6 +271,19 @@ pub(crate) struct Layout {
 }
 
 #[test]
+fn reset_settings_preserves_backup_choices() -> Result<()> {
+    let dir = std::env::temp_dir().join(format!("backup-flags-{}", fastrand::u64(..)));
+    let mut profile = Profile::open(&dir)?;
+    for flags in 0..=3 {
+        profile.backups(flags)?;
+        profile.reset_settings()?;
+        assert_eq!(profile.backups(-1)?, flags);
+    }
+    drop(profile);
+    fs::remove_dir_all(dir)
+}
+
+#[test]
 fn layout_round_trip_keeps_queue_and_avoids_idle_writes() -> Result<()> {
     use std::os::unix::fs::MetadataExt;
     let dir = std::env::temp_dir().join(format!("layout-{}", std::process::id()));
@@ -365,7 +378,7 @@ impl Profile {
         let mut updates = read(&self.dir, "update.json", json!({}))?;
         let fields = look.as_object_mut().unwrap();
         for key in ["palette","shade","tint","runs","slope","veil","blur","opening","renderer","motion",
-                    "tips","wheel","closeToTray","beforeSeason","remindSeasons","keepDocs","keepAndroid"] {
+                    "tips","wheel","closeToTray","beforeSeason","remindSeasons"] {
             fields.remove(key);
         }
         // Не клонируем очередь, плейлисты и библиотеку при сбросе.
@@ -584,22 +597,21 @@ impl Profile {
         // Внешний файл остаётся в очереди. В библиотеку и фоновую запись тегов он не входит.
         let available = tracks.len();
         let mut seen = HashSet::new();
-        let manual = snapshot["manual"].as_array().filter(|_| self.state["source"] == "Очередь")
-            .into_iter().flatten();
-        for value in std::iter::once(&self.state["path"]).chain(manual) {
+        let manual = snapshot["manual"].as_array().filter(|_| self.state["source"] == "Очередь");
+        for value in std::iter::once(&self.state["path"]).chain(manual.into_iter().flatten()) {
             let Some(path) = value.as_str().map(Path::new) else { continue };
             if path.is_absolute() && !path.starts_with(folder) && seen.insert(path)
-                && let Ok(track) = library::outside(path) {
+                && let Ok(track) = library::restore_outside(path, manual.is_some()) {
                 tracks.push(track);
             }
         }
-        if tracks.is_empty() { return Ok((Source::Library, 0)); }
         let index = Index::new(tracks, available);
         self.resolve_lists(&index)?;
+        if tracks.is_empty() { return Ok((Source::Library, 0)); }
         let state = &self.state;
         let saved = index.find(&state["path"], &state["tags"]);
         #[cfg(target_os = "linux")]
-        { self.resume = saved.is_some() && state["playing"] == true; }
+        { self.resume = saved.is_some_and(|id| tracks[id].stamp != library::Stamp::MISSING) && state["playing"] == true; }
         let list = self.playlists.iter().enumerate()
             .find(|(i, list)| state["source"] == list.source(*i));
         let mut source = Source::Library;
@@ -607,7 +619,7 @@ impl Profile {
         let mut order = Vec::new();
         if let Some((id, list)) = list {
             source = Source::List(id);
-            order = list.tracks.clone();
+            order = list.tracks().to_vec();
         } else if state["source"] == "Очередь" {
             order = resolve(&snapshot["manual"]);
             if !order.is_empty() {
@@ -741,7 +753,7 @@ impl Profile {
         let mut slot = old_slot;
         if source != Source::Manual && !queue.shuffled() {
             slot = None;
-        } else if self.saved_order != Some(queue.revision) {
+        } else if self.saved_order != Some((source, queue.revision)) {
             let paths = |order: &[usize]| -> Vec<&Path> {
                 order.iter().map(|&id| tracks[id].path.as_path()).collect()
             };
@@ -758,7 +770,7 @@ impl Profile {
             state["queueSlot"] = json!(old_slot);
             return Err(error);
         }
-        self.saved_order = Some(queue.revision);
+        self.saved_order = Some((source, queue.revision));
         self.saved = Instant::now();
         Ok(())
     }

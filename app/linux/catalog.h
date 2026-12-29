@@ -26,6 +26,15 @@ inline QByteArray takeString(char *raw) {
 class Catalog final : public QObject {
     const Blik *session;
     QList<QNetworkAccessManager *> clients;
+    static QNetworkRequest requestFor(const QUrl &url) {
+        QNetworkRequest request(url);
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+        // В Qt 6.12.1 обходим повторное подключение HTTP/2 и автоматическую распаковку.
+        request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
+        request.setRawHeader("Accept-Encoding", "identity");
+        return request;
+    }
+
     static constexpr int limit = 512 * 1024;
 
     QNetworkAccessManager *clientFor(const QJsonObject &config) {
@@ -53,17 +62,15 @@ public:
     QNetworkReply *start(const QUrl &url, QHttpMultiPart *post = nullptr, const QByteArray &id = {}) {
         const auto proxy = takeString(blik_https_proxy(session, viewOf(url.host().toUtf8())));
         if (proxy.isEmpty()) return nullptr;
-        QNetworkRequest request(url);
-        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
-        request.setRawHeader("User-Agent", "Pereliv/0.2 (https://github.com/tomon-one/pereliv)");
+        auto request = requestFor(url);
+        request.setRawHeader("User-Agent", blik_user_agent());
         if (!id.isEmpty()) request.setRawHeader("Authorization", "Client-ID " + id);
         auto *client = clientFor(QJsonDocument::fromJson(proxy).object());
         return post ? client->post(request, post) : client->get(request);
     }
 
     void get(const QJsonObject &part, int maxBytes, Done done) {
-        QNetworkRequest request(QUrl(part["url"].toString(), QUrl::StrictMode));
-        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+        auto request = requestFor(QUrl(part["url"].toString(), QUrl::StrictMode));
         receive(clientFor(part["proxy"].toObject())->get(request), maxBytes, std::move(done));
     }
 

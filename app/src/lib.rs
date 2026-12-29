@@ -186,7 +186,7 @@ pub struct Session {
     // Сначала библиотека, затем внешние файлы, в конце может доигрывать исчезнувший трек.
     available: usize,
     playable: usize,
-    issues: Vec<String>,
+    issues: Vec<library::Issue>,
     failed: Vec<PathBuf>,
     pending_save: bool,
     tracks: Vec<Track>,
@@ -250,12 +250,12 @@ impl Session {
             Ok(scan) => (scan, true),
             Err(error) if startup != Startup::Library => {
                 let mut scan = library::Scan::default();
-                scan.issues.push(crate::i18n::music_folder(&error));
+                scan.issues.push(crate::i18n::music_folder(&error).into());
                 (scan, false)
             }
             Err(error) => return Err(error),
         };
-        if let Some(message) = problem { scan.issues.push(message); }
+        if let Some(message) = problem { scan.issues.push(message.into()); }
         scan.moved = recovery.moved;
         scan.edited = recovery.edit;
         if let Some(edit) = &mut scan.edited && let Some(to) = scan.moved.get(&edit.path) {
@@ -292,7 +292,7 @@ impl Session {
             let mut message = String::from(crate::i18n::tr("Нет доступных треков"));
             for issue in scan.issues {
                 message.push('\n');
-                message.push_str(&issue);
+                message.push_str(&issue.to_string());
             }
             return Err(Error::other(message));
         }
@@ -341,8 +341,8 @@ impl Session {
             .preferences([("eraseNow", on.into())])
     }
 
-    pub fn read_errors(&self) -> &[String] {
-        &self.issues
+    pub fn read_errors(&self) -> Vec<String> {
+        self.issues.iter().map(ToString::to_string).collect()
     }
 
     fn scan(&self, changes: &Changes) -> Result<library::Scan> {
@@ -418,9 +418,9 @@ impl Session {
             .zip(&self.tracks).all(|(a, b)| a.path == b.path && a.stamp == b.stamp && (!reread || a.same_tags(b))) {
             return Ok(scan.pictures.refresh(&mut self.tracks, available));
         }
-        let index = profile::Index::new(&tracks, available);
         if self.tracks.is_empty() {
             let mut queue = Queue::library(available);
+            queue.revision = self.queue.revision + 1;
             if let Some(data) = &mut self.profile {
                 (self.source, self.position_ms) = data.restore(&self.folder, &mut tracks, &mut queue)?;
             }
@@ -431,6 +431,7 @@ impl Session {
             self.pending_save = true;
             return Ok(Some(vec![None; self.playable]));
         }
+        let index = profile::Index::new(&tracks, available);
         let mut ids = index.remap(&self.tracks, &scan.moved, &self.folder);
         if let Some(path) = &scan.removed && let Some(old) = self.tracks.iter().position(|t| t.path == *path) {
             ids[old] = None;
@@ -506,14 +507,24 @@ impl Session {
         let mut resume = false;
         if deleted {
             // После rebind удалённый трек временно стоит перед прежним следующим.
-            let next = self.queue.following(true, 0).or_else(|| {
-                (self.queue.repeat != Repeat::Off).then(|| self.queue()[0]).filter(|&id| id < self.playable)
-            });
+            let next = self.queue.following(true, 0);
             resume = playing && next.is_some();
             if let Some(id) = next.or_else(|| self.queue().iter().copied().find(|&id| id < self.playable)) {
                 self.queue.select(id);
             } else {
+                // Внешние файлы из прежней очереди не становятся текущими сами по себе.
+                if available == 0 && !tracks.is_empty() {
+                    tracks.clear();
+                    reuse.clear();
+                    self.playable = 0;
+                    self.skipped = None;
+                    if let Some(data) = &mut self.profile {
+                        data.resolve_lists(&profile::Index::new(&[], 0))?;
+                    }
+                }
+                let revision = self.queue.revision;
                 self.queue = Queue::library(available);
+                self.queue.revision = revision;
                 self.source = Source::Library;
             }
         } else if ids[current].is_none() {
@@ -914,7 +925,8 @@ impl Session {
             Command::PlayList { list, at } => {
                 let index = *self.list(list)?.get(at).ok_or_else(|| Error::other(crate::i18n::tr("Нет трека в списке")))?;
                 self.open_track(index, 0, true)?;
-                if self.source == Source::List(list) && self.queue.follows_source() {
+                if self.source == Source::List(list) && self.queue.follows_source()
+                    && self.queue().get(at) == Some(&index) {
                     self.queue.select_in_source(at);
                 } else {
                     self.queue.start_list(self.list(list)?.to_vec(), index);

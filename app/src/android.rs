@@ -90,11 +90,21 @@ pub extern "system" fn Java_ru_pereliv_blik_Native_open<'a>(
         };
         // Громкостью музыки управляет Android. Стенд и демо остаются беззвучными.
         if audible { player.set_volume(1.0); }
-        if let Some(message) = warning { player.issues.push(message); }
+        if let Some(message) = warning { player.issues.push(message.into()); }
         if !recovered.is_null() { player.save()?; }
         let count = player.tracks().len();
         SESSION.set(Some(player));
         Ok(count as i32)
+    }).resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ru_pereliv_blik_Native_close<'a>(
+    mut env: EnvUnowned<'a>, _: JObject<'a>,
+) {
+    env.with_env(|_| -> Result<_, Failure> {
+        SESSION.set(None);
+        Ok(())
     }).resolve::<ThrowRuntimeExAndDefault>()
 }
 
@@ -401,7 +411,7 @@ pub extern "system" fn Java_ru_pereliv_blik_Native_readError<'a>(
     mut env: EnvUnowned<'a>, _: JObject<'a>, index: i32,
 ) -> JString<'a> {
     env.with_env(|env| -> Result<_, Failure> {
-        let error = session(|player| Ok(player.read_errors().get(index as usize).cloned()))?;
+        let error = session(|player| Ok(player.issues.get(index as usize).map(ToString::to_string)))?;
         match error {
             Some(message) => Ok(env.new_string(message)?),
             None => Ok(JString::default()),

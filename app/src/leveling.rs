@@ -44,11 +44,17 @@ pub(super) struct Sweep {
     worker: Option<thread::JoinHandle<()>>,
 }
 
+// Погрешность разности десятичных дробей на границе 0,5 дБ.
+fn needs_tag(tagged: Option<f64>, gain: f64) -> bool {
+    tagged.is_none_or(|db| (db - gain).abs() > 0.5 + 1e-9)
+}
+
 impl Sweep {
     pub fn start(tracks: &[Track], queue: &Queue, profile: Option<&Profile>, write: bool) -> Option<Self> {
         let mut pending = BTreeMap::new();
         for (index, track) in tracks.iter().enumerate() {
-            if !track.measured || (write && track.write_later && tags::settled(track.stamp.modified)) {
+            if !track.measured || (write && (track.write_later || needs_tag(track.tag_gain_db, track.gain_db))
+                && tags::supports_write(&track.path) && tags::settled(track.stamp.modified)) {
                 let known = track.measured.then_some(track.gain_db);
                 pending.insert(index, (track.path.clone(), track.stamp, track.tag_gain_db, known));
             }
@@ -88,10 +94,10 @@ impl Sweep {
                 let Some((index, (path, stamp, tagged, known))) = pending.remove_entry(&current)
                     .or_else(|| pending.remove_entry(&next))
                     .or_else(|| pending.pop_first()) else { break };
-                if !stamp.matches(&path) {
-                    continue;
-                }
-                let can_write = write && tags::supports_write(&path);
+                let Ok(stat) = pereliv_engine::media_metadata(&path) else { continue };
+                if Stamp::from_metadata(&stat).ok() != Some(stamp) { continue; }
+                let can_write = write && !stat.permissions().readonly() && tags::supports_write(&path);
+                if known.is_some() && !can_write { continue; }
                 let (gain, sound) = if let Some(gain) = known {
                     (gain, None)
                 } else {
@@ -108,8 +114,7 @@ impl Sweep {
                     continue;
                 }
                 let mut update = Update { stamp, gain, write_later: false };
-                // На границе 0,5 дБ учитываем погрешность вычитания десятичных дробей.
-                if can_write && tagged.is_none_or(|db| (db - gain).abs() > 0.5 + 1e-9) {
+                if can_write && needs_tag(tagged, gain) {
                     // Движок может применить замер, пока проверяется копия с тегом.
                     if known.is_none() && send.send((index, update)).is_err() {
                         break;

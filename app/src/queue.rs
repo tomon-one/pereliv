@@ -74,7 +74,8 @@ impl Queue {
         }
         let count = self.order.len();
         let at = self.cursor + 1 + skipped;
-        if skipped >= count || (at >= count && (self.repeat == Repeat::Off || self.carried)) {
+        // При повторе всех обходим очередь до доигрывающего трека, не включая его.
+        if skipped >= count - usize::from(self.carried) || (at >= count && self.repeat == Repeat::Off) {
             return None;
         }
         Some(self.order[at % count])
@@ -96,6 +97,10 @@ impl Queue {
             self.remember(current);
             if self.order.get(self.cursor + 1) == Some(&track) {
                 self.cursor += 1;
+                return;
+            }
+            if self.cursor > 0 && self.order[self.cursor - 1] == track {
+                self.cursor -= 1;
                 return;
             }
         }

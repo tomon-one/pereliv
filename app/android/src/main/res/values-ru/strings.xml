@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">"Перелив"</string>
-    <string name="app_name_test">"Перелив · Блик"</string>
+    <string name="app_name_test">"Перелив · Луч"</string>
     <string name="widget_square">"Обложка"</string>
     <string name="widget_bar">"Полоса"</string>
     <string name="widget_big">"С очередью"</string>
@@ -286,7 +286,7 @@
     <string name="p_loudness_normalization">"Нормализация громкости"</string>
     <string name="p_normalization_hint">"Тихие и громкие треки звучат примерно на одном уровне"</string>
     <string name="p_about">"О программе"</string>
-    <string name="p_about_details">"Перелив · Блик 0.2.1\nСобрано задолго до рассвета\n\nGPL 3.0 или новее"</string>
+    <string name="p_about_details">"Перелив · Луч 0.3.0\nСобрано задолго до рассвета\n\nGPL 3.0 или новее"</string>
     <string name="p_source_code">"Исходники"</string>
     <string name="p_no_browser_installed">"Нет браузера"</string>
     <string name="p_licenses">"Лицензии"</string>
@@ -333,13 +333,13 @@
     <string name="p_reset_all_settings">"Сбросить все настройки…"</string>
     <string name="p_data_defaults">"данные по умолчанию"</string>
     <string name="p_reset_settings">"Сбросить настройки?"</string>
-    <string name="p_reset_hint">"Музыка, очередь, списки и темы сохранятся. Доступ к интернету включится."</string>
+    <string name="p_reset_hint">"Музыка, очередь, списки, темы и настройки резервных копий сохранятся. Доступ к интернету включится."</string>
     <string name="p_reset">"Сбросить"</string>
     <string name="p_player_log">"Журнал плеера…"</string>
     <string name="p_log_keywords">"подробность имена файлов адреса запросов поделиться данные"</string>
     <string name="p_log">"Журнал · %1$s"</string>
     <string name="p_verbose">"Подробно"</string>
-    <string name="p_detailed_log_hint">"Имена файлов и адреса запросов в подробном журнале"</string>
+    <string name="p_detailed_log_hint">"Имена файлов и адреса запросов в подробном журнале. После отключения старые записи останутся в файле при экспорте."</string>
     <string name="p_save_and_share">"Сохранить и поделиться"</string>
     <string name="p_about_action">"О программе…"</string>
     <string name="p_about_keywords">"версия лицензии исходники GPL"</string>

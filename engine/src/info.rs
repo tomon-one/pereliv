@@ -32,9 +32,9 @@ pub fn read_info(path: &Path) -> Result<TrackInfo, ReadError> {
         fill(&mut info, revision);
         info.has_cover = cover_of(revision).is_some();
     }
-    // WAV: теги только в списке INFO; ID3 главнее, INFO лишь дополняет пустое
+    // Родные поля WAV и AIFF дополняют отсутствующие теги.
     if [&info.title, &info.artist, &info.album, &info.year, &info.genre].iter().any(|v| v.is_none()) {
-        fill_wav_info(&mut info, path);
+        fill_riff_info(&mut info, path);
     }
     // ID3v1 в хвосте mp3 тоже лишь дополняет: symphonia его не видит, длина mp3 от неё скрыта (см. NoLength)
     if [&info.title, &info.artist, &info.album, &info.year].iter().any(|v| v.is_none())
@@ -101,14 +101,14 @@ fn tidy(v: &str) -> &str {
     v.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
 }
 
-fn fill_wav_info(info: &mut TrackInfo, path: &Path) {
-    for (id, value) in crate::tags::wav_info(path) {
+fn fill_riff_info(info: &mut TrackInfo, path: &Path) {
+    for (id, value) in crate::tags::riff_info(path) {
         if value.is_empty() {
             continue;
         }
         let (slot, value) = match &id {
-            b"INAM" => (&mut info.title, value),
-            b"IART" => (&mut info.artist, value),
+            b"INAM" | b"NAME" => (&mut info.title, value),
+            b"IART" | b"AUTH" => (&mut info.artist, value),
             b"IPRD" => (&mut info.album, value),
             b"IGNR" => (&mut info.genre, value),
             b"ICRD" => match year_of(&value) {

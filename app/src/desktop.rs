@@ -49,6 +49,11 @@ struct Text {
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn blik_user_agent() -> *const c_char {
+    concat!("Pereliv/", env!("CARGO_PKG_VERSION"), " (https://github.com/tomon-one/pereliv)\0").as_ptr().cast()
+}
+
+#[unsafe(no_mangle)]
 unsafe extern "C" fn blik_set_language(code: Text) {
     if let Ok(code) = unsafe { code.utf8() } { pereliv_engine::i18n::set_language(code); }
 }
@@ -378,10 +383,10 @@ unsafe extern "C" fn blik_open(
                 });
             ready(context, size, first, data.layout(), Text::new(look.as_bytes()));
         })?;
-        if let Some(message) = issue { session.issues.push(message); }
+        if let Some(message) = issue { session.issues.push(message.into()); }
         session.set_volume(linear(blik_slider(&session)));
         *resume = session.profile.as_ref().is_some_and(|p| p.resume);
-        if let Some(message) = warning { session.issues.push(message); }
+        if let Some(message) = warning { session.issues.push(message.into()); }
         Ok(Box::into_raw(Box::new(session)))
     }).unwrap_or(null_mut())
 }
@@ -403,6 +408,12 @@ extern "C" fn blik_set_slider(session: &mut Session, value: f64) -> bool {
         let value = value.clamp(0., 1.);
         if value == blik_slider(session) { return Ok(()); }
         let data = session.profile.as_mut().ok_or_else(|| Error::other(crate::i18n::tr("Профиль не открыт")))?;
+        // Пока папка музыки недоступна, очередь и позиция есть только в профиле.
+        if session.tracks.is_empty() {
+            data.preferences([("slider", value.into())])?;
+            session.set_volume(linear(value));
+            return Ok(());
+        }
         data.state["slider"] = value.into();
         session.set_volume(linear(value));
         // Серия команд громкости попадёт в одну запись при ближайшем опросе.
@@ -419,13 +430,13 @@ extern "C" fn blik_issue_count(session: &Session) -> usize {
 
 #[unsafe(no_mangle)]
 extern "C" fn blik_issue_list(session: &Session) -> *mut c_char {
-    string_result(|| Ok(serde_json::to_string(&session.issues)?))
+    string_result(|| Ok(serde_json::to_string(&session.read_errors())?))
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn blik_issues(session: &Session) -> *mut c_char {
     if session.issues.is_empty() { return null_mut(); }
-    attempt(|| CString::new(session.issues.join("\n").replace('\0', " ")))
+    attempt(|| CString::new(session.read_errors().join("\n").replace('\0', " ")))
         .map_or(null_mut(), CString::into_raw)
 }
 
@@ -723,7 +734,7 @@ unsafe extern "C" fn blik_finish_drop(
         *refresh = added > 0;
         if *refresh {
             unsafe { refresh_rows(session, changes, rows, count, out, refresh)?; }
-            errors.extend_from_slice(session.read_errors());
+            errors.extend(session.read_errors());
         }
         let mut message = crate::i18n::added(added);
         if skipped > 0 { message += &crate::i18n::skipped(skipped); }
@@ -812,20 +823,20 @@ extern "C" fn blik_order(session: &Session, list: i32, len: &mut usize) -> *cons
 extern "C" fn blik_row_action(session: &mut Session, list: i32, from: i32, to: i32,
                              first: usize, last: usize, out: &mut Status) -> bool {
     attempt(|| {
-        *out = Status::new(session, session.state());
-        let rows = order(session, list)?;
         let from = from as usize;
-        if rows.get(from) != Some(&first) || (to != -1 && rows.get(to as usize) != Some(&last)) {
-            return Err(Error::other(crate::i18n::tr("Порядок треков изменился")));
-        }
-        let command = match (list, to) {
-            (-1, -1) => Command::PlayQueued(from),
-            (-1, _) => Command::Move { from, to: to as usize },
-            (_, -1) => Command::PlayList { list: list as usize, at: from },
-            _ => Command::MoveInList { list: list as usize, from, to: to as usize },
-        };
-        let result = session.apply(command);
-        *out = Status::new(session, session.state());
+        let command = order(session, list).and_then(|rows| {
+            if rows.get(from) != Some(&first) || (to != -1 && rows.get(to as usize) != Some(&last)) {
+                return Err(Error::other(crate::i18n::tr("Порядок треков изменился")));
+            }
+            Ok(match (list, to) {
+                (-1, -1) => Command::PlayQueued(from),
+                (-1, _) => Command::Move { from, to: to as usize },
+                (_, -1) => Command::PlayList { list: list as usize, at: from },
+                _ => Command::MoveInList { list: list as usize, from, to: to as usize },
+            })
+        });
+        let result = command.and_then(|cmd| session.apply(cmd));
+        *out = Status::new(session, result.as_ref().copied().unwrap_or_else(|_| session.state()));
         result.map(|_| ())
     }).is_some()
 }
@@ -979,6 +990,87 @@ fn sound_settings_preserve_queue_and_rollback_on_failure() -> Result<()> {
     drop(s);
     fs::remove_dir_all(dir)?;
     Ok(())
+}
+
+#[test]
+#[ignore = "Нужна изолированная тестовая ALSA"]
+fn volume_while_music_is_missing_preserves_the_saved_queue() -> Result<()> {
+    use serde_json::json;
+    use std::{env, fs};
+    let _device = crate::tests::fake_device()?;
+    let dir = env::temp_dir().join(format!("missing-music-{}", fastrand::u64(..)));
+    let music = dir.join("Music");
+    let [a, b] = ["a.wav", "b.wav"].map(|name| music.join(name));
+    fs::create_dir(&dir)?;
+    profile::save(&dir, "state.json", &json!({"slider":0.2,"leveling":false,"writeGain":false,
+        "path":b,"seconds":1.25,"source":"Очередь","queueSlot":0,"heard":[a]}))?;
+    profile::save(&dir, "queue-0.json", &json!({"manual":[b,a],"shuffled":[]}))?;
+    let open = || Session::open_desktop(&music, &dir, &dir).map(|p| p.0);
+    let mut s = open()?;
+    assert!(s.queue().is_empty());
+    assert!(blik_set_slider(&mut s, 0.));
+    drop(s);
+    let mut s = open()?;
+    assert_eq!(blik_slider(&s), 0.);
+    let revision = s.queue.revision;
+    fs::create_dir(&music)?;
+    for path in [a, b] {
+        pereliv_engine::wav::write_wav(&path, 48000, &vec![0.; 192_000]);
+    }
+    s.refresh()?;
+    assert!(s.queue.revision > revision);
+    assert_eq!(s.queue(), [1, 0]);
+    assert_eq!((s.state().index, s.position_ms), (1, 1250));
+    assert_eq!(s.queue.heard().collect::<Vec<_>>(), [0]);
+    drop(s);
+    fs::remove_dir_all(dir)
+}
+
+#[test]
+#[ignore = "Нужна изолированная тестовая ALSA"]
+fn external_files_survive_offline_seek_but_not_an_explicit_switch_to_library() -> Result<()> {
+    use std::{env, fs};
+    let _device = crate::tests::fake_device()?;
+    let dir = env::temp_dir().join(format!("external-{}", fastrand::u64(..)));
+    let music = dir.join("Music");
+    fs::create_dir_all(&music)?;
+    let a = music.join("a.wav");
+    let x = dir.join("x.wav");
+    let y = dir.join("y.wav");
+    for path in [&a, &x, &y] {
+        pereliv_engine::wav::write_wav(path, 48000, &vec![0.; 192_000]);
+    }
+    profile::save(&dir, "state.json", &serde_json::json!({"leveling":false,"writeGain":false}))?;
+    let open = || Session::open_desktop(&music, &dir, &dir).map(|p| p.0);
+    let mut s = open()?;
+    s.open_files(&[&x, &y])?;
+    s.apply(Command::Pause)?;
+    drop(s);
+    fs::rename(&y, dir.join("offline"))?;
+    let mut s = open()?;
+    s.apply(Command::Seek(1212))?;
+    fs::rename(dir.join("offline"), &y)?;
+    s.refresh()?;
+    assert_eq!(s.queue(), [0, 1, 2]);
+    assert_eq!(s.tracks[2].duration_ms, 2000);
+    s.apply(Command::Poll)?;
+    drop(s);
+    let mut s = open()?;
+    assert_eq!(s.queue(), [0, 1, 2]);
+    assert_eq!(s.tracks[2].path, y);
+    assert_eq!((s.state().index, s.position_ms), (1, 1212));
+    s.apply(Command::Select(0))?;
+    s.apply(Command::Pause)?;
+    let revision = s.queue.revision;
+    fs::rename(&a, dir.join("removed"))?;
+    s.refresh_files(Changes { removed: Some(a), ..Default::default() })?;
+    assert!(s.queue.revision > revision);
+    assert!(!blik_has_current(&s) && !blik_can_advance(&s));
+    assert!(s.queue().is_empty() && s.tracks().is_empty());
+    assert!(!s.apply(Command::Poll)?.playing);
+    assert!(x.is_file() && y.is_file());
+    drop(s);
+    fs::remove_dir_all(dir)
 }
 
 #[test]

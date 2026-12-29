@@ -1304,6 +1304,7 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
     private val rail=HorizontalScrollView(context)
     private var search:EditText?=null
     private val prepare=mutableMapOf<View,()->Unit>()
+    private val checks=mutableMapOf<TextView,(State)->Boolean>()
     private var boundPlayer: Playback? = null
     private var boundReady = false
 
@@ -1316,6 +1317,7 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
         if (replacing) {
             syncSleep = null
             syncOutput = null
+            checks.clear()
             prepare.keys.retainAll(setOf(seasons))
             for (i in 1 until cards.size) cards[i].removeAllViews()
             cards[1].addView(seasons)
@@ -1340,6 +1342,7 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
     private val trackBar=ProgressLine(context,true)
     private val keys=LinearLayout(context).apply { isBaselineAligned=false }
     private var current=0
+    val activePage get() = if (closing) -1 else current
     private val values=mutableMapOf<TextView,TextView>()
     private val close=TextView(context)
     private val lineColor get()=look.divider
@@ -1431,7 +1434,7 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
         cards[tab].addView(this)
     }
 
-    fun option(tab:Int,name:String,words:String,on:Boolean?,symbol:Int,run:()->Unit) {
+    fun option(tab:Int,name:String,words:String,on:((State)->Boolean)?,symbol:Int,run:()->Unit) {
         val row=TextView(context).apply {
             minHeight=48.dp
             textSize=14f
@@ -1441,16 +1444,19 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
             // Иконки скрытых страниц загружаются при первом показе или поиске.
             whenShown(this) {
                 val muted=look.secondary
-                val trail=when(on) {
-                    true -> icon(R.drawable.panel_check,muted)
-                    false -> null
-                    null -> icon(R.drawable.panel_chevron,muted)
+                val trail=when {
+                    on==null -> icon(R.drawable.panel_chevron,muted)
+                    isSelected -> icon(R.drawable.panel_check,muted)
+                    else -> null
                 }
                 compoundDrawablePadding=12.dp
                 setCompoundDrawables(look.feedback(icon(symbol,muted)),null,trail,null)
             }
             tag=(name+" "+words).lowercase().replace('ё','е')
-            isSelected=on==true
+            if (on!=null) {
+                checks[this]=on
+                isSelected=boundPlayer?.state?.let(on)==true
+            }
             isFocusable=true
             setOnClickListener { run() }
         }
@@ -1461,6 +1467,7 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
         sources.forEach { source ->
             val original=source as GlyphButton
             val copy=GlyphButton(context,original.symbol,original.disc)
+            copy.tag=original
             copy.contentDescription=source.contentDescription
             copy.setOnClickListener { original.callOnClick() }
             keys.addView(copy,LinearLayout.LayoutParams(0,40.dp,1f))
@@ -1480,14 +1487,19 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
         if (state==null) return
         trackBar.max=state.duration.toInt().coerceAtLeast(1)
         trackBar.progress=state.position.toInt()
-        (keys.getChildAt(2) as GlyphButton).apply {
-            symbol=if (state.playing) R.drawable.panel_pause else R.drawable.panel_play
-            contentDescription=if (state.playing) ui(R.string.p_pause) else ui(R.string.p_play)
+        for (i in 0 until keys.childCount) {
+            val copy=keys.getChildAt(i) as GlyphButton
+            val original=copy.tag as GlyphButton
+            copy.symbol=original.symbol
+            copy.isActivated=original.isActivated
+            if (copy.contentDescription!=original.contentDescription) copy.contentDescription=original.contentDescription
         }
-        keys.getChildAt(0).isActivated=state.shuffled
-        (keys.getChildAt(4) as GlyphButton).apply {
-            symbol=if (state.repeat==2) R.drawable.panel_repeat_one else R.drawable.panel_repeat
-            isActivated=state.repeat!=0
+        for ((row,checked) in checks) {
+            val on=checked(state)
+            if (row.isSelected==on) continue
+            row.isSelected=on
+            if (row !in prepare) row.setCompoundDrawables(row.compoundDrawables[0],null,
+                if (on) icon(R.drawable.panel_check,look.secondary) else null,null)
         }
     }
 
@@ -1651,7 +1663,15 @@ internal class Appearance(private val owner:Activity,private val screen:ThemeLay
     }
 
     // Одна поверхность с библиотекой. Отдельное окно и второй переход системы здесь лишние.
-    fun show() {
+    fun show(tab:Int) {
+        if (tab in titles.indices && current!=tab) {
+            current=tab
+            showPage()
+            rail.post {
+                val target=tabs.getChildAt(current)
+                rail.scrollTo((target.left+target.right-rail.width)/2,0)
+            }
+        }
         if (look.motion) root.translationX=screen.width.toFloat()
         insets()
         screen.importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS

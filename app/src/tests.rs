@@ -46,6 +46,34 @@ fn repeat_and_manual_skip_have_different_boundaries() {
 }
 
 #[test]
+fn repeat_all_wraps_after_the_last_track_disappears() {
+    let mut queue = Queue::library(3);
+    queue.select(2);
+    queue.rebind(|i| (i < 2).then_some(i), Some(vec![0, 1]), 2);
+    assert_eq!(queue.following(true, 0), None);
+    queue.repeat = Repeat::All;
+    assert_eq!(queue.following(true, 0), Some(0));
+    assert_eq!(queue.following(true, 1), Some(1));
+    assert_eq!(queue.following(true, 2), None);
+    queue.select(0);
+    assert_eq!(queue.tracks(), [0, 1]);
+}
+
+#[test]
+fn previous_follows_edited_order_without_changing_revision() {
+    let mut queue = Queue::library(1000);
+    queue.move_track(50, 998).unwrap();
+    queue.select(999);
+    let revision = queue.revision;
+    for wanted in [50, 998, 997] {
+        queue.select(queue.previous(false));
+        assert_eq!(queue.current(), wanted);
+        assert_eq!(queue.revision, revision);
+    }
+    assert_eq!(queue.heard().collect::<Vec<_>>(), [0, 999, 50, 998]);
+}
+
+#[test]
 fn reorder_tracks_by_identity_and_keep_current() {
     let mut queue = Queue::library(5);
     queue.select(2);
@@ -450,6 +478,50 @@ fn saved_playlist_survives_restart() -> Result<()> {
 }
 
 #[test]
+#[ignore = "Нужны PERELIV_TEST_TRACKS и изолированная тестовая ALSA"]
+fn sorted_and_detached_lists_keep_the_visible_queue_on_restart() -> Result<()> {
+    use serde_json::json;
+    use std::fs;
+    let _device = fake_device()?;
+    let folder = PathBuf::from(std::env::var_os("PERELIV_TEST_TRACKS").unwrap());
+    let dir = std::env::temp_dir().join(format!("active-list-{}", fastrand::u64(..)));
+    fs::create_dir(&dir)?;
+    let path = |id| folder.join(format!("{id:02}.flac"));
+    profile::save(&dir, "state.json", &json!({"writeGain":false, "listOrder":"title",
+        "source":"Плейлист «А»", "path":path(0)}))?;
+    profile::save(&dir, "lists.json", &json!({"favorites":[path(2),path(0)],
+        "playlists":[{"name":"А","paths":[path(0),path(3),path(1)]}]}))?;
+    let open = || Session::open_profile(&folder, &dir);
+    let mut s = open()?;
+    assert_eq!(s.list(1)?, [0, 1, 3]);
+    assert_eq!(s.queue(), s.list(1)?);
+    assert_eq!(s.apply(Command::PlayList { list: 1, at: 1 })?.index, 1);
+    s.apply(Command::Pause)?;
+    s.apply(Command::Seek(2222))?;
+    s.collection("delete", 1, 0, "", &[])?;
+    s.apply(Command::Poll)?;
+    drop(s);
+    let mut s = open()?;
+    assert_eq!(s.source(), Source::Manual);
+    assert_eq!(s.queue(), [0, 1, 3]);
+    assert_eq!((s.state().index, s.position_ms), (1, 2222));
+    s.collection("sort", 0, 0, "own", &[])?;
+    s.apply(Command::PlayList { list: 0, at: 0 })?;
+    s.apply(Command::Pause)?;
+    s.apply(Command::ToggleShuffle)?;
+    s.collection("clear", 8, 0, "", &[])?;
+    s.apply(Command::Poll)?;
+    drop(s);
+    let mut s = open()?;
+    assert_eq!(s.source(), Source::Manual);
+    assert!(s.queue.shuffled());
+    s.apply(Command::ToggleShuffle)?;
+    assert_eq!(s.queue(), [2, 0]);
+    drop(s);
+    fs::remove_dir_all(dir)
+}
+
+#[test]
 #[ignore = "Нужны PERELIV_TEST_TRACKS с тестовыми файлами тишины"]
 fn library_cache_and_unique_relink() -> Result<()> {
     use serde_json::{Value, json};
@@ -503,6 +575,30 @@ fn library_cache_and_unique_relink() -> Result<()> {
     drop(data);
     fs::remove_dir_all(dir)?;
     Ok(())
+}
+
+#[test]
+#[ignore = "Нужны PERELIV_TEST_TRACKS с тестовыми файлами тишины"]
+fn refreshing_a_broken_row_keeps_the_other_file_stamps() -> Result<()> {
+    use std::fs;
+    let input = PathBuf::from(std::env::var_os("PERELIV_TEST_TRACKS").unwrap());
+    let dir = std::env::temp_dir().join("test-cache-stamps");
+    fs::create_dir(&dir)?;
+    let folder = dir.join("music");
+    fs::create_dir(&folder)?;
+    for name in ["00.flac", "01.flac", "02.flac"] {
+        fs::copy(input.join(name), folder.join(name))?;
+    }
+    let load = || load_profile(&dir, &folder).map(|(_, tracks)| tracks);
+    assert_eq!(load()?.len(), 3);
+    let broken = folder.join("01.flac");
+    fs::write(&broken, b"broken")?;
+    let tracks = load()?;
+    assert_eq!(tracks.len(), 2);
+    assert!(tracks.iter().all(|track| track.path != broken && track.stamp.matches(&track.path)));
+    fs::copy(input.join("01.flac"), &broken)?;
+    assert_eq!(load()?.len(), 3);
+    fs::remove_dir_all(dir)
 }
 
 #[test]
@@ -1799,6 +1895,7 @@ fn mobile_can_open_first_external_file_before_music_is_available() -> Result<()>
     fs::create_dir(&folder)?;
     let mut s = open()?;
     assert!(s.library().is_empty() && s.read_errors().is_empty());
+    s.collection("clear", 3, -1, "", &[])?;
     assert!(s.open_files(&[&dir.join("absent.flac")]).is_err());
     assert_eq!(fs::read_to_string(dir.join("state.json"))?, saved);
     s.open_files(&[&input.join("00.flac")])?;

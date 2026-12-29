@@ -62,7 +62,7 @@ fn tag_code(f: impl FnOnce() -> Result<(), crate::tags::TagError>) -> i32 {
                 TagError::Unsupported => 1,
                 TagError::ReadOnly => 2,
                 TagError::Busy => 3,
-                TagError::Failed(_) => 4,
+                TagError::Failed(_) | TagError::Replaced(_) => 4,
             };
             set_error(e);
             code
